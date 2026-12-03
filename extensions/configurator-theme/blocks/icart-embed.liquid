@@ -1,0 +1,56 @@
+{% if block.settings.enable_icart %}
+  {% assign icart_config = shop.metafields.configura.icart_config.value %}
+  {% if icart_config != blank %}
+    <script id="icart-storefront-data" type="application/json">
+      {
+        "shopCurrency": {{ shop.currency | json }},
+        "cartCurrency": {{ cart.currency.iso_code | default: shop.currency | json }},
+        "probeConverted": {{ 100000 | money_without_currency | json }},
+        "moneyFormat": {{ shop.money_format | json }},
+        "cartUrl": {{ routes.cart_url | json }},
+        "cartAddUrl": {{ routes.cart_add_url | json }},
+        "cartChangeUrl": {{ routes.cart_change_url | json }},
+        "cartUpdateUrl": {{ routes.cart_update_url | json }},
+        "interceptCartIcon": {{ block.settings.intercept_cart_icon | json }},
+        "config": {{ icart_config | json }}
+      }
+    </script>
+    <div id="icart-root" class="icart-root" aria-hidden="true"></div>
+    <button
+      type="button"
+      id="icart-sticky-bubble"
+      class="icart-sticky-bubble"
+      aria-label="Open Cart"
+      hidden
+    >
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+      <span id="icart-sticky-count" class="icart-sticky-count">0</span>
+    </button>
+    <script src="{{ 'icart-guard.js' | asset_url }}" defer></script>
+    <script src="{{ 'icart-shared.js' | asset_url }}" defer></script>
+    <script src="{{ 'icart-widgets.js' | asset_url }}" defer></script>
+  {% endif %}
+{% endif %}
+
+{% schema %}
+{
+  "name": "t:icart_embed.name",
+  "target": "body",
+  "stylesheet": "icart-storefront.css",
+  "javascript": "icart-storefront.js",
+  "settings": [
+    {
+      "type": "checkbox",
+      "id": "enable_icart",
+      "label": "t:icart_embed.settings.enable_icart",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "intercept_cart_icon",
+      "label": "t:icart_embed.settings.intercept_cart_icon",
+      "default": true
+    }
+  ]
+}
+{% endschema %}

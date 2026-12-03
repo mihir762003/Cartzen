@@ -1,0 +1,15 @@
+{
+  "icart_embed": {
+    "name": "Cartzen Slide Cart",
+    "settings": {
+      "enable_icart": "Enable Cartzen Drawer",
+      "intercept_cart_icon": "Intercept Cart Icon"
+    }
+  },
+  "icart_full_cart": {
+    "name": "Cartzen Full Cart",
+    "settings": {
+      "heading_override": "Heading Override"
+    }
+  }
+}

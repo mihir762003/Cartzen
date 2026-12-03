@@ -1,0 +1,958 @@
+import { useState } from "react";
+import { Form } from "react-router";
+
+import {
+  formatMoneyCents,
+  type CartItemsWidgetConfig,
+  type CartUpsellProductSpec,
+  type CheckoutAddonsWidgetConfig,
+  type CheckoutButtonWidgetConfig,
+  type CountdownTimerWidgetConfig,
+  type DiscountBoxWidgetConfig,
+  type HeaderWidgetConfig,
+  type ProductUpsellWidgetConfig,
+  type ProgressBarWidgetConfig,
+  type ProgressTierSpec,
+  type TrustBadgesWidgetConfig,
+} from "../../modules/icart/shared";
+import type { PreviewWidget } from "./CartLivePreview";
+import { ColorSwatchField } from "./ColorSwatchField";
+import { PaymentIconBadge } from "./PaymentIconBadge";
+
+export type EditorModuleKey =
+  | "design"
+  | "header"
+  | "announcements"
+  | "tiered_rewards"
+  | "discounts"
+  | "recommendations"
+  | "subscriptions"
+  | "upsells"
+  | "notes"
+  | "addons"
+  | "discount_codes"
+  | "express_payments"
+  | "trust_badges"
+  | "checkout"
+  | "settings";
+
+interface WidgetInspectorPanelProps {
+  widget: PreviewWidget;
+  activeModule: EditorModuleKey;
+  storeProducts: CartUpsellProductSpec[];
+  currencyCode?: string;
+  isBusy: boolean;
+}
+
+const EXPRESS_GATEWAYS = [
+  "Meta Pay",
+  "Amazon Pay",
+  "Apple Pay",
+  "PayPal",
+  "Shop Pay",
+  "Google Pay",
+] as const;
+
+export function WidgetInspectorPanel({
+  widget,
+  activeModule,
+  storeProducts,
+  currencyCode = "USD",
+  isBusy,
+}: WidgetInspectorPanelProps) {
+  const cfg = widget.configJson;
+  const pbCfg = cfg as unknown as ProgressBarWidgetConfig;
+  const [tiers, setTiers] = useState<ProgressTierSpec[]>(pbCfg.tiers ?? []);
+  const [calcMode, setCalcMode] = useState<ProgressBarWidgetConfig["calculationMode"]>(
+    pbCfg.calculationMode ?? "CART_TOTAL",
+  );
+  const [activeTierIdx, setActiveTierIdx] = useState(0);
+  const [giftPickerTierIdx, setGiftPickerTierIdx] = useState<number | null>(null);
+
+  const caCfg = cfg as unknown as CheckoutAddonsWidgetConfig;
+
+  const upCfg = cfg as unknown as ProductUpsellWidgetConfig;
+  const [upsellProducts, setUpsellProducts] = useState<CartUpsellProductSpec[]>(upCfg.products ?? []);
+  const [showUpsellModal, setShowUpsellModal] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+
+  const tbCfg = cfg as unknown as TrustBadgesWidgetConfig;
+  const [gateways, setGateways] = useState<string[]>(
+    tbCfg.paymentGateways?.length ? tbCfg.paymentGateways : ["Apple Pay", "Shop Pay", "Google Pay"],
+  );
+
+  const filteredCatalog = storeProducts.filter((p) =>
+    p.title.toLowerCase().includes(pickerSearch.trim().toLowerCase()),
+  );
+
+  const toggleUpsellProduct = (prod: CartUpsellProductSpec) => {
+    setUpsellProducts((prev) =>
+      prev.some((x) => x.shopifyProductId === prod.shopifyProductId)
+        ? prev.filter((x) => x.shopifyProductId !== prod.shopifyProductId)
+        : [...prev, prod],
+    );
+  };
+
+  const updateTier = (idx: number, patch: Partial<ProgressTierSpec>) => {
+    setTiers((prev) => prev.map((t, i) => (i === idx ? { ...t, ...patch } : t)));
+  };
+
+  const addTier = () => {
+    if (tiers.length >= 4) return;
+    const nextIdx = tiers.length;
+    setTiers((prev) => [
+      ...prev,
+      {
+        id: `tier-${Date.now().toString(36)}`,
+        title: "Free Shipping",
+        rewardType: "FREE_SHIPPING",
+        thresholdType: "SUBTOTAL",
+        thresholdValue: 10000,
+        discountValue: 0,
+        rewardDescription: "Unlock reward at $100",
+        titleBeforeAchieving: "You are {AMOUNT} away from unlocking this reward!",
+      },
+    ]);
+    setActiveTierIdx(nextIdx);
+  };
+
+  const removeTier = (idx: number) => {
+    setTiers((prev) => prev.filter((_, i) => i !== idx));
+    setActiveTierIdx((i) => Math.max(0, Math.min(i, tiers.length - 2)));
+  };
+
+  const toggleGateway = (name: string) => {
+    setGateways((prev) =>
+      prev.includes(name) ? prev.filter((g) => g !== name) : [...prev, name],
+    );
+  };
+
+  const renderCheckHiddenInputs = (ca: Partial<CheckoutAddonsWidgetConfig>, omit: Array<keyof CheckoutAddonsWidgetConfig>) => {
+    const keep = (k: keyof CheckoutAddonsWidgetConfig) => !omit.includes(k);
+    return (
+      <>
+        {keep("enableProductAddon") && widget.enabled && ca.enableProductAddon ? <input type="hidden" name="enableProductAddon" value="on" /> : null}
+        {keep("productAddonTitle") ? <input type="hidden" name="productAddonTitle" value={ca.productAddonTitle ?? "Priority Handling"} /> : null}
+        {keep("productAddonPriceCents") ? <input type="hidden" name="productAddonPriceDollars" value={((ca.productAddonPriceCents ?? 499) / 100).toFixed(2)} /> : null}
+        {keep("productAddonVariantId") ? <input type="hidden" name="productAddonVariantId" value={ca.productAddonVariantId ?? ""} /> : null}
+        {keep("includeAddonsInCount") && ca.includeAddonsInCount ? <input type="hidden" name="includeAddonsInCount" value="on" /> : null}
+        {keep("includeAddonTracking") && ca.includeAddonTracking ? <input type="hidden" name="includeAddonTracking" value="on" /> : null}
+        {keep("enableSubscriptionUpgrade") && widget.enabled && ca.enableSubscriptionUpgrade ? <input type="hidden" name="enableSubscriptionUpgrade" value="on" /> : null}
+        {keep("subscriptionDiscountPct") ? <input type="hidden" name="subscriptionDiscountPct" value={String(ca.subscriptionDiscountPct ?? 20)} /> : null}
+        {keep("subscriptionLabel") ? <input type="hidden" name="subscriptionLabel" value={ca.subscriptionLabel ?? "Upgrade to {{selling_plan_group_name}}"} /> : null}
+        {keep("overridePlanOptionsText") && ca.overridePlanOptionsText ? <input type="hidden" name="overridePlanOptionsText" value="on" /> : null}
+        {keep("preventDowngrades") && ca.preventDowngrades ? <input type="hidden" name="preventDowngrades" value="on" /> : null}
+        {keep("enableOrderNote") && widget.enabled && ca.enableOrderNote ? <input type="hidden" name="enableOrderNote" value="on" /> : null}
+        {keep("noteTitle") ? <input type="hidden" name="noteTitle" value={ca.noteTitle ?? ""} /> : null}
+        {keep("orderNotePlaceholder") ? <input type="hidden" name="orderNotePlaceholder" value={ca.orderNotePlaceholder ?? "Add delivery instructions..."} /> : null}
+        {keep("notePlacement") ? <input type="hidden" name="notePlacement" value={ca.notePlacement ?? "top_footer"} /> : null}
+        {keep("enableTermsCheckbox") && widget.enabled && ca.enableTermsCheckbox ? <input type="hidden" name="enableTermsCheckbox" value="on" /> : null}
+        {keep("termsLabel") ? <input type="hidden" name="termsLabel" value={ca.termsLabel ?? "I agree to the terms & conditions"} /> : null}
+      </>
+    );
+  };
+
+  const renderModuleFields = () => {
+    const wt = widget.widgetType;
+
+    if (wt === "HEADER") {
+      const h = cfg as unknown as HeaderWidgetConfig;
+      return (
+        <>
+          <div className="cfg-card" style={{ padding: "12px" }}>
+            <strong style={{ fontSize: "12.5px" }}>General</strong>
+            <div className="icart-grid-2">
+              <label className="icart-field">
+                Height
+                <select name="height" defaultValue={h.height ?? "tall"} className="icart-select">
+                  <option value="slim">Slim</option>
+                  <option value="tall">Tall</option>
+                </select>
+              </label>
+              <label className="icart-field">
+                Bottom border
+                <select name="bottomBorder" defaultValue={h.bottomBorder ?? "thin"} className="icart-select">
+                  <option value="none">None</option>
+                  <option value="thin">Thin</option>
+                </select>
+              </label>
+            </div>
+            <ColorSwatchField label="Background color" name="headerBgColor" defaultValue={h.headerBgColor ?? "#ffffff"} />
+          </div>
+
+          <div className="cfg-card" style={{ padding: "12px" }}>
+            <strong style={{ fontSize: "12.5px" }}>Title</strong>
+            <label className="icart-field">
+              Title Mode
+              <select name="titleMode" defaultValue={h.titleMode ?? "inherit"} className="icart-select">
+                <option value="inherit">Inherit from theme titles</option>
+                <option value="logo">Brand logo</option>
+                <option value="custom">Define text styles</option>
+              </select>
+            </label>
+            <label className="icart-field">
+              Text (use {"{{cart_quantity}}"} for # of items)
+              <input type="text" name="heading" defaultValue={h.heading ?? "Cart • {{cart_quantity}}"} className="icart-input" />
+            </label>
+            <label className="icart-field">
+              Brand Logo Image URL (used in Brand logo mode)
+              <input type="url" name="brandLogoUrl" defaultValue={h.brandLogoUrl ?? ""} placeholder="https://..." className="icart-input" />
+            </label>
+            <div className="icart-grid-2">
+              <label className="icart-field">
+                Alignment
+                <select name="alignment" defaultValue={h.alignment ?? "side"} className="icart-select">
+                  <option value="side">Side</option>
+                  <option value="center">Center</option>
+                </select>
+              </label>
+              <label className="icart-field">
+                Heading element
+                <select name="headingElement" defaultValue={h.headingElement ?? "h3"} className="icart-select">
+                  <option value="h2">Heading 2 (H2)</option>
+                  <option value="h3">Heading 3 (H3)</option>
+                  <option value="h4">Heading 4 (H4)</option>
+                </select>
+              </label>
+            </div>
+            <label className="icart-check">
+              <input type="checkbox" name="showItemCount" defaultChecked={h.showItemCount !== false} />
+              <span>Append cart count automatically if {"{{cart_quantity}}"} not in Text</span>
+            </label>
+            <label className="icart-field">
+              Top Sub-Announcement (optional)
+              <input type="text" name="announcementText" defaultValue={h.announcementText ?? ""} className="icart-input" />
+            </label>
+          </div>
+
+          <div className="cfg-card" style={{ padding: "12px" }}>
+            <strong style={{ fontSize: "12.5px" }}>Close button</strong>
+            <label className="icart-field">
+              Location
+              <select name="closeButtonLocation" defaultValue={h.closeButtonLocation ?? "right"} className="icart-select">
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <div className="icart-grid-2">
+              <ColorSwatchField label="Background color" name="closeBgColor" defaultValue={h.closeBgColor ?? "#f3f4f6"} />
+              <ColorSwatchField label="Icon color" name="closeIconColor" defaultValue={h.closeIconColor ?? "#111827"} />
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    if (wt === "COUNTDOWN_TIMER") {
+      const ct = cfg as unknown as CountdownTimerWidgetConfig;
+      return (
+        <>
+          <div className="icart-grid-2">
+            <label className="icart-field">
+              Height
+              <select name="height" defaultValue={ct.height ?? "normal"} className="icart-select">
+                <option value="slim">Slim</option>
+                <option value="normal">Normal</option>
+                <option value="thick">Thick</option>
+              </select>
+            </label>
+            <label className="icart-field">
+              Position
+              <select name="position" defaultValue={ct.position ?? "before_products"} className="icart-select">
+                <option value="before_products">Before products</option>
+                <option value="after_products">After products</option>
+              </select>
+            </label>
+          </div>
+          <label className="icart-field">
+            Timer duration (minutes)
+            <input type="number" min="0" max="120" name="minutes" defaultValue={ct.minutes ?? 10} className="icart-input" />
+          </label>
+          <label className="icart-field">
+            Announcement text (use {"{TIMER}"} for live countdown)
+            <textarea
+              name="messageTemplate"
+              rows={2}
+              defaultValue={ct.messageTemplate ?? "Your products are reserved for {TIMER} minutes!"}
+              className="icart-textarea"
+            />
+          </label>
+          <label className="icart-field">
+            Font size (10px – 24px)
+            <input type="number" min="10" max="24" name="fontSizePx" defaultValue={ct.fontSizePx ?? 12} className="icart-input" />
+          </label>
+          <div className="icart-grid-2">
+            <ColorSwatchField label="Background color" name="bgColor" defaultValue={ct.bgColor ?? "#CDF0F0"} />
+            <ColorSwatchField label="Border color" name="borderColor" defaultValue={ct.borderColor ?? "#C5F6FD"} />
+          </div>
+        </>
+      );
+    }
+
+    if (wt === "PROGRESS_BAR") {
+      const activeTier = tiers[activeTierIdx] ?? null;
+      return (
+        <>
+          <input type="hidden" name="tiersJson" value={JSON.stringify(tiers)} />
+          <label className="icart-check">
+            <input type="checkbox" name="showOnEmptyCart" defaultChecked={Boolean(pbCfg.showOnEmptyCart)} />
+            <span>Show rewards on empty cart</span>
+          </label>
+          <label className="icart-check">
+            <input type="checkbox" name="autoAddFreeGift" defaultChecked={pbCfg.autoAddFreeGift !== false} />
+            <span>Automatically add unlocked Free Gift to cart</span>
+          </label>
+          <div className="icart-grid-2">
+            <ColorSwatchField label="Bar background color" name="trackColor" defaultValue={pbCfg.trackColor ?? "#E2E2E2"} />
+            <ColorSwatchField label="Bar foreground color" name="barColor" defaultValue={pbCfg.barColor ?? "#008060"} />
+            <ColorSwatchField label="Complete tier icon color" name="completeIconColor" defaultValue={pbCfg.completeIconColor ?? "#008060"} />
+            <ColorSwatchField label="Incomplete tier icon color" name="incompleteIconColor" defaultValue={pbCfg.incompleteIconColor ?? "#4D4949"} />
+          </div>
+          <label className="icart-field">
+            Text after completing full rewards bar
+            <input type="text" name="completionText" defaultValue={pbCfg.completionText ?? "🎉 Success! You've unlocked all rewards."} className="icart-input" />
+          </label>
+          <label className="icart-field">
+            Rewards calculation
+            <select
+              name="calculationMode"
+              value={calcMode}
+              onChange={(e) => {
+                const next = e.target.value as ProgressBarWidgetConfig["calculationMode"];
+                setCalcMode(next);
+                setTiers((prev) =>
+                  prev.map((t) => ({
+                    ...t,
+                    thresholdType: next === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
+                    thresholdValue:
+                      next === "QUANTITY" && t.thresholdType !== "QUANTITY"
+                        ? Math.max(1, Math.round(t.thresholdValue / 1000) || 2)
+                        : next !== "QUANTITY" && t.thresholdType === "QUANTITY"
+                          ? Math.max(100, t.thresholdValue * 2500)
+                          : t.thresholdValue,
+                  })),
+                );
+              }}
+              className="icart-select"
+            >
+              <option value="CART_TOTAL">Cart total ({currencyCode})</option>
+              <option value="SUBTOTAL_BEFORE_DISCOUNT">Subtotal before discounts</option>
+              <option value="QUANTITY">Cart item quantity</option>
+            </select>
+          </label>
+
+          <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "10px" }}>
+            <div className="cfg-card-header" style={{ marginBottom: "8px" }}>
+              <strong style={{ fontSize: "12.5px" }}>Tier settings ({tiers.length} of 4 tiers)</strong>
+            </div>
+            <div className="cfg-inline-actions" style={{ marginBottom: "10px" }}>
+              {tiers.map((t, i) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="icart-icon-btn"
+                  style={{
+                    background: activeTierIdx === i ? "#e5e7eb" : "#fff",
+                    fontWeight: activeTierIdx === i ? 700 : 500,
+                  }}
+                  onClick={() => setActiveTierIdx(i)}
+                >
+                  Tier {i + 1}
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    style={{ marginLeft: "6px", color: "#6b7280" }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeTier(i);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") removeTier(i);
+                    }}
+                  >
+                    ×
+                  </span>
+                </button>
+              ))}
+              {tiers.length < 4 ? (
+                <button type="button" className="icart-icon-btn" style={{ borderStyle: "dashed" }} onClick={addTier}>
+                  + Add tier
+                </button>
+              ) : null}
+            </div>
+
+            {activeTier ? (
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: "10px", padding: "12px", background: "#f9fafb", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div className="icart-grid-2">
+                  <label className="icart-field">
+                    Reward type
+                    <select className="icart-select" value={activeTier.rewardType} onChange={(e) => updateTier(activeTierIdx, { rewardType: e.target.value as ProgressTierSpec["rewardType"] })}>
+                      <option value="FREE_SHIPPING">Free shipping</option>
+                      <option value="PERCENTAGE">Percentage discount (%)</option>
+                      <option value="FIXED_AMOUNT">Fixed discount ({currencyCode})</option>
+                      <option value="FREE_GIFT">Product (Free Gift)</option>
+                    </select>
+                  </label>
+                  <label className="icart-field">
+                    {activeTier.thresholdType === "QUANTITY" ? "Minimum quantity" : `Minimum amount (${currencyCode})`}
+                    <input
+                      key={`thresh-${activeTier.id}-${activeTier.thresholdType}`}
+                      type="number"
+                      min="1"
+                      step={activeTier.thresholdType === "QUANTITY" ? "1" : "0.01"}
+                      className="icart-input"
+                      defaultValue={activeTier.thresholdType === "QUANTITY" ? activeTier.thresholdValue : (activeTier.thresholdValue / 100).toFixed(2)}
+                      onChange={(e) => {
+                        const num = Number.parseFloat(e.target.value || "0");
+                        if (Number.isNaN(num)) return;
+                        updateTier(activeTierIdx, {
+                          thresholdValue: activeTier.thresholdType === "QUANTITY" ? Math.max(1, Math.round(num || 1)) : Math.max(100, Math.round((num || 1) * 100)),
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <label className="icart-field">
+                  Reward title / Milestone label
+                  <input type="text" className="icart-input" value={activeTier.title} onChange={(e) => updateTier(activeTierIdx, { title: e.target.value })} />
+                </label>
+                <label className="icart-field">
+                  Reward description (shown below milestone icon)
+                  <input type="text" className="icart-input" value={activeTier.rewardDescription ?? activeTier.title} onChange={(e) => updateTier(activeTierIdx, { rewardDescription: e.target.value })} />
+                </label>
+                <label className="icart-field">
+                  Title before achieving tier (use {"{AMOUNT}"})
+                  <input type="text" className="icart-input" value={activeTier.titleBeforeAchieving ?? ""} placeholder="You are {AMOUNT} away from Free Gift" onChange={(e) => updateTier(activeTierIdx, { titleBeforeAchieving: e.target.value })} />
+                </label>
+
+                {activeTier.rewardType === "PERCENTAGE" || activeTier.rewardType === "FIXED_AMOUNT" ? (
+                  <label className="icart-field">
+                    {activeTier.rewardType === "PERCENTAGE" ? "Discount (%)" : `Discount (${currencyCode})`}
+                    <input
+                      key={`disc-${activeTier.id}-${activeTier.rewardType}`}
+                      type="number"
+                      min="1"
+                      step={activeTier.rewardType === "PERCENTAGE" ? "1" : "0.01"}
+                      className="icart-input"
+                      defaultValue={activeTier.rewardType === "PERCENTAGE" ? activeTier.discountValue : (activeTier.discountValue / 100).toFixed(2)}
+                      onChange={(e) => {
+                        const num = Number.parseFloat(e.target.value || "0");
+                        if (Number.isNaN(num)) return;
+                        updateTier(activeTierIdx, {
+                          discountValue: activeTier.rewardType === "PERCENTAGE" ? Math.max(1, Math.min(95, Math.round(num || 0))) : Math.max(1, Math.round((num || 0) * 100)),
+                        });
+                      }}
+                    />
+                  </label>
+                ) : null}
+
+                {activeTier.rewardType === "FREE_GIFT" ? (
+                  <div className="icart-field">
+                    <span>Gift Product</span>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#fff", border: "1px solid #d1d5db", borderRadius: "8px", padding: "8px 10px" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 500 }}>{activeTier.giftTitle || "No gift product chosen"}</span>
+                      <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(activeTierIdx)}>
+                        + Add product
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </>
+      );
+    }
+
+    if (wt === "PRODUCT_UPSELL") {
+      if (activeModule === "recommendations") {
+        return (
+          <>
+            <input type="hidden" name="productsJson" value={JSON.stringify(upsellProducts)} />
+            <input type="hidden" name="heading" value={upCfg.heading ?? "You may also like"} />
+            <input type="hidden" name="layout" value={upCfg.layout ?? "carousel"} />
+            <input type="hidden" name="hasUpsellAutoplay" value="1" />
+            {upCfg.autoplaySlider !== false ? <input type="hidden" name="autoplaySlider" value="on" /> : null}
+            <input type="hidden" name="autoplayIntervalSec" value={String(upCfg.autoplayIntervalSec ?? 3)} />
+            <input type="hidden" name="ctaLabel" value={upCfg.ctaLabel ?? "+ Add"} />
+            {upCfg.hideIfInCart !== false ? <input type="hidden" name="hideIfInCart" value="on" /> : null}
+            <input type="hidden" name="minCartDollars" value={((upCfg.minCartCents ?? 0) / 100).toFixed(2)} />
+            <input type="hidden" name="maxItemsToShow" value={String(upCfg.maxItemsToShow ?? 4)} />
+
+            <p className="cfg-card-desc" style={{ marginTop: 0 }}>
+              <strong>Recommendations settings</strong> · Displays when cart is empty.
+            </p>
+            <label className="icart-field">
+              Edit header text
+              <input type="text" name="emptyHeaderText" defaultValue={upCfg.emptyHeaderText ?? "Add your favourite items to your cart."} className="icart-input" />
+            </label>
+            <label className="icart-check">
+              <input type="checkbox" name="enableShopNowButton" defaultChecked={Boolean(upCfg.enableShopNowButton)} />
+              <span>Enable &lsquo;Shop now&rsquo; button</span>
+            </label>
+            <div className="icart-grid-2">
+              <label className="icart-field">
+                Edit button text
+                <input type="text" name="shopNowText" defaultValue={upCfg.shopNowText ?? "Shop Now"} className="icart-input" />
+              </label>
+              <label className="icart-field">
+                Edit button URL
+                <input type="text" name="shopNowUrl" defaultValue={upCfg.shopNowUrl ?? "/collections"} className="icart-input" />
+              </label>
+            </div>
+            <label className="icart-field">
+              Product recommendations header text
+              <input type="text" name="recsHeading" defaultValue={upCfg.recsHeading ?? "You may also like"} className="icart-input" />
+            </label>
+            <button type="button" className="icart-icon-btn" style={{ width: "100%", padding: "9px", fontWeight: 600 }} onClick={() => setShowUpsellModal(true)}>
+              Configure manual recommendations ({upsellProducts.length} selected)
+            </button>
+            <label className="icart-field">
+              Maximum number of recommendations to display
+              <input type="number" min="1" max="12" name="recsMaxItems" defaultValue={upCfg.recsMaxItems ?? 3} className="icart-input" />
+            </label>
+          </>
+        );
+      }
+
+      return (
+        <>
+          <input type="hidden" name="productsJson" value={JSON.stringify(upsellProducts)} />
+          <input type="hidden" name="emptyHeaderText" value={upCfg.emptyHeaderText ?? "Add your favourite items to your cart."} />
+          {upCfg.enableShopNowButton ? <input type="hidden" name="enableShopNowButton" value="on" /> : null}
+          <input type="hidden" name="shopNowText" value={upCfg.shopNowText ?? "Shop Now"} />
+          <input type="hidden" name="shopNowUrl" value={upCfg.shopNowUrl ?? "/collections"} />
+          <input type="hidden" name="recsHeading" value={upCfg.recsHeading ?? "You may also like"} />
+          <input type="hidden" name="recsMaxItems" value={String(upCfg.recsMaxItems ?? 3)} />
+          <input type="hidden" name="hasUpsellAutoplay" value="1" />
+          <label className="icart-field">
+            Upsells Section Heading
+            <input type="text" name="heading" defaultValue={upCfg.heading ?? "You may also like:"} className="icart-input" />
+          </label>
+          <div className="icart-grid-2">
+            <label className="icart-field">
+              Layout Style
+              <select name="layout" defaultValue={upCfg.layout ?? "carousel"} className="icart-select">
+                <option value="carousel">Autoplay Slider / Carousel</option>
+                <option value="list">Stacked List</option>
+                <option value="grid">2-Column Grid</option>
+              </select>
+            </label>
+            <label className="icart-field">
+              CTA Button Text
+              <input type="text" name="ctaLabel" defaultValue={upCfg.ctaLabel ?? "+ Add"} className="icart-input" />
+            </label>
+          </div>
+          <div className="icart-grid-2" style={{ alignItems: "center" }}>
+            <label className="icart-check">
+              <input type="checkbox" name="autoplaySlider" defaultChecked={upCfg.autoplaySlider !== false} />
+              <span>Autoplay slider</span>
+            </label>
+            <label className="icart-field">
+              Slide interval (sec)
+              <input type="number" min="2" max="15" name="autoplayIntervalSec" defaultValue={upCfg.autoplayIntervalSec ?? 3} className="icart-input" />
+            </label>
+          </div>
+          <div className="icart-grid-2">
+            <label className="icart-field">
+              Min Cart Value ({currencyCode})
+              <input type="number" min="0" step="0.01" name="minCartDollars" defaultValue={((upCfg.minCartCents ?? 0) / 100).toFixed(2)} className="icart-input" />
+            </label>
+            <label className="icart-field">
+              Max Items
+              <input type="number" min="1" max="12" name="maxItemsToShow" defaultValue={upCfg.maxItemsToShow ?? 4} className="icart-input" />
+            </label>
+          </div>
+          <label className="icart-check">
+            <input type="checkbox" name="hideIfInCart" defaultChecked={upCfg.hideIfInCart !== false} />
+            <span>Hide item if already in cart</span>
+          </label>
+          <div style={{ border: "1px solid #e5e7eb", borderRadius: "9px", padding: "10px", background: "#f9fafb", display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div className="cfg-card-header">
+              <strong style={{ fontSize: "12.5px" }}>Selected Products ({upsellProducts.length})</strong>
+              <button type="button" className="icart-icon-btn" onClick={() => setShowUpsellModal(true)}>+ Select Products</button>
+            </div>
+            {upsellProducts.map((p) => {
+              const thumb = p.variants[0]?.imageUrl ?? p.imageUrl;
+              const soldOut = p.variants.length > 0 && p.variants.every((v) => v.availableForSale === false);
+              return (
+                <div key={p.shopifyProductId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", background: "#fff", padding: "6px 8px", borderRadius: "6px", border: "1px solid #e5e7eb", fontSize: "12px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                    {thumb ? (
+                      <img src={thumb} alt={p.title} className="cfg-thumb-sm" />
+                    ) : (
+                      <span className="cfg-thumb-placeholder">IMG</span>
+                    )}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                      <strong>{p.title}</strong> ({formatMoneyCents(p.priceCents, currencyCode)})
+                      {soldOut ? <span className="cfg-pill cfg-pill-muted" style={{ marginLeft: "6px", color: "#b91c1c", background: "#fee2e2" }}>Sold out</span> : null}
+                    </span>
+                  </div>
+                  <button type="button" className="icart-icon-btn" onClick={() => toggleUpsellProduct(p)}>✕</button>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      );
+    }
+
+    if (wt === "CHECKOUT_ADDONS") {
+      const ca = cfg as unknown as CheckoutAddonsWidgetConfig;
+      if (activeModule === "subscriptions") {
+        return (
+          <>
+            {renderCheckHiddenInputs(ca, ["enableSubscriptionUpgrade", "subscriptionLabel", "subscriptionDiscountPct", "overridePlanOptionsText", "preventDowngrades"])}
+            <label className="icart-check">
+              <input type="checkbox" name="enableSubscriptionUpgrade" defaultChecked={Boolean(ca.enableSubscriptionUpgrade)} />
+              <span>Enable Subscription Upgrades in cart</span>
+            </label>
+            <label className="icart-field">
+              Button text
+              <input type="text" name="subscriptionLabel" defaultValue={ca.subscriptionLabel ?? "Upgrade to {{selling_plan_group_name}}"} className="icart-input" />
+              <span style={{ fontSize: "11px", color: "#6b7280" }}>
+                Use {"{{selling_plan_group_name}}"} to show the selling plan name. Preview uses &ldquo;Subscribe &amp; Save {ca.subscriptionDiscountPct ?? 20}%&rdquo;.
+              </span>
+            </label>
+            <label className="icart-field">
+              Subscription Savings (%)
+              <input type="number" min="1" max="50" name="subscriptionDiscountPct" defaultValue={ca.subscriptionDiscountPct ?? 20} className="icart-input" />
+            </label>
+            <label className="icart-check">
+              <input type="checkbox" name="overridePlanOptionsText" defaultChecked={Boolean(ca.overridePlanOptionsText)} />
+              <span>Override subscription plan options text</span>
+            </label>
+            <label className="icart-check">
+              <input type="checkbox" name="preventDowngrades" defaultChecked={Boolean(ca.preventDowngrades)} />
+              <span>Prevent downgrades (lock subscription to prevent switching back to one-time)</span>
+            </label>
+          </>
+        );
+      }
+      if (activeModule === "notes") {
+        return (
+          <>
+            {renderCheckHiddenInputs(ca, ["enableOrderNote", "noteTitle", "orderNotePlaceholder", "notePlacement"])}
+            <label className="icart-check">
+              <input type="checkbox" name="enableOrderNote" defaultChecked={ca.enableOrderNote !== false} />
+              <span>Show Additional Notes box inside cart</span>
+            </label>
+            <label className="icart-field">
+              Notes title / Notice text
+              <input type="text" name="noteTitle" defaultValue={ca.noteTitle ?? ""} placeholder="Please note: ..." className="icart-input" />
+            </label>
+            <label className="icart-field">
+              Notes placeholder
+              <input type="text" name="orderNotePlaceholder" defaultValue={ca.orderNotePlaceholder ?? "Add delivery instructions or gift message..."} className="icart-input" />
+            </label>
+            <label className="icart-field">
+              Notes placement
+              <select name="notePlacement" defaultValue={ca.notePlacement ?? "top_footer"} className="icart-select">
+                <option value="top_footer">Top of footer</option>
+                <option value="below_items">Below cart items</option>
+                <option value="bottom_footer">Bottom of footer</option>
+              </select>
+            </label>
+          </>
+        );
+      }
+      return (
+        <>
+          {renderCheckHiddenInputs(ca, ["enableProductAddon", "productAddonTitle", "productAddonPriceCents", "productAddonVariantId", "includeAddonsInCount", "includeAddonTracking", "enableTermsCheckbox", "termsLabel"])}
+          <label className="icart-check">
+            <input type="checkbox" name="enableProductAddon" defaultChecked={Boolean(ca.enableProductAddon)} />
+            <span>Product add-on toggle</span>
+          </label>
+          <div className="icart-grid-2">
+            <label className="icart-field">
+              Product Add-on Title
+              <input type="text" name="productAddonTitle" defaultValue={ca.productAddonTitle ?? "Priority Handling"} className="icart-input" />
+            </label>
+            <label className="icart-field">
+              Price ({currencyCode})
+              <input type="number" step="0.01" min="0" name="productAddonPriceDollars" defaultValue={((ca.productAddonPriceCents ?? 499) / 100).toFixed(2)} className="icart-input" />
+            </label>
+          </div>
+
+          <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
+            <strong style={{ fontSize: "12px" }}>Advanced settings</strong>
+            <label className="icart-check">
+              <input type="checkbox" name="includeAddonsInCount" defaultChecked={Boolean(ca.includeAddonsInCount)} />
+              <span>Include addons in cart item count</span>
+            </label>
+            <label className="icart-check">
+              <input type="checkbox" name="includeAddonTracking" defaultChecked={ca.includeAddonTracking !== false} />
+              <span>Include addon tracking on orders</span>
+            </label>
+            <label className="icart-check">
+              <input type="checkbox" name="enableTermsCheckbox" defaultChecked={Boolean(ca.enableTermsCheckbox)} />
+              <span>Require Terms &amp; Conditions checkbox</span>
+            </label>
+            <input type="text" name="termsLabel" defaultValue={ca.termsLabel ?? "I agree to the terms & conditions"} className="icart-input" />
+          </div>
+        </>
+      );
+    }
+
+    if (wt === "DISCOUNT_BOX") {
+      const dbx = cfg as unknown as DiscountBoxWidgetConfig;
+      return (
+        <>
+          <label className="icart-field">
+            Discount input placeholder
+            <input type="text" name="placeholder" defaultValue={dbx.placeholder ?? "Discount code"} className="icart-input" />
+          </label>
+          <label className="icart-field">
+            Discount apply button text
+            <input type="text" name="applyButtonText" defaultValue={dbx.applyButtonText ?? "Apply"} className="icart-input" />
+          </label>
+        </>
+      );
+    }
+
+    if (wt === "TRUST_BADGES") {
+      const tb = cfg as unknown as TrustBadgesWidgetConfig;
+      if (activeModule === "express_payments") {
+        return (
+          <>
+            <input type="hidden" name="hasTrustBarField" value="1" />
+            {widget.enabled && tb.showTrustBar !== false ? <input type="hidden" name="showTrustBar" value="on" /> : null}
+            <input type="hidden" name="badgesText" value={tb.badgesText ?? "30-Day Money Back Guarantee"} />
+            <input type="hidden" name="presetStyle" value={tb.presetStyle ?? "benefits_bar"} />
+            <input type="hidden" name="badgeImageUrl" value={tb.badgeImageUrl ?? ""} />
+            <input type="hidden" name="position" value={tb.position ?? "top"} />
+            <input type="hidden" name="customHtml" value={tb.customHtml ?? ""} />
+            <label className="icart-check">
+              <input type="checkbox" name="showPaymentIcons" defaultChecked={tb.showPaymentIcons !== false} />
+              <span>Show express payment gateways in cart</span>
+            </label>
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <strong style={{ fontSize: "12px" }}>Payment gateways</strong>
+              {EXPRESS_GATEWAYS.map((gw) => (
+                <label key={gw} className="icart-check" style={{ padding: "8px 10px", border: "1px solid #e5e7eb", borderRadius: "8px", background: "#fff", justifyContent: "space-between" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                    <input type="checkbox" name="paymentGateways" value={gw} checked={gateways.includes(gw)} onChange={() => toggleGateway(gw)} />
+                    <span>{gw}</span>
+                  </span>
+                  <PaymentIconBadge name={gw} />
+                </label>
+              ))}
+            </div>
+          </>
+        );
+      }
+      return (
+        <>
+          <input type="hidden" name="hasTrustBarField" value="1" />
+          {gateways.map((gw) => (
+            <input key={gw} type="hidden" name="paymentGateways" value={gw} />
+          ))}
+          {widget.enabled && tb.showPaymentIcons !== false ? <input type="hidden" name="showPaymentIcons" value="on" /> : null}
+          <label className="icart-check">
+            <input type="checkbox" name="showTrustBar" defaultChecked={tb.showTrustBar !== false} />
+            <span>Show trust badges bar in cart</span>
+          </label>
+          <label className="icart-field">
+            Preset Style
+            <select name="presetStyle" defaultValue={tb.presetStyle ?? "benefits_bar"} className="icart-select">
+              <option value="benefits_bar">3-Column Guarantee &amp; Returns Bar</option>
+              <option value="payment_pills">Compact Shield &amp; Payment Badges</option>
+            </select>
+          </label>
+          <label className="icart-field">
+            Custom Badge Image URL (optional)
+            <input type="url" name="badgeImageUrl" defaultValue={tb.badgeImageUrl ?? ""} placeholder="https://..." className="icart-input" />
+          </label>
+          <label className="icart-field">
+            Position
+            <select name="position" defaultValue={tb.position ?? "top"} className="icart-select">
+              <option value="top">Top of Checkout Footer</option>
+              <option value="bottom">Bottom of Checkout Footer</option>
+            </select>
+          </label>
+          <label className="icart-field">
+            Guarantee Copy
+            <input type="text" name="badgesText" defaultValue={tb.badgesText ?? "30-Day Money Back Guarantee"} className="icart-input" />
+          </label>
+        </>
+      );
+    }
+
+    if (wt === "CART_ITEMS") {
+      const ci = cfg as unknown as CartItemsWidgetConfig;
+      return (
+        <>
+          <label className="icart-check">
+            <input type="checkbox" name="showCompareAtPrice" defaultChecked={ci.showCompareAtPrice !== false} />
+            <span>Show compare-at strikethrough prices</span>
+          </label>
+          <label className="icart-field">
+            Empty Cart Message
+            <input type="text" name="emptyCartText" defaultValue={ci.emptyCartText ?? "Your cart is currently empty."} className="icart-input" />
+          </label>
+          <label className="icart-field">
+            Empty Cart CTA Button
+            <input type="text" name="emptyCartCta" defaultValue={ci.emptyCartCta ?? "Continue shopping"} className="icart-input" />
+          </label>
+        </>
+      );
+    }
+
+    const cb = cfg as unknown as CheckoutButtonWidgetConfig;
+    return (
+      <>
+        <label className="icart-field">
+          Checkout Button Label
+          <input type="text" name="checkoutText" defaultValue={cb.checkoutText ?? "Checkout"} className="icart-input" />
+        </label>
+        <label className="icart-field">
+          Continue Shopping Label (optional)
+          <input type="text" name="continueShoppingText" defaultValue={cb.continueShoppingText ?? ""} className="icart-input" />
+        </label>
+      </>
+    );
+  };
+
+  const MODULE_META: Record<string, { title: string; subFeature?: string }> = {
+    header: { title: "Header" },
+    announcements: { title: "Announcements" },
+    tiered_rewards: { title: "Tiered Rewards" },
+    recommendations: { title: "Recommendations" },
+    subscriptions: { title: "Subscription Upgrades", subFeature: "enableSubscriptionUpgrade" },
+    upsells: { title: "Upsells" },
+    addons: { title: "Add-ons", subFeature: "enableProductAddon" },
+    discount_codes: { title: "Discount Codes" },
+    express_payments: { title: "Express Payments", subFeature: "showPaymentIcons" },
+    trust_badges: { title: "Trust Badges", subFeature: "showTrustBar" },
+    checkout: { title: "Checkout CTA" },
+  };
+  const subFeature = MODULE_META[activeModule]?.subFeature ?? "";
+  const effectiveEnabled = !widget.enabled
+    ? false
+    : activeModule === "express_payments"
+      ? tbCfg.showPaymentIcons !== false
+      : activeModule === "trust_badges"
+        ? tbCfg.showTrustBar !== false
+        : activeModule === "subscriptions"
+          ? Boolean(caCfg.enableSubscriptionUpgrade)
+          : activeModule === "addons"
+            ? Boolean(caCfg.enableProductAddon || caCfg.enableTermsCheckbox)
+            : true;
+  const headerTitle = MODULE_META[activeModule]?.title ?? widget.title;
+
+  return (
+    <div className="icart-panel">
+      <div className="cfg-card-header" style={{ paddingBottom: "10px", borderBottom: "1px solid #e5e7eb" }}>
+        <div className="cfg-inline-actions">
+          <strong style={{ fontSize: "15px", color: "#111827" }}>{headerTitle}</strong>
+          <span className={`cfg-pill ${effectiveEnabled ? "cfg-pill-success" : "cfg-pill-muted"}`}>
+            {effectiveEnabled ? "Active" : "Disabled"}
+          </span>
+        </div>
+        <Form method="post">
+          <input type="hidden" name="intent" value="toggle-widget" />
+          <input type="hidden" name="widgetId" value={widget.id} />
+          {subFeature ? <input type="hidden" name="subFeature" value={subFeature} /> : null}
+          <input type="hidden" name="nextEnabled" value={effectiveEnabled ? "false" : "true"} />
+          <s-button type="submit" variant={effectiveEnabled ? "secondary" : "primary"} disabled={isBusy}>
+            {effectiveEnabled ? "Disable" : "Enable"}
+          </s-button>
+        </Form>
+      </div>
+
+      <Form key={`${activeModule}-${widget.id}-${effectiveEnabled}`} method="post" className="icart-field-stack" style={{ marginTop: "6px" }}>
+        <input type="hidden" name="intent" value="update-widget" />
+        <input type="hidden" name="widgetId" value={widget.id} />
+        <input type="hidden" name="widgetType" value={widget.widgetType} />
+        <input type="hidden" name="title" value={widget.title} />
+        {widget.enabled || subFeature ? <input type="hidden" name="enabled" value="on" /> : null}
+
+        {renderModuleFields()}
+
+        <div className="cfg-inline-actions" style={{ marginTop: "8px", paddingTop: "10px", borderTop: "1px solid #e5e7eb" }}>
+          <s-button type="submit" variant="primary" disabled={isBusy}>
+            Save Module Settings
+          </s-button>
+        </div>
+      </Form>
+
+      {showUpsellModal ? (
+        <div className="icart-modal-backdrop">
+          <div className="icart-modal">
+            <div className="icart-drawer-head" style={{ borderBottom: "1px solid #e5e7eb" }}>
+              <div className="icart-drawer-head-row">
+                <strong>Select Shopify Products</strong>
+                <button type="button" className="icart-icon-btn" onClick={() => setShowUpsellModal(false)}>Done</button>
+              </div>
+              <input type="search" className="icart-input" placeholder="Search products..." value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} />
+            </div>
+            <div className="icart-modal-body">
+              {filteredCatalog.map((prod) => {
+                const picked = upsellProducts.some((x) => x.shopifyProductId === prod.shopifyProductId);
+                const soldOut = prod.variants.length > 0 && prod.variants.every((v) => v.availableForSale === false);
+                const thumb = prod.variants[0]?.imageUrl ?? prod.imageUrl;
+                return (
+                  <div key={prod.shopifyProductId} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "8px", border: picked ? "1px solid #008060" : "1px solid #e5e7eb", borderRadius: "8px", background: picked ? "#ecfdf5" : soldOut ? "#f9fafb" : "#fff", opacity: soldOut && !picked ? 0.65 : 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+                      {thumb ? <img src={thumb} alt={prod.title} className="cfg-thumb-sm" /> : <span className="cfg-thumb-placeholder">IMG</span>}
+                      <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                        {prod.title} ({formatMoneyCents(prod.priceCents, currencyCode)})
+                        {soldOut ? <span className="cfg-pill cfg-pill-muted" style={{ marginLeft: "6px", color: "#b91c1c", background: "#fee2e2" }}>Sold out</span> : null}
+                      </span>
+                    </div>
+                    <button type="button" className="icart-icon-btn" disabled={soldOut && !picked} onClick={() => toggleUpsellProduct(prod)}>
+                      {picked ? "Remove" : soldOut ? "Sold out" : "Select"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {giftPickerTierIdx !== null ? (
+        <div className="icart-modal-backdrop">
+          <div className="icart-modal">
+            <div className="icart-drawer-head" style={{ borderBottom: "1px solid #e5e7eb" }}>
+              <div className="icart-drawer-head-row">
+                <strong>Choose Free Gift Product</strong>
+                <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(null)}>Close</button>
+              </div>
+              <input type="search" className="icart-input" placeholder="Search gift product..." value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} />
+            </div>
+            <div className="icart-modal-body">
+              {filteredCatalog.map((prod) => (
+                <div key={prod.shopifyProductId} style={{ border: "1px solid #e5e7eb", borderRadius: "9px", padding: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                  <strong style={{ fontSize: "13px" }}>{prod.title}</strong>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {prod.variants.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className="icart-icon-btn"
+                        disabled={v.availableForSale === false}
+                        onClick={() => {
+                          updateTier(giftPickerTierIdx, {
+                            giftProductId: prod.shopifyProductId,
+                            giftVariantId: v.id,
+                            giftTitle: v.title && v.title !== "Default Title" ? `${prod.title} (${v.title})` : prod.title,
+                            giftImageUrl: v.imageUrl ?? prod.imageUrl,
+                          });
+                          setGiftPickerTierIdx(null);
+                        }}
+                      >
+                        Gift: {v.title} ({formatMoneyCents(v.priceCents, currencyCode)}){v.availableForSale === false ? " · Sold out" : ""}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,488 @@
+export const CART_MODES = ["SLIDE_DRAWER", "POPUP_CART", "FULL_CART"] as const;
+export type CartModeValue = (typeof CART_MODES)[number];
+
+export const CART_MODE_LABELS: Record<CartModeValue, string> = {
+  SLIDE_DRAWER: "Slide Cart Drawer",
+  POPUP_CART: "Cart Popup Modal",
+  FULL_CART: "Full Cart Page",
+};
+
+export const CART_STATUSES = ["DRAFT", "ACTIVE"] as const;
+export type CartStatusValue = (typeof CART_STATUSES)[number];
+
+export const CART_WIDGET_TYPES = [
+  "HEADER",
+  "PROGRESS_BAR",
+  "CART_ITEMS",
+  "PRODUCT_UPSELL",
+  "CHECKOUT_ADDONS",
+  "DISCOUNT_BOX",
+  "COUNTDOWN_TIMER",
+  "TRUST_BADGES",
+  "CHECKOUT_BUTTON",
+] as const;
+export type CartWidgetTypeValue = (typeof CART_WIDGET_TYPES)[number];
+
+export const CART_WIDGET_META: Record<
+  CartWidgetTypeValue,
+  { label: string; description: string; badge: string }
+> = {
+  HEADER: {
+    label: "Cart Header",
+    description: "Title, live item count badge, and optional promo notice.",
+    badge: "Header",
+  },
+  PROGRESS_BAR: {
+    label: "Rewards Progress Bar",
+    description:
+      "Multi-tier bar for Free Shipping, discounts, and Auto Free Gifts.",
+    badge: "Rewards",
+  },
+  CART_ITEMS: {
+    label: "Cart Line Items",
+    description: "Product thumbnails, quantity stepper, remove & savings.",
+    badge: "Items",
+  },
+  PRODUCT_UPSELL: {
+    label: "Cart Upsells",
+    description: "Recommended 1-click add-ons with live Shopify variants.",
+    badge: "Upsell",
+  },
+  CHECKOUT_ADDONS: {
+    label: "Protection, Note & Terms",
+    description: "Optional shipping protection, delivery notes & T&C checkbox.",
+    badge: "Add-ons",
+  },
+  DISCOUNT_BOX: {
+    label: "Promo Code Box",
+    description: "Allow shoppers to pre-apply discount codes at checkout.",
+    badge: "Promo",
+  },
+  COUNTDOWN_TIMER: {
+    label: "Urgency Timer",
+    description: "Session reservation countdown banner inside the drawer.",
+    badge: "Timer",
+  },
+  TRUST_BADGES: {
+    label: "Trust & Payments",
+    description: "Security guarantee copy and accepted payment icons.",
+    badge: "Trust",
+  },
+  CHECKOUT_BUTTON: {
+    label: "Checkout Footer",
+    description: "Estimated savings, live subtotal & primary Checkout CTA.",
+    badge: "Checkout",
+  },
+};
+
+export interface ShopifyCartVariant {
+  id: string;
+  title: string;
+  priceCents: number;
+  compareAtPriceCents: number | null;
+  availableForSale: boolean;
+  inventoryQuantity: number | null;
+  imageUrl: string | null;
+}
+
+export interface CartUpsellProductSpec {
+  shopifyProductId: string;
+  title: string;
+  handle: string;
+  imageUrl: string | null;
+  priceCents: number;
+  compareAtPriceCents: number | null;
+  variants: ShopifyCartVariant[];
+}
+
+export interface ProgressTierSpec {
+  id: string;
+  title: string;
+  rewardType: "FREE_SHIPPING" | "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_GIFT";
+  thresholdType: "SUBTOTAL" | "QUANTITY";
+  thresholdValue: number; // cents when SUBTOTAL, integer count when QUANTITY
+  discountValue: number; // % integer or fixed cents
+  giftProductId?: string | null;
+  giftVariantId?: string | null;
+  giftTitle?: string | null;
+  giftImageUrl?: string | null;
+  rewardDescription?: string;
+  titleBeforeAchieving?: string;
+}
+
+export interface HeaderWidgetConfig {
+  heading: string;
+  announcementText: string;
+  showItemCount: boolean;
+  height?: "slim" | "tall";
+  bottomBorder?: "none" | "thin";
+  headerBgColor?: string;
+  titleMode?: "inherit" | "logo" | "custom";
+  brandLogoUrl?: string;
+  alignment?: "side" | "center";
+  headingElement?: "h2" | "h3" | "h4";
+  closeButtonLocation?: "left" | "right";
+  closeBgColor?: string;
+  closeIconColor?: string;
+}
+
+export interface ProgressBarWidgetConfig {
+  tiers: ProgressTierSpec[];
+  barColor: string;
+  trackColor: string;
+  autoAddFreeGift: boolean;
+  showOnEmptyCart?: boolean;
+  completeIconColor?: string;
+  incompleteIconColor?: string;
+  completionText?: string;
+  calculationMode?: "CART_TOTAL" | "SUBTOTAL_BEFORE_DISCOUNT" | "QUANTITY";
+}
+
+export interface CartItemsWidgetConfig {
+  showCompareAtPrice: boolean;
+  allowVariantChange: boolean;
+  showSubtotalSavings: boolean;
+  emptyCartText: string;
+  emptyCartCta: string;
+}
+
+export interface ProductUpsellWidgetConfig {
+  heading: string;
+  layout: "carousel" | "list" | "grid";
+  autoplaySlider?: boolean;
+  autoplayIntervalSec?: number;
+  ctaLabel: string;
+  hideIfInCart: boolean;
+  minCartCents: number;
+  maxItemsToShow: number;
+  products: CartUpsellProductSpec[];
+  emptyHeaderText?: string;
+  enableShopNowButton?: boolean;
+  shopNowText?: string;
+  shopNowUrl?: string;
+  recsHeading?: string;
+  recsMaxItems?: number;
+}
+
+export interface CheckoutAddonsWidgetConfig {
+  enableShippingProtection: boolean;
+  protectionTitle: string;
+  protectionPriceCents: number;
+  protectionVariantId: string | null;
+  enableProductAddon?: boolean;
+  productAddonTitle?: string;
+  productAddonPriceCents?: number;
+  productAddonVariantId?: string | null;
+  includeAddonsInCount?: boolean;
+  includeAddonTracking?: boolean;
+  enableSubscriptionUpgrade?: boolean;
+  subscriptionDiscountPct?: number;
+  subscriptionLabel?: string;
+  overridePlanOptionsText?: boolean;
+  preventDowngrades?: boolean;
+  enableOrderNote: boolean;
+  noteTitle?: string;
+  orderNotePlaceholder: string;
+  notePlacement?: "top_footer" | "below_items" | "bottom_footer";
+  enableTermsCheckbox: boolean;
+  termsLabel: string;
+}
+
+export interface DiscountBoxWidgetConfig {
+  placeholder: string;
+  applyButtonText: string;
+}
+
+export interface CountdownTimerWidgetConfig {
+  minutes: number;
+  messageTemplate: string; // e.g. "Your products are reserved for {TIMER} minutes!"
+  height?: "slim" | "normal" | "thick";
+  position?: "before_products" | "after_products";
+  fontSizePx?: number;
+  bgColor?: string;
+  borderColor?: string;
+}
+
+export interface TrustBadgesWidgetConfig {
+  badgesText: string;
+  showTrustBar?: boolean;
+  showPaymentIcons: boolean;
+  paymentGateways?: string[];
+  presetStyle?: "benefits_bar" | "payment_pills" | "custom";
+  badgeImageUrl?: string;
+  position?: "top" | "bottom";
+  customHtml: string;
+}
+
+export interface CheckoutButtonWidgetConfig {
+  checkoutText: string;
+  continueShoppingText: string;
+  showViewCartLink: boolean;
+  showEstimatedSavings: boolean;
+}
+
+export type StickyIconStyle = "bag" | "tote" | "cart";
+export type StickyPosition =
+  | "bottom-right"
+  | "bottom-left"
+  | "middle-right"
+  | "top-right"
+  | "top-left";
+export type StickyDevice = "all" | "desktop" | "mobile";
+
+export interface CartDesignConfig {
+  drawerWidthPx: number;
+  desktopWidthMode?: "default" | "narrow" | "wide";
+  mobileWidthMode?: "full" | "compact";
+  inheritThemeFonts?: boolean;
+  showStrikethroughPrices?: boolean;
+  enableSubtotalLine?: boolean;
+  backgroundColor: string;
+  cardColor: string;
+  textColor: string;
+  headingColor: string;
+  accentColor: string;
+  savingsTextColor?: string;
+  buttonBgColor: string;
+  buttonTextColor: string;
+  borderColor: string;
+  autoOpenOnAdd: boolean;
+  stickyCartEnabled: boolean;
+  stickyCartPosition: StickyPosition;
+  stickyCartBgColor: string;
+  stickyCartIconStyle?: StickyIconStyle;
+  stickyCartIconColor?: string;
+  stickyCartBadgeBgColor?: string;
+  stickyCartBadgeTextColor?: string;
+  stickyCartDevice?: StickyDevice;
+}
+
+export const DEFAULT_CART_DESIGN: CartDesignConfig = {
+  drawerWidthPx: 420,
+  desktopWidthMode: "default",
+  mobileWidthMode: "full",
+  inheritThemeFonts: false,
+  showStrikethroughPrices: true,
+  enableSubtotalLine: true,
+  backgroundColor: "#ffffff",
+  cardColor: "#f7f9f8",
+  textColor: "#1f2937",
+  headingColor: "#111827",
+  accentColor: "#008060",
+  savingsTextColor: "#008060",
+  buttonBgColor: "#008060",
+  buttonTextColor: "#ffffff",
+  borderColor: "#eaecef",
+  autoOpenOnAdd: true,
+  stickyCartEnabled: true,
+  stickyCartPosition: "bottom-right",
+  stickyCartBgColor: "#008060",
+  stickyCartIconStyle: "bag",
+  stickyCartIconColor: "#ffffff",
+  stickyCartBadgeBgColor: "#111827",
+  stickyCartBadgeTextColor: "#ffffff",
+  stickyCartDevice: "all",
+};
+
+export interface StoreTriggeredDiscount {
+  id: string;
+  code: string;
+  title: string;
+  status: "DRAFT" | "ACTIVE";
+  triggerMinCents: number;
+  rewardType: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_GIFT" | "FREE_SHIPPING";
+  rewardValue: number;
+  giftProductId?: string | null;
+  giftTitle?: string | null;
+  shopifyDiscountId?: string | null;
+}
+
+export interface DiscountCombinations {
+  productDiscounts: boolean;
+  orderDiscounts: boolean;
+  shippingDiscounts: boolean;
+}
+
+export interface ShopICartMeta {
+  discountCombinations: DiscountCombinations;
+  triggeredDiscounts: StoreTriggeredDiscount[];
+  stickyCustomCss: string;
+}
+
+export const DEFAULT_SHOP_ICART_META: ShopICartMeta = {
+  discountCombinations: {
+    productDiscounts: false,
+    orderDiscounts: true,
+    shippingDiscounts: true,
+  },
+  triggeredDiscounts: [],
+  stickyCustomCss: "",
+};
+
+export function parseShopICartMeta(raw: unknown): ShopICartMeta {
+  if (!raw || typeof raw !== "object") return DEFAULT_SHOP_ICART_META;
+  const o = raw as Record<string, unknown>;
+  const dc = (o.discountCombinations ?? {}) as Record<string, unknown>;
+  const td = Array.isArray(o.triggeredDiscounts) ? o.triggeredDiscounts : [];
+  return {
+    discountCombinations: {
+      productDiscounts: Boolean(dc.productDiscounts),
+      orderDiscounts: dc.orderDiscounts !== false,
+      shippingDiscounts: dc.shippingDiscounts !== false,
+    },
+    triggeredDiscounts: td as StoreTriggeredDiscount[],
+    stickyCustomCss: typeof o.stickyCustomCss === "string" ? o.stickyCustomCss : "",
+  };
+}
+
+export function parseCartDesign(raw: unknown): CartDesignConfig {
+  if (!raw || typeof raw !== "object") return DEFAULT_CART_DESIGN;
+  const o = raw as Record<string, unknown>;
+  const str = (k: keyof CartDesignConfig, fb: string) =>
+    typeof o[k] === "string" && String(o[k]).trim() ? String(o[k]).trim() : fb;
+  const pos = str("stickyCartPosition", DEFAULT_CART_DESIGN.stickyCartPosition);
+  const validPos: StickyPosition =
+    pos === "bottom-left" ||
+    pos === "middle-right" ||
+    pos === "top-right" ||
+    pos === "top-left"
+      ? pos
+      : "bottom-right";
+  const iconStyle = str("stickyCartIconStyle", "bag");
+  const dev = str("stickyCartDevice", "all");
+  const dMode = str("desktopWidthMode", "default");
+  const mMode = str("mobileWidthMode", "full");
+  return {
+    drawerWidthPx:
+      typeof o.drawerWidthPx === "number" && o.drawerWidthPx >= 320 && o.drawerWidthPx <= 640
+        ? Math.round(o.drawerWidthPx)
+        : DEFAULT_CART_DESIGN.drawerWidthPx,
+    desktopWidthMode: dMode === "narrow" || dMode === "wide" ? dMode : "default",
+    mobileWidthMode: mMode === "compact" ? "compact" : "full",
+    inheritThemeFonts: Boolean(o.inheritThemeFonts),
+    showStrikethroughPrices: o.showStrikethroughPrices !== false,
+    enableSubtotalLine: o.enableSubtotalLine !== false,
+    backgroundColor: str("backgroundColor", DEFAULT_CART_DESIGN.backgroundColor),
+    cardColor: str("cardColor", DEFAULT_CART_DESIGN.cardColor),
+    textColor: str("textColor", DEFAULT_CART_DESIGN.textColor),
+    headingColor: str("headingColor", DEFAULT_CART_DESIGN.headingColor),
+    accentColor: str("accentColor", DEFAULT_CART_DESIGN.accentColor),
+    savingsTextColor: str("savingsTextColor", DEFAULT_CART_DESIGN.savingsTextColor ?? "#008060"),
+    buttonBgColor: str("buttonBgColor", DEFAULT_CART_DESIGN.buttonBgColor),
+    buttonTextColor: str("buttonTextColor", DEFAULT_CART_DESIGN.buttonTextColor),
+    borderColor: str("borderColor", DEFAULT_CART_DESIGN.borderColor),
+    autoOpenOnAdd:
+      typeof o.autoOpenOnAdd === "boolean"
+        ? o.autoOpenOnAdd
+        : DEFAULT_CART_DESIGN.autoOpenOnAdd,
+    stickyCartEnabled:
+      typeof o.stickyCartEnabled === "boolean"
+        ? o.stickyCartEnabled
+        : DEFAULT_CART_DESIGN.stickyCartEnabled,
+    stickyCartPosition: validPos,
+    stickyCartBgColor: str("stickyCartBgColor", DEFAULT_CART_DESIGN.stickyCartBgColor),
+    stickyCartIconStyle: iconStyle === "tote" || iconStyle === "cart" ? iconStyle : "bag",
+    stickyCartIconColor: str("stickyCartIconColor", "#ffffff"),
+    stickyCartBadgeBgColor: str("stickyCartBadgeBgColor", "#111827"),
+    stickyCartBadgeTextColor: str("stickyCartBadgeTextColor", "#ffffff"),
+    stickyCartDevice: dev === "desktop" || dev === "mobile" ? dev : "all",
+  };
+}
+
+export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, unknown> {
+  switch (type) {
+    case "HEADER":
+      return {
+        heading: "Your Cart",
+        announcementText: "",
+        showItemCount: true,
+      } satisfies HeaderWidgetConfig;
+    case "PROGRESS_BAR":
+      return {
+        barColor: "#008060",
+        trackColor: "#e5e7eb",
+        autoAddFreeGift: true,
+        tiers: [
+          {
+            id: "tier-shipping",
+            title: "Free Shipping",
+            rewardType: "FREE_SHIPPING",
+            thresholdType: "SUBTOTAL",
+            thresholdValue: 10000,
+            discountValue: 0,
+          },
+        ],
+      } satisfies ProgressBarWidgetConfig;
+    case "CART_ITEMS":
+      return {
+        showCompareAtPrice: true,
+        allowVariantChange: true,
+        showSubtotalSavings: true,
+        emptyCartText: "Your cart is currently empty.",
+        emptyCartCta: "Continue shopping",
+      } satisfies CartItemsWidgetConfig;
+    case "PRODUCT_UPSELL":
+      return {
+        heading: "Frequently Bought Together",
+        layout: "carousel",
+        autoplaySlider: true,
+        autoplayIntervalSec: 3,
+        ctaLabel: "+ Add",
+        hideIfInCart: true,
+        minCartCents: 0,
+        maxItemsToShow: 4,
+        products: [],
+      } satisfies ProductUpsellWidgetConfig;
+    case "CHECKOUT_ADDONS":
+      return {
+        enableShippingProtection: false,
+        protectionTitle: "Package Protection",
+        protectionPriceCents: 299,
+        protectionVariantId: null,
+        enableOrderNote: false,
+        orderNotePlaceholder: "Add delivery instructions or gift message...",
+        enableTermsCheckbox: false,
+        termsLabel: "I agree to the terms & conditions",
+      } satisfies CheckoutAddonsWidgetConfig;
+    case "DISCOUNT_BOX":
+      return {
+        placeholder: "Enter promo / discount code",
+        applyButtonText: "Apply",
+      } satisfies DiscountBoxWidgetConfig;
+    case "COUNTDOWN_TIMER":
+      return {
+        minutes: 10,
+        messageTemplate: "Your cart is reserved for {{time}}",
+      } satisfies CountdownTimerWidgetConfig;
+    case "TRUST_BADGES":
+      return {
+        badgesText: "30-Day Money Back Guarantee · SSL Encrypted Checkout",
+        showPaymentIcons: true,
+        customHtml: "",
+      } satisfies TrustBadgesWidgetConfig;
+    case "CHECKOUT_BUTTON":
+      return {
+        checkoutText: "Proceed to Checkout",
+        continueShoppingText: "Continue shopping",
+        showViewCartLink: false,
+        showEstimatedSavings: true,
+      } satisfies CheckoutButtonWidgetConfig;
+  }
+}
+
+export function formatMoneyCents(
+  cents: number,
+  currencyCode = "USD",
+): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currencyCode || "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(cents / 100);
+  } catch {
+    const neg = cents < 0 ? "-" : "";
+    return `${neg}$${(Math.abs(cents) / 100).toFixed(2)}`;
+  }
+}

@@ -1,0 +1,186 @@
+generator client {
+  provider = "prisma-client-js"
+  // Prisma without the Rust query engine (GA since Prisma 6.16).
+  // The database connection goes through the node-postgres driver adapter.
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  DEVELOPER
+  MERCHANT
+}
+
+enum PlanTier {
+  FREE
+  STARTER
+  GROWTH
+  PRO
+}
+
+enum CartMode {
+  SLIDE_DRAWER
+  POPUP_CART
+  FULL_CART
+}
+
+enum CartStatus {
+  DRAFT
+  ACTIVE
+}
+
+enum CartWidgetType {
+  HEADER
+  PROGRESS_BAR
+  CART_ITEMS
+  PRODUCT_UPSELL
+  CHECKOUT_ADDONS
+  DISCOUNT_BOX
+  COUNTDOWN_TIMER
+  TRUST_BADGES
+  CHECKOUT_BUTTON
+}
+
+enum CartAnalyticsEventType {
+  CART_OPEN
+  UPSELL_CLICK
+  UPSELL_ADD
+  REWARD_UNLOCK
+  CHECKOUT_CLICK
+}
+
+model Shop {
+  id              String               @id @default(cuid())
+  domain          String               @unique
+  shopifyGid      String               @unique
+  installedAt     DateTime             @default(now())
+  lastSeenAt      DateTime             @default(now())
+  uninstalledAt   DateTime?
+  customCss       String?
+  icartMeta       Json?
+  members         ShopMember[]
+  subscription    Subscription?
+  cartTemplates   CartTemplate[]
+  cartWidgets     CartWidget[]
+  discountSyncs   CartDiscountSync[]
+  analyticsEvents CartAnalyticsEvent[]
+}
+
+model Subscription {
+  id        String   @id @default(cuid())
+  shopId    String   @unique
+  planTier  PlanTier @default(FREE)
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+}
+
+model CartTemplate {
+  id              String               @id @default(cuid())
+  shopId          String
+  name            String
+  cartMode        CartMode             @default(SLIDE_DRAWER)
+  status          CartStatus           @default(DRAFT)
+  isDefault       Boolean              @default(false)
+  designJson      Json?
+  customCss       String?
+  lastSyncedAt    DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  shop            Shop                 @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  widgets         CartWidget[]
+  discountSyncs   CartDiscountSync[]
+  analyticsEvents CartAnalyticsEvent[]
+
+  @@index([shopId, status, cartMode])
+}
+
+model CartWidget {
+  id         String         @id @default(cuid())
+  shopId     String
+  templateId String
+  widgetType CartWidgetType
+  title      String
+  enabled    Boolean        @default(true)
+  position   Int            @default(0)
+  configJson Json?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  shop       Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  template   CartTemplate   @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, templateId, position])
+}
+
+model CartDiscountSync {
+  id                String       @id @default(cuid())
+  shopId            String
+  templateId        String
+  widgetId          String
+  tierId            String
+  title             String
+  rewardType        String
+  thresholdCents    Int          @default(0)
+  giftProductId     String?
+  giftVariantId     String?
+  shopifyDiscountId String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  shop              Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  template          CartTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, widgetId, tierId])
+  @@index([shopId, templateId])
+}
+
+model CartAnalyticsEvent {
+  id              String                 @id @default(cuid())
+  shopId          String
+  templateId      String?
+  widgetId        String?
+  eventType       CartAnalyticsEventType
+  upsellProductId String?
+  revenueCents    Int                    @default(0)
+  createdAt       DateTime               @default(now())
+  shop            Shop                   @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  template        CartTemplate?          @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, eventType, createdAt])
+}
+
+model ShopMember {
+  id            String @id @default(cuid())
+  shopId        String
+  shopifyUserId String
+  role          Role
+  shop          Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, shopifyUserId])
+}
+
+// Owned by @shopify/shopify-app-session-storage-prisma. Keep as the template defines it.
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}

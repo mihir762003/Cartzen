@@ -1,0 +1,45 @@
+{% assign icart_config = shop.metafields.configura.icart_config.value %}
+<div
+  class="icart-full-cart-mount"
+  data-icart-full-cart="true"
+  data-heading-override="{{ block.settings.heading_override | escape }}"
+>
+  {% if icart_config != blank %}
+    <script type="application/json" data-icart-section-data="true">
+      {
+        "shopCurrency": {{ shop.currency | json }},
+        "cartCurrency": {{ cart.currency.iso_code | default: shop.currency | json }},
+        "probeConverted": {{ 100000 | money_without_currency | json }},
+        "moneyFormat": {{ shop.money_format | json }},
+        "cartUrl": {{ routes.cart_url | json }},
+        "cartAddUrl": {{ routes.cart_add_url | json }},
+        "cartChangeUrl": {{ routes.cart_change_url | json }},
+        "cartUpdateUrl": {{ routes.cart_update_url | json }},
+        "config": {{ icart_config | json }}
+      }
+    </script>
+  {% else %}
+    <div class="icart-empty-setup">
+      Publish an active Full Cart template in Cartzen Admin to activate this block.
+    </div>
+  {% endif %}
+  <script src="{{ 'icart-shared.js' | asset_url }}" defer></script>
+  <script src="{{ 'icart-widgets.js' | asset_url }}" defer></script>
+</div>
+
+{% schema %}
+{
+  "name": "t:icart_full_cart.name",
+  "target": "section",
+  "templates": ["cart"],
+  "stylesheet": "icart-storefront.css",
+  "javascript": "icart-storefront.js",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading_override",
+      "label": "t:icart_full_cart.settings.heading_override"
+    }
+  ]
+}
+{% endschema %}

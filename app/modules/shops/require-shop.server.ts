@@ -1,0 +1,32 @@
+import db from "../../db.server";
+import { authenticate } from "../../shopify.server";
+import { shopScope } from "../tenancy/shop-scope.server";
+import { ensureShop } from "./lifecycle.server";
+
+/**
+ * The entry point for every admin route that reads or writes shop data.
+ * The shop comes only from the verified Shopify session, never from a URL
+ * parameter, form field or header supplied by the browser.
+ */
+export async function requireShop(request: Request) {
+  const { admin, session } = await authenticate.admin(request);
+
+  const shop = await ensureShop(db, session.shop, async () => {
+    const response = await admin.graphql(
+      `#graphql
+      query ConfiguraShopId {
+        shop {
+          id
+        }
+      }`,
+    );
+    const body = (await response.json()) as {
+      data?: { shop?: { id?: string } };
+    };
+    const id = body.data?.shop?.id;
+    if (!id) throw new Error(`Could not read the shop ID for ${session.shop}`);
+    return id;
+  });
+
+  return { admin, session, shop, scope: shopScope(db, shop.id) };
+}

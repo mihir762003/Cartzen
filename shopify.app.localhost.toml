@@ -1,0 +1,17 @@
+client_id = "1026820fe9089945fcfd1058376862b8"
+application_url = "https://example.com"
+embedded = true
+name = "Cartzen"
+
+[access_scopes]
+scopes = "write_products,write_discounts"
+
+[webhooks]
+api_version = "2026-10"
+
+[auth]
+redirect_urls = [ "https://example.com/auth/callback" ]
+
+[build]
+include_config_on_deploy = true
+automatically_update_urls_on_dev = true
