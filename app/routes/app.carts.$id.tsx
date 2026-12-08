@@ -4,7 +4,7 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, redirect, useActionData, useLoaderData, useNavigate, useNavigation } from "react-router";
+import { Form, Link, redirect, useActionData, useLoaderData, useNavigate, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import {
@@ -277,7 +277,7 @@ const SIDEBAR_GROUPS: Array<{ title?: string; items: SidebarItem[] }> = [
       { key: "tiered_rewards", label: "Tiered Rewards", subtitle: "Set free shipping, discounts, and complimentary gift milestones.", widgetType: "PROGRESS_BAR" },
       { key: "discounts", label: "Discounts", subtitle: "Manage automatic cart-level discount triggers and rules." },
       { key: "recommendations", label: "Recommendations", subtitle: "Show fallback product suggestions when the cart is empty.", widgetType: "PRODUCT_UPSELL" },
-      { key: "subscriptions", label: "Subscription Upgrades", subtitle: "Let shoppers switch cart items to subscribe & save plans.", widgetType: "CHECKOUT_ADDONS" },
+      { key: "subscriptions", label: "Subscriptions", subtitle: "Let shoppers switch cart items to subscribe & save plans.", widgetType: "CHECKOUT_ADDONS" },
       { key: "upsells", label: "Upsells", subtitle: "Configure slider layout, autoplay interval, and upsell catalog.", widgetType: "PRODUCT_UPSELL" },
     ],
   },
@@ -304,7 +304,15 @@ export default function VisualCartEditorPage() {
   const navigate = useNavigate();
   const isBusy = navigation.state === "submitting";
 
-  const [activeModule, setActiveModule] = useState<EditorModuleKey>("design");
+  const [activeModule, setActiveModule] = useState<EditorModuleKey>("tiered_rewards");
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const templateRevisionKey = `${template.id}-${String(template.updatedAt)}`;
+  const [liveConfigState, setLiveConfigState] = useState<{
+    key: string;
+    map: Record<string, Record<string, unknown>>;
+  }>({ key: templateRevisionKey, map: {} });
+  const liveConfigMap =
+    liveConfigState.key === templateRevisionKey ? liveConfigState.map : {};
   const design = parseCartDesign(template.designJson);
 
   const previewWidgets: PreviewWidget[] = template.widgets.map((w) => ({
@@ -313,7 +321,7 @@ export default function VisualCartEditorPage() {
     title: w.title,
     enabled: w.enabled,
     position: w.position,
-    configJson: (w.configJson ?? {}) as Record<string, unknown>,
+    configJson: liveConfigMap[w.id] ?? ((w.configJson ?? {}) as Record<string, unknown>),
   }));
 
   const findModuleWidget = (mod: EditorModuleKey): PreviewWidget | null => {
@@ -369,9 +377,18 @@ export default function VisualCartEditorPage() {
   const activeSidebarItem =
     SIDEBAR_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeModule) ?? SIDEBAR_GROUPS[0].items[0];
 
+  const modeShortLabel =
+    template.cartMode === "FULL_CART"
+      ? "Full Cart"
+      : template.cartMode === "POPUP_CART"
+        ? "Popup"
+        : "Drawer";
+  const hasActiveForm =
+    activeModule === "design" || activeModule === "settings" || Boolean(activeWidget);
+
   return (
     <s-page inlineSize="large" heading={`Cart Editor · ${template.name}`}>
-      <div className="cfg-stack">
+      <div className="cfg-stack" style={{ paddingTop: "8px" }}>
         {actionData && "message" in actionData && actionData.message ? (
           <s-banner tone={"warning" in actionData && actionData.warning ? "warning" : "success"} heading={actionData.message} />
         ) : null}
@@ -380,291 +397,336 @@ export default function VisualCartEditorPage() {
         ) : null}
         {productsError ? <s-banner tone="warning" heading={`Catalog notice: ${productsError}`} /> : null}
 
-        <div className="icart-editor-topbar">
-          <div className="icart-module-head">
-            <span className="icart-module-badge">
-              <EditorIcon name={activeModule} size={18} />
-            </span>
-            <div>
-              <h2 className="icart-module-title">{activeSidebarItem.label}</h2>
-              <p className="icart-module-sub">{activeSidebarItem.subtitle}</p>
+        <div className="upcart-editor-shell">
+          <div className="upcart-topbar">
+            <div className="upcart-topbar-left">
+              <Link to="/app/carts" className="upcart-back-btn" title="Back to All Carts" aria-label="Back to All Carts">
+                <EditorIcon name="arrowLeft" size={15} />
+              </Link>
+              <div className="upcart-breadcrumb">
+                <span className="upcart-breadcrumb-ico">
+                  <EditorIcon name="cart" size={14} />
+                </span>
+                <strong>Cart Editor</strong>
+                <span className="upcart-breadcrumb-sep">/</span>
+                <span className="upcart-breadcrumb-mode">{modeShortLabel}</span>
+              </div>
+              <span className={`upcart-live-pill ${template.status === "ACTIVE" ? "" : "is-draft"}`}>
+                <span className="upcart-live-pill-dot" />
+                <span>{template.status === "ACTIVE" ? "Live" : "Draft"}</span>
+              </span>
+            </div>
+
+            <div className="upcart-topbar-right">
+              <select
+                className="upcart-top-select"
+                aria-label="Switch cart template"
+                value={template.id}
+                onChange={(e) => navigate(`/app/carts/${e.target.value}`)}
+              >
+                {allTemplates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.status === "ACTIVE" ? "Live" : "Draft"})
+                  </option>
+                ))}
+              </select>
+
+              <div className="upcart-actions-wrap">
+                <button
+                  type="button"
+                  className="upcart-btn-ghost"
+                  onClick={() => setActionsOpen((v) => !v)}
+                >
+                  <EditorIcon name="more" size={14} />
+                  <span>Actions</span>
+                </button>
+                {actionsOpen ? (
+                  <div className="upcart-actions-menu">
+                    {template.status === "ACTIVE" ? (
+                      <Form method="post" onSubmit={() => setActionsOpen(false)}>
+                        <input type="hidden" name="intent" value="save-draft" />
+                        <button type="submit" className="upcart-actions-item" disabled={isBusy}>
+                          Unpublish to Draft
+                        </button>
+                      </Form>
+                    ) : (
+                      <Form method="post" onSubmit={() => setActionsOpen(false)}>
+                        <input type="hidden" name="intent" value="publish-sync" />
+                        <button type="submit" className="upcart-actions-item" disabled={isBusy}>
+                          Publish to Storefront
+                        </button>
+                      </Form>
+                    )}
+                    {template.cartMode !== "FULL_CART" ? (
+                      <Form method="post" onSubmit={() => setActionsOpen(false)}>
+                        <input type="hidden" name="intent" value="toggle-sticky" />
+                        <input type="hidden" name="nextSticky" value={design.stickyCartEnabled ? "false" : "true"} />
+                        <button type="submit" className="upcart-actions-item" disabled={isBusy}>
+                          {design.stickyCartEnabled ? "Hide Floating Icon" : "Show Floating Icon"}
+                        </button>
+                      </Form>
+                    ) : null}
+                    <Form method="post" onSubmit={() => setActionsOpen(false)}>
+                      <input type="hidden" name="intent" value="reset-green-design" />
+                      <button type="submit" className="upcart-actions-item" disabled={isBusy}>
+                        Apply Default Theme
+                      </button>
+                    </Form>
+                    <Form method="post" onSubmit={() => setActionsOpen(false)}>
+                      <input type="hidden" name="intent" value="delete-cart" />
+                      <button type="submit" className="upcart-actions-item is-danger" disabled={isBusy}>
+                        Delete Cart
+                      </button>
+                    </Form>
+                  </div>
+                ) : null}
+              </div>
+
+              {!hasActiveForm ? (
+                <Form id="icart-publish-form" method="post">
+                  <input type="hidden" name="intent" value="publish-sync" />
+                </Form>
+              ) : null}
+              <button
+                type="submit"
+                form={hasActiveForm ? "icart-active-form" : "icart-publish-form"}
+                className="upcart-btn-blue"
+                disabled={isBusy}
+              >
+                {isBusy ? "Saving..." : "Save changes"}
+              </button>
             </div>
           </div>
 
-          <div className="cfg-inline-actions">
-            <s-button href="/app/carts" variant="secondary">← All Carts</s-button>
-            <select
-              className="icart-select"
-              style={{ width: "auto", minWidth: "180px" }}
-              value={template.id}
-              onChange={(e) => navigate(`/app/carts/${e.target.value}`)}
-            >
-              {allTemplates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.status === "ACTIVE" ? "● " : "○ "}
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <span className={`cfg-pill ${template.status === "ACTIVE" ? "cfg-pill-success" : "cfg-pill-muted"}`}>
-              {template.status === "ACTIVE" ? "Live" : "Draft"}
-            </span>
-            {template.cartMode !== "FULL_CART" ? (
-              <Form method="post">
-                <input type="hidden" name="intent" value="toggle-sticky" />
-                <input type="hidden" name="nextSticky" value={design.stickyCartEnabled ? "false" : "true"} />
-                <s-button type="submit" variant="secondary" disabled={isBusy}>
-                  {design.stickyCartEnabled ? "Hide Floating Icon" : "Show Floating Icon"}
-                </s-button>
-              </Form>
-            ) : null}
-            {template.status === "ACTIVE" ? (
-              <Form method="post">
-                <input type="hidden" name="intent" value="save-draft" />
-                <s-button type="submit" variant="secondary" disabled={isBusy}>Unpublish</s-button>
-              </Form>
-            ) : (
-              <Form method="post">
-                <input type="hidden" name="intent" value="publish-sync" />
-                <s-button type="submit" variant="primary" disabled={isBusy}>Publish to Storefront</s-button>
-              </Form>
-            )}
-            <Form method="post">
-              <input type="hidden" name="intent" value="delete-cart" />
-              <s-button type="submit" variant="secondary" tone="critical" disabled={isBusy}>Delete</s-button>
-            </Form>
-          </div>
-        </div>
-
-        <div className="upcart-editor-grid">
-          <aside className="upcart-sidebar">
-            {SIDEBAR_GROUPS.map((grp, gIdx) => (
-              <div key={grp.title ?? `g-${gIdx}`} className="upcart-nav-group">
-                {grp.title ? <div className="upcart-nav-heading">{grp.title}</div> : null}
-                {grp.items.map((item) => {
-                  const isSel = activeModule === item.key;
-                  const disabled = isModuleDisabled(item);
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className={`upcart-nav-item ${isSel ? "is-active" : ""}`}
-                      onClick={() => setActiveModule(item.key)}
-                    >
-                      <span className="upcart-nav-label">
-                        <span className="upcart-nav-ico">
-                          <EditorIcon name={item.key} size={15} />
-                        </span>
-                        <span>{item.label}</span>
-                      </span>
-                      {item.widgetType && disabled ? (
-                        <span className="upcart-eye-off" title="Disabled">∅</span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </aside>
-
-          {/* CENTER: Active Module Config */}
-          <div>
-            {activeModule === "design" ? (
-              <div className="icart-panel">
-                <div className="cfg-card-header" style={{ paddingBottom: "8px" }}>
-                  <span className="icart-panel-title">
-                    <span className="icart-panel-title-ico">
-                      <EditorIcon name="palette" size={16} />
-                    </span>
-                    <strong>Design Style</strong>
-                  </span>
-                  <Form method="post">
-                    <input type="hidden" name="intent" value="reset-green-design" />
-                    <button type="submit" className="icart-btn-secondary" disabled={isBusy}>
-                      Apply Green Default
-                    </button>
-                  </Form>
-                </div>
-                <Form
-                  key={`${design.backgroundColor}-${design.accentColor}-${design.textColor}-${design.savingsTextColor}-${design.buttonBgColor}-${design.buttonTextColor}-${design.cardColor}-${design.borderColor}-${design.stickyCartEnabled}-${design.inheritThemeFonts}-${design.showStrikethroughPrices}-${design.enableSubtotalLine}-${design.desktopWidthMode}-${design.mobileWidthMode}`}
-                  method="post"
-                  className="icart-field-stack"
-                >
-                  <input type="hidden" name="intent" value="save-design" />
-                  <input type="hidden" name="hasGeneralToggles" value="1" />
-                  {design.autoOpenOnAdd ? <input type="hidden" name="autoOpenOnAdd" value="on" /> : null}
-                  {design.stickyCartEnabled ? <input type="hidden" name="stickyCartEnabled" value="on" /> : null}
-                  <input type="hidden" name="stickyCartPosition" value={design.stickyCartPosition} />
-                  <input type="hidden" name="stickyCartBgColor" value={design.stickyCartBgColor} />
-                  <input type="hidden" name="stickyCartIconStyle" value={design.stickyCartIconStyle ?? "bag"} />
-                  <input type="hidden" name="stickyCartIconColor" value={design.stickyCartIconColor ?? "#ffffff"} />
-                  <input type="hidden" name="stickyCartBadgeBgColor" value={design.stickyCartBadgeBgColor ?? "#111827"} />
-                  <input type="hidden" name="stickyCartBadgeTextColor" value={design.stickyCartBadgeTextColor ?? "#ffffff"} />
-                  <input type="hidden" name="stickyCartDevice" value={design.stickyCartDevice ?? "all"} />
-
-                  <div className="icart-subcard">
-                    <strong className="icart-subcard-title">General Options</strong>
-                    <label className="icart-check">
-                      <input type="checkbox" name="inheritThemeFonts" defaultChecked={Boolean(design.inheritThemeFonts)} />
-                      <span>Inherit fonts from theme</span>
-                    </label>
-                    <label className="icart-check">
-                      <input type="checkbox" name="showStrikethroughPrices" defaultChecked={design.showStrikethroughPrices !== false} />
-                      <span>Show strikethrough prices</span>
-                    </label>
-                    <label className="icart-check">
-                      <input type="checkbox" name="enableSubtotalLine" defaultChecked={design.enableSubtotalLine !== false} />
-                      <span>Enable subtotal line</span>
-                    </label>
+          <div className="upcart-editor-grid">
+            <aside className="upcart-sidebar">
+              {SIDEBAR_GROUPS.map((grp, gIdx) => {
+                const isBottom = !grp.title;
+                return (
+                  <div key={grp.title ?? `g-${gIdx}`} className={`upcart-nav-group ${isBottom ? "is-bottom" : ""}`}>
+                    {grp.title ? <div className="upcart-nav-heading">{grp.title}</div> : null}
+                    {grp.items.map((item) => {
+                      const isSel = activeModule === item.key;
+                      const disabled = isModuleDisabled(item);
+                      const showLiveDot = Boolean(item.widgetType && !disabled);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          className={`upcart-nav-item ${isSel ? "is-active" : ""}`}
+                          onClick={() => setActiveModule(item.key)}
+                        >
+                          <span className="upcart-nav-label">
+                            <span className="upcart-nav-ico">
+                              <EditorIcon name={item.key} size={15} />
+                            </span>
+                            <span>{item.label}</span>
+                          </span>
+                          {showLiveDot ? (
+                            <span className="upcart-nav-dot" title="Active" />
+                          ) : item.widgetType && disabled ? (
+                            <span className="upcart-eye-off" title="Disabled">∅</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
                   </div>
+                );
+              })}
+            </aside>
 
-                  <div className="icart-subcard">
-                    <strong className="icart-subcard-title">Cart Width</strong>
-                    <div className="icart-grid-2">
-                      <label className="icart-field">
-                        Desktop
-                        <select name="desktopWidthMode" defaultValue={design.desktopWidthMode ?? "default"} className="icart-select">
-                          <option value="default">Default (420px)</option>
-                          <option value="narrow">Narrow (360px)</option>
-                          <option value="wide">Wide (500px)</option>
-                        </select>
-                      </label>
-                      <label className="icart-field">
-                        Mobile
-                        <select name="mobileWidthMode" defaultValue={design.mobileWidthMode ?? "full"} className="icart-select">
-                          <option value="full">Full (100%)</option>
-                          <option value="compact">Compact (92%)</option>
-                        </select>
-                      </label>
+            {/* CENTER: Active Module Config */}
+            <div className="upcart-center-canvas">
+              {activeModule === "design" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                  <div className="upcart-mod-header">
+                    <div>
+                      <div className="upcart-mod-title-row">
+                        <h2 className="upcart-mod-title">Design</h2>
+                        <span className="cfg-pill cfg-pill-success">Active</span>
+                      </div>
+                      <p className="upcart-mod-sub">{activeSidebarItem.subtitle}</p>
                     </div>
                   </div>
+                  <Form
+                    id="icart-active-form"
+                    key={`${design.backgroundColor}-${design.accentColor}-${design.textColor}-${design.savingsTextColor}-${design.buttonBgColor}-${design.buttonTextColor}-${design.cardColor}-${design.borderColor}-${design.stickyCartEnabled}-${design.inheritThemeFonts}-${design.showStrikethroughPrices}-${design.enableSubtotalLine}-${design.desktopWidthMode}-${design.mobileWidthMode}`}
+                    method="post"
+                    className="icart-field-stack"
+                  >
+                    <input type="hidden" name="intent" value="save-design" />
+                    <input type="hidden" name="hasGeneralToggles" value="1" />
+                    {design.autoOpenOnAdd ? <input type="hidden" name="autoOpenOnAdd" value="on" /> : null}
+                    {design.stickyCartEnabled ? <input type="hidden" name="stickyCartEnabled" value="on" /> : null}
+                    <input type="hidden" name="stickyCartPosition" value={design.stickyCartPosition} />
+                    <input type="hidden" name="stickyCartBgColor" value={design.stickyCartBgColor} />
+                    <input type="hidden" name="stickyCartIconStyle" value={design.stickyCartIconStyle ?? "bag"} />
+                    <input type="hidden" name="stickyCartIconColor" value={design.stickyCartIconColor ?? "#ffffff"} />
+                    <input type="hidden" name="stickyCartBadgeBgColor" value={design.stickyCartBadgeBgColor ?? "#111827"} />
+                    <input type="hidden" name="stickyCartBadgeTextColor" value={design.stickyCartBadgeTextColor ?? "#ffffff"} />
+                    <input type="hidden" name="stickyCartDevice" value={design.stickyCartDevice ?? "all"} />
 
-                  <div className="icart-subcard">
-                    <strong className="icart-subcard-title">Colors</strong>
-                    <div className="icart-grid-2">
-                      <ColorSwatchField label="Background Color" name="backgroundColor" defaultValue={design.backgroundColor} />
-                      <ColorSwatchField label="Cart Accent Color" name="accentColor" defaultValue={design.accentColor} />
-                      <ColorSwatchField label="Cart Text Color" name="textColor" defaultValue={design.textColor} />
-                      <ColorSwatchField label="Savings Text Color" name="savingsTextColor" defaultValue={design.savingsTextColor ?? "#008060"} />
-                      <ColorSwatchField label="Checkout Button Color" name="buttonBgColor" defaultValue={design.buttonBgColor} />
-                      <ColorSwatchField label="Button Text Color" name="buttonTextColor" defaultValue={design.buttonTextColor} />
-                      <ColorSwatchField label="Cart Surface Color" name="cardColor" defaultValue={design.cardColor} />
-                      <ColorSwatchField label="Borders" name="borderColor" defaultValue={design.borderColor} />
+                    <div className="upcart-card">
+                      <h3 className="upcart-card-title">General Options</h3>
+                      <label className="icart-check">
+                        <input type="checkbox" name="inheritThemeFonts" defaultChecked={Boolean(design.inheritThemeFonts)} />
+                        <span>Inherit fonts from theme</span>
+                      </label>
+                      <label className="icart-check">
+                        <input type="checkbox" name="showStrikethroughPrices" defaultChecked={design.showStrikethroughPrices !== false} />
+                        <span>Show strikethrough prices</span>
+                      </label>
+                      <label className="icart-check">
+                        <input type="checkbox" name="enableSubtotalLine" defaultChecked={design.enableSubtotalLine !== false} />
+                        <span>Enable subtotal line</span>
+                      </label>
                     </div>
-                  </div>
 
-                  <div className="icart-ready-bar">
-                    <div className="icart-ready-info">
-                      <span className="icart-ready-dot">
-                        <EditorIcon name="check" size={15} />
-                      </span>
-                      <div>
-                        <strong>Your design is ready!</strong>
-                        <span>Click Save Changes to apply.</span>
+                    <div className="upcart-card">
+                      <h3 className="upcart-card-title">Cart Width</h3>
+                      <div className="icart-grid-2">
+                        <label className="icart-field">
+                          Desktop
+                          <select name="desktopWidthMode" defaultValue={design.desktopWidthMode ?? "default"} className="icart-select">
+                            <option value="default">Default (460px)</option>
+                            <option value="narrow">Narrow (380px)</option>
+                            <option value="wide">Wide (520px)</option>
+                          </select>
+                        </label>
+                        <label className="icart-field">
+                          Mobile
+                          <select name="mobileWidthMode" defaultValue={design.mobileWidthMode ?? "full"} className="icart-select">
+                            <option value="full">Full (100%)</option>
+                            <option value="compact">Compact (92%)</option>
+                          </select>
+                        </label>
                       </div>
                     </div>
-                    <button type="submit" className="icart-btn-primary" disabled={isBusy}>
-                      {isBusy ? "Saving..." : "Save Changes"}
-                    </button>
-                  </div>
-                </Form>
-              </div>
-            ) : activeModule === "discounts" ? (
-              <div className="icart-panel">
-                <div className="cfg-card-header" style={{ paddingBottom: "10px", borderBottom: "1px solid #e5e7eb" }}>
-                  <span className="icart-panel-title">
-                    <span className="icart-panel-title-ico"><EditorIcon name="discounts" size={16} /></span>
-                    <strong>Discounts</strong>
-                  </span>
-                  <s-button href="/app/offers" variant="secondary">Manage all discounts ↗</s-button>
+
+                    <div className="upcart-card">
+                      <h3 className="upcart-card-title">Colors</h3>
+                      <div className="icart-grid-2">
+                        <ColorSwatchField label="Background Color" name="backgroundColor" defaultValue={design.backgroundColor} />
+                        <ColorSwatchField label="Cart Accent Color" name="accentColor" defaultValue={design.accentColor} />
+                        <ColorSwatchField label="Cart Text Color" name="textColor" defaultValue={design.textColor} />
+                        <ColorSwatchField label="Savings Text Color" name="savingsTextColor" defaultValue={design.savingsTextColor ?? "#008060"} />
+                        <ColorSwatchField label="Checkout Button Color" name="buttonBgColor" defaultValue={design.buttonBgColor} />
+                        <ColorSwatchField label="Button Text Color" name="buttonTextColor" defaultValue={design.buttonTextColor} />
+                        <ColorSwatchField label="Cart Surface Color" name="cardColor" defaultValue={design.cardColor} />
+                        <ColorSwatchField label="Borders" name="borderColor" defaultValue={design.borderColor} />
+                      </div>
+                    </div>
+                  </Form>
                 </div>
-                <p className="cfg-card-desc">
-                  Triggered discounts and promo offers apply automatically across your cart drawer. Create, publish, or combine discounts in the Discounts manager.
-                </p>
-                {triggeredDiscounts.length === 0 ? (
-                  <div className="cfg-card" style={{ background: "#f9fafb" }}>
-                    <span className="cfg-card-desc">No triggered discount rules configured yet.</span>
-                    <div><s-button href="/app/offers" variant="primary">+ Create Discount</s-button></div>
+              ) : activeModule === "discounts" ? (
+                <div className="upcart-card">
+                  <div className="upcart-card-head">
+                    <div>
+                      <h3 className="upcart-card-title">Discounts</h3>
+                      <p className="upcart-card-desc">
+                        Triggered discounts and promo offers apply automatically across your cart drawer.
+                      </p>
+                    </div>
+                    <s-button href="/app/offers" variant="secondary">Manage all discounts ↗</s-button>
                   </div>
-                ) : (
-                  <div className="icart-field-stack">
-                    {triggeredDiscounts.map((d) => (
-                      <div key={d.id} className="cfg-card" style={{ padding: "10px 12px" }}>
-                        <div className="cfg-card-header">
+                  {triggeredDiscounts.length === 0 ? (
+                    <div className="upcart-toggle-row">
+                      <span className="upcart-card-desc">No triggered discount rules configured yet.</span>
+                      <s-button href="/app/offers" variant="primary">+ Create Discount</s-button>
+                    </div>
+                  ) : (
+                    <div className="icart-field-stack">
+                      {triggeredDiscounts.map((d) => (
+                        <div key={d.id} className="upcart-ladder-card">
                           <strong>{d.code} · {d.title}</strong>
                           <span className={`cfg-pill ${d.status === "ACTIVE" ? "cfg-pill-success" : "cfg-pill-muted"}`}>{d.status}</span>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : activeModule === "settings" ? (
-              <div className="icart-panel">
-                <strong style={{ fontSize: "15px" }}>⚙ Cart Settings</strong>
-                <Form method="post" className="icart-field-stack">
-                  <input type="hidden" name="intent" value="update-template" />
-                  <label className="icart-field">Cart Name<input type="text" name="name" defaultValue={template.name} className="icart-input" /></label>
-                  <label className="icart-field">
-                    Cart Mode
-                    <select name="cartMode" defaultValue={template.cartMode} className="icart-select">
-                      {CART_MODES.map((m) => <option key={m} value={m}>{CART_MODE_LABELS[m]}</option>)}
-                    </select>
-                  </label>
-                  <label className="icart-field">
-                    Status
-                    <select name="status" defaultValue={template.status} className="icart-select">
-                      {CART_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </label>
-                  <s-button type="submit" variant="primary" disabled={isBusy}>Update Template Settings</s-button>
-                </Form>
-
-                <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "10px" }}>
-                  {!canCustomCss ? (
-                    <ProFeatureGate title="Template Custom CSS" requiredPlan="Pro" description="Upgrade to Pro in Settings to add custom CSS overrides." />
-                  ) : (
-                    <Form method="post" className="icart-field-stack">
-                      <input type="hidden" name="intent" value="save-custom-css" />
-                      <label className="icart-field">Custom CSS (Pro)<textarea name="customCss" rows={4} defaultValue={template.customCss ?? ""} className="icart-textarea" /></label>
-                      <s-button type="submit" variant="secondary" disabled={isBusy}>Save Custom CSS</s-button>
-                    </Form>
+                      ))}
+                    </div>
                   )}
                 </div>
-              </div>
-            ) : activeWidget ? (
-              <WidgetInspectorPanel
-                key={`${activeWidget.id}-${activeModule}`}
-                widget={activeWidget}
-                activeModule={activeModule}
-                storeProducts={storeProducts}
-                currencyCode={currencyCode}
-                isBusy={isBusy}
-              />
-            ) : missingWidgetType ? (
-              <div className="icart-panel">
-                <strong style={{ fontSize: "15px" }}>Module Disabled / Not Added</strong>
-                <p className="cfg-card-desc">Enable this module to add it to your cart template and configure its settings.</p>
-                <Form method="post">
-                  <input type="hidden" name="intent" value="add-widget" />
-                  <input type="hidden" name="widgetType" value={missingWidgetType} />
-                  <s-button type="submit" variant="primary" disabled={isBusy}>Enable Module</s-button>
-                </Form>
-              </div>
-            ) : null}
-          </div>
+              ) : activeModule === "settings" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                  <div className="upcart-mod-header">
+                    <div>
+                      <h2 className="upcart-mod-title">Settings</h2>
+                      <p className="upcart-mod-sub">{activeSidebarItem.subtitle}</p>
+                    </div>
+                  </div>
+                  <div className="upcart-card">
+                    <Form id="icart-active-form" method="post" className="icart-field-stack">
+                      <input type="hidden" name="intent" value="update-template" />
+                      <label className="icart-field">Cart Name<input type="text" name="name" defaultValue={template.name} className="icart-input" /></label>
+                      <label className="icart-field">
+                        Cart Mode
+                        <select name="cartMode" defaultValue={template.cartMode} className="icart-select">
+                          {CART_MODES.map((m) => <option key={m} value={m}>{CART_MODE_LABELS[m]}</option>)}
+                        </select>
+                      </label>
+                      <label className="icart-field">
+                        Status
+                        <select name="status" defaultValue={template.status} className="icart-select">
+                          {CART_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                      </label>
+                    </Form>
+                  </div>
 
-          {/* RIGHT: Live Customer-Facing Cart Drawer Preview */}
-          <CartLivePreview
-            templateName={template.name}
-            cartMode={template.cartMode as CartModeValue}
-            designRaw={template.designJson}
-            widgets={previewWidgets}
-            storeProducts={storeProducts}
-            currencyCode={currencyCode}
-            selectedWidgetId={activeWidget?.id ?? null}
-            onSelectWidget={handleSelectWidgetFromPreview}
-          />
+                  <div className="upcart-card">
+                    {!canCustomCss ? (
+                      <ProFeatureGate title="Template Custom CSS" requiredPlan="Pro" description="Upgrade to Pro in Settings to add custom CSS overrides." />
+                    ) : (
+                      <Form method="post" className="icart-field-stack">
+                        <input type="hidden" name="intent" value="save-custom-css" />
+                        <label className="icart-field">Custom CSS (Pro)<textarea name="customCss" rows={4} defaultValue={template.customCss ?? ""} className="icart-textarea" /></label>
+                        <s-button type="submit" variant="secondary" disabled={isBusy}>Save Custom CSS</s-button>
+                      </Form>
+                    )}
+                  </div>
+                </div>
+              ) : activeWidget ? (
+                <WidgetInspectorPanel
+                  key={`${activeWidget.id}-${activeModule}`}
+                  widget={activeWidget}
+                  activeModule={activeModule}
+                  storeProducts={storeProducts}
+                  currencyCode={currencyCode}
+                  isBusy={isBusy}
+                  onLiveConfigChange={(wid, cfgJson) =>
+                    setLiveConfigState((prev) => ({
+                      key: templateRevisionKey,
+                      map: {
+                        ...(prev.key === templateRevisionKey ? prev.map : {}),
+                        [wid]: cfgJson,
+                      },
+                    }))
+                  }
+                />
+              ) : missingWidgetType ? (
+                <div className="upcart-card">
+                  <h3 className="upcart-card-title">Module Disabled / Not Added</h3>
+                  <p className="upcart-card-desc">Enable this module to add it to your cart template and configure its settings.</p>
+                  <Form method="post">
+                    <input type="hidden" name="intent" value="add-widget" />
+                    <input type="hidden" name="widgetType" value={missingWidgetType} />
+                    <s-button type="submit" variant="primary" disabled={isBusy}>Enable Module</s-button>
+                  </Form>
+                </div>
+              ) : null}
+            </div>
+
+            {/* RIGHT: Live Customer-Facing Cart Drawer Preview */}
+            <CartLivePreview
+              templateName={template.name}
+              cartMode={template.cartMode as CartModeValue}
+              designRaw={template.designJson}
+              widgets={previewWidgets}
+              storeProducts={storeProducts}
+              currencyCode={currencyCode}
+              selectedWidgetId={activeWidget?.id ?? null}
+              onSelectWidget={handleSelectWidgetFromPreview}
+            />
+          </div>
         </div>
       </div>
     </s-page>

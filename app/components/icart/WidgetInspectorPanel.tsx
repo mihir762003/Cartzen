@@ -17,6 +17,7 @@ import {
 } from "../../modules/icart/shared";
 import type { PreviewWidget } from "./CartLivePreview";
 import { ColorSwatchField } from "./ColorSwatchField";
+import { EditorIcon } from "./EditorIcons";
 import { PaymentIconBadge } from "./PaymentIconBadge";
 
 export type EditorModuleKey =
@@ -42,6 +43,7 @@ interface WidgetInspectorPanelProps {
   storeProducts: CartUpsellProductSpec[];
   currencyCode?: string;
   isBusy: boolean;
+  onLiveConfigChange?: (widgetId: string, configJson: Record<string, unknown>) => void;
 }
 
 const EXPRESS_GATEWAYS = [
@@ -59,6 +61,7 @@ export function WidgetInspectorPanel({
   storeProducts,
   currencyCode = "USD",
   isBusy,
+  onLiveConfigChange,
 }: WidgetInspectorPanelProps) {
   const cfg = widget.configJson;
   const pbCfg = cfg as unknown as ProgressBarWidgetConfig;
@@ -66,6 +69,16 @@ export function WidgetInspectorPanel({
   const [calcMode, setCalcMode] = useState<ProgressBarWidgetConfig["calculationMode"]>(
     pbCfg.calculationMode ?? "CART_TOTAL",
   );
+  const [showOnEmptyCart, setShowOnEmptyCart] = useState<boolean>(Boolean(pbCfg.showOnEmptyCart));
+  const [autoAddFreeGift, setAutoAddFreeGift] = useState<boolean>(pbCfg.autoAddFreeGift !== false);
+  const [completionText, setCompletionText] = useState<string>(
+    pbCfg.completionText ?? "Success! You've unlocked all rewards.",
+  );
+  const [trackColor, setTrackColor] = useState<string>(pbCfg.trackColor ?? "#E5E7EB");
+  const [barColor, setBarColor] = useState<string>(pbCfg.barColor ?? "#008060");
+  const [completeIconColor, setCompleteIconColor] = useState<string>(pbCfg.completeIconColor ?? "#008060");
+  const [incompleteIconColor, setIncompleteIconColor] = useState<string>(pbCfg.incompleteIconColor ?? "#4D4949");
+  const [rewardsTab, setRewardsTab] = useState<"milestones" | "general" | "appearance">("milestones");
   const [activeTierIdx, setActiveTierIdx] = useState(0);
   const [giftPickerTierIdx, setGiftPickerTierIdx] = useState<number | null>(null);
 
@@ -93,31 +106,63 @@ export function WidgetInspectorPanel({
     );
   };
 
+  const emitLiveProgress = (patch: Partial<ProgressBarWidgetConfig>) => {
+    if (widget.widgetType !== "PROGRESS_BAR" || !onLiveConfigChange) return;
+    onLiveConfigChange(widget.id, {
+      ...pbCfg,
+      tiers,
+      calculationMode: calcMode,
+      showOnEmptyCart,
+      autoAddFreeGift,
+      completionText,
+      trackColor,
+      barColor,
+      completeIconColor,
+      incompleteIconColor,
+      ...patch,
+    });
+  };
+
   const updateTier = (idx: number, patch: Partial<ProgressTierSpec>) => {
-    setTiers((prev) => prev.map((t, i) => (i === idx ? { ...t, ...patch } : t)));
+    setTiers((prev) => {
+      const next = prev.map((t, i) => (i === idx ? { ...t, ...patch } : t));
+      emitLiveProgress({ tiers: next });
+      return next;
+    });
   };
 
   const addTier = () => {
     if (tiers.length >= 4) return;
     const nextIdx = tiers.length;
-    setTiers((prev) => [
-      ...prev,
-      {
-        id: `tier-${Date.now().toString(36)}`,
-        title: "Free Shipping",
-        rewardType: "FREE_SHIPPING",
-        thresholdType: "SUBTOTAL",
-        thresholdValue: 10000,
-        discountValue: 0,
-        rewardDescription: "Unlock reward at $100",
-        titleBeforeAchieving: "You are {AMOUNT} away from unlocking this reward!",
-      },
-    ]);
+    setTiers((prev) => {
+      const next: ProgressTierSpec[] = [
+        ...prev,
+        {
+          id: `tier-${Date.now().toString(36)}`,
+          title: nextIdx === 1 ? "Free Gift" : "Free Shipping",
+          rewardType: nextIdx === 1 ? "FREE_GIFT" : "FREE_SHIPPING",
+          thresholdType: calcMode === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
+          thresholdValue: calcMode === "QUANTITY" ? nextIdx + 2 : (nextIdx + 2) * 5000,
+          discountValue: 0,
+          rewardDescription:
+            calcMode === "QUANTITY"
+              ? `Unlock at ${nextIdx + 2} items`
+              : `Unlock at $${(nextIdx + 2) * 50}`,
+          titleBeforeAchieving: "Add {AMOUNT} more to unlock Free Shipping",
+        },
+      ];
+      emitLiveProgress({ tiers: next });
+      return next;
+    });
     setActiveTierIdx(nextIdx);
   };
 
   const removeTier = (idx: number) => {
-    setTiers((prev) => prev.filter((_, i) => i !== idx));
+    setTiers((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      emitLiveProgress({ tiers: next });
+      return next;
+    });
     setActiveTierIdx((i) => Math.max(0, Math.min(i, tiers.length - 2)));
   };
 
@@ -291,176 +336,411 @@ export function WidgetInspectorPanel({
 
     if (wt === "PROGRESS_BAR") {
       const activeTier = tiers[activeTierIdx] ?? null;
+      const calcLabel =
+        calcMode === "QUANTITY"
+          ? "Cart item quantity"
+          : calcMode === "SUBTOTAL_BEFORE_DISCOUNT"
+            ? "Subtotal before discounts"
+            : `Cart total (${currencyCode})`;
+      const showMilestones = rewardsTab === "milestones";
+      const showGeneral = rewardsTab === "milestones" || rewardsTab === "general";
+      const showAppearance = rewardsTab === "milestones" || rewardsTab === "appearance";
+      const tierIconName = (rt: ProgressTierSpec["rewardType"]) =>
+        rt === "FREE_SHIPPING" ? "truck" : rt === "FREE_GIFT" ? "gift" : rt === "PERCENTAGE" ? "percent" : "tag";
+
       return (
         <>
           <input type="hidden" name="tiersJson" value={JSON.stringify(tiers)} />
-          <label className="icart-check">
-            <input type="checkbox" name="showOnEmptyCart" defaultChecked={Boolean(pbCfg.showOnEmptyCart)} />
-            <span>Show rewards on empty cart</span>
-          </label>
-          <label className="icart-check">
-            <input type="checkbox" name="autoAddFreeGift" defaultChecked={pbCfg.autoAddFreeGift !== false} />
-            <span>Automatically add unlocked Free Gift to cart</span>
-          </label>
-          <div className="icart-grid-2">
-            <ColorSwatchField label="Bar background color" name="trackColor" defaultValue={pbCfg.trackColor ?? "#E2E2E2"} />
-            <ColorSwatchField label="Bar foreground color" name="barColor" defaultValue={pbCfg.barColor ?? "#008060"} />
-            <ColorSwatchField label="Complete tier icon color" name="completeIconColor" defaultValue={pbCfg.completeIconColor ?? "#008060"} />
-            <ColorSwatchField label="Incomplete tier icon color" name="incompleteIconColor" defaultValue={pbCfg.incompleteIconColor ?? "#4D4949"} />
-          </div>
-          <label className="icart-field">
-            Text after completing full rewards bar
-            <input type="text" name="completionText" defaultValue={pbCfg.completionText ?? "🎉 Success! You've unlocked all rewards."} className="icart-input" />
-          </label>
-          <label className="icart-field">
-            Rewards calculation
-            <select
-              name="calculationMode"
-              value={calcMode}
-              onChange={(e) => {
-                const next = e.target.value as ProgressBarWidgetConfig["calculationMode"];
-                setCalcMode(next);
-                setTiers((prev) =>
-                  prev.map((t) => ({
-                    ...t,
-                    thresholdType: next === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
-                    thresholdValue:
-                      next === "QUANTITY" && t.thresholdType !== "QUANTITY"
-                        ? Math.max(1, Math.round(t.thresholdValue / 1000) || 2)
-                        : next !== "QUANTITY" && t.thresholdType === "QUANTITY"
-                          ? Math.max(100, t.thresholdValue * 2500)
-                          : t.thresholdValue,
-                  })),
-                );
-              }}
-              className="icart-select"
-            >
-              <option value="CART_TOTAL">Cart total ({currencyCode})</option>
-              <option value="SUBTOTAL_BEFORE_DISCOUNT">Subtotal before discounts</option>
-              <option value="QUANTITY">Cart item quantity</option>
-            </select>
-          </label>
+          <input type="hidden" name="calculationMode" value={calcMode ?? "CART_TOTAL"} />
+          <input type="hidden" name="completionText" value={completionText} />
+          <input type="hidden" name="trackColor" value={trackColor} />
+          <input type="hidden" name="barColor" value={barColor} />
+          <input type="hidden" name="completeIconColor" value={completeIconColor} />
+          <input type="hidden" name="incompleteIconColor" value={incompleteIconColor} />
+          {showOnEmptyCart ? <input type="hidden" name="showOnEmptyCart" value="on" /> : null}
+          {autoAddFreeGift ? <input type="hidden" name="autoAddFreeGift" value="on" /> : null}
 
-          <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "10px" }}>
-            <div className="cfg-card-header" style={{ marginBottom: "8px" }}>
-              <strong style={{ fontSize: "12.5px" }}>Tier settings ({tiers.length} of 4 tiers)</strong>
-            </div>
-            <div className="cfg-inline-actions" style={{ marginBottom: "10px" }}>
-              {tiers.map((t, i) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="icart-icon-btn"
-                  style={{
-                    background: activeTierIdx === i ? "#e5e7eb" : "#fff",
-                    fontWeight: activeTierIdx === i ? 700 : 500,
-                  }}
-                  onClick={() => setActiveTierIdx(i)}
-                >
-                  Tier {i + 1}
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    style={{ marginLeft: "6px", color: "#6b7280" }}
+          <div className="upcart-subtabs" role="tablist" aria-label="Tiered rewards sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rewardsTab === "milestones"}
+              className={`upcart-subtab-btn ${rewardsTab === "milestones" ? "is-active" : ""}`}
+              onClick={() => setRewardsTab("milestones")}
+            >
+              Tier Milestones
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rewardsTab === "general"}
+              className={`upcart-subtab-btn ${rewardsTab === "general" ? "is-active" : ""}`}
+              onClick={() => setRewardsTab("general")}
+            >
+              General &amp; Rules
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rewardsTab === "appearance"}
+              className={`upcart-subtab-btn ${rewardsTab === "appearance" ? "is-active" : ""}`}
+              onClick={() => setRewardsTab("appearance")}
+            >
+              Appearance
+            </button>
+          </div>
+
+          {showMilestones ? (
+            <>
+              <div className="upcart-tier-bar">
+                <div className="upcart-tier-pills">
+                  {tiers.map((t, i) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`upcart-tier-pill ${activeTierIdx === i ? "is-active" : ""}`}
+                      onClick={() => setActiveTierIdx(i)}
+                    >
+                      <span>Tier {i + 1} · {t.title || "Reward"}</span>
+                    </button>
+                  ))}
+                  {tiers.length < 4 ? (
+                    <button type="button" className="upcart-tier-pill is-add" onClick={addTier}>
+                      + Add tier
+                    </button>
+                  ) : null}
+                </div>
+                <span className="upcart-tier-count">{tiers.length} of 4 tiers used</span>
+              </div>
+
+              {activeTier ? (
+                <div className="upcart-card">
+                  <div className="upcart-card-head">
+                    <div>
+                      <h3 className="upcart-card-title">Tier {activeTierIdx + 1} configuration</h3>
+                      <p className="upcart-card-desc">Define the threshold and customer facing copy for this milestone.</p>
+                    </div>
+                    {tiers.length > 1 ? (
+                      <button type="button" className="upcart-remove-btn" onClick={() => removeTier(activeTierIdx)}>
+                        <EditorIcon name="trash" size={14} />
+                        <span>Remove</span>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div className="icart-grid-2">
+                    <label className="icart-field">
+                      Reward type
+                      <select
+                        className="icart-select"
+                        value={activeTier.rewardType}
+                        onChange={(e) => updateTier(activeTierIdx, { rewardType: e.target.value as ProgressTierSpec["rewardType"] })}
+                      >
+                        <option value="FREE_SHIPPING">Free shipping</option>
+                        <option value="PERCENTAGE">Percentage discount (%)</option>
+                        <option value="FIXED_AMOUNT">Fixed discount ({currencyCode})</option>
+                        <option value="FREE_GIFT">Product (Free Gift)</option>
+                      </select>
+                    </label>
+                    <label className="icart-field">
+                      {activeTier.thresholdType === "QUANTITY" ? "Minimum quantity" : `Minimum amount (${currencyCode})`}
+                      <div className="upcart-prefix-input">
+                        <span className="upcart-prefix-symbol">{activeTier.thresholdType === "QUANTITY" ? "#" : "$"}</span>
+                        <input
+                          key={`thresh-${activeTier.id}-${activeTier.thresholdType}`}
+                          type="number"
+                          min="1"
+                          step={activeTier.thresholdType === "QUANTITY" ? "1" : "0.01"}
+                          defaultValue={activeTier.thresholdType === "QUANTITY" ? activeTier.thresholdValue : (activeTier.thresholdValue / 100).toFixed(2)}
+                          onChange={(e) => {
+                            const num = Number.parseFloat(e.target.value || "0");
+                            if (Number.isNaN(num)) return;
+                            updateTier(activeTierIdx, {
+                              thresholdValue:
+                                activeTier.thresholdType === "QUANTITY"
+                                  ? Math.max(1, Math.round(num || 1))
+                                  : Math.max(100, Math.round((num || 1) * 100)),
+                            });
+                          }}
+                        />
+                      </div>
+                    </label>
+                  </div>
+
+                  <div className="icart-grid-2">
+                    <label className="icart-field">
+                      Milestone label
+                      <input
+                        type="text"
+                        className="icart-input"
+                        value={activeTier.title}
+                        onChange={(e) => updateTier(activeTierIdx, { title: e.target.value })}
+                      />
+                    </label>
+                    <label className="icart-field">
+                      Description below icon
+                      <input
+                        type="text"
+                        className="icart-input"
+                        value={activeTier.rewardDescription ?? activeTier.title}
+                        onChange={(e) => updateTier(activeTierIdx, { rewardDescription: e.target.value })}
+                      />
+                    </label>
+                  </div>
+
+                  <label className="icart-field">
+                    Pre unlock progress message
+                    <input
+                      type="text"
+                      className="icart-input"
+                      value={activeTier.titleBeforeAchieving ?? ""}
+                      placeholder="Add {AMOUNT} more to unlock Free Shipping"
+                      onChange={(e) => updateTier(activeTierIdx, { titleBeforeAchieving: e.target.value })}
+                    />
+                    <span className="upcart-helper-text">
+                      Use <code>{"{AMOUNT}"}</code> to dynamically show the remaining spend.
+                    </span>
+                  </label>
+
+                  {activeTier.rewardType === "PERCENTAGE" || activeTier.rewardType === "FIXED_AMOUNT" ? (
+                    <label className="icart-field">
+                      {activeTier.rewardType === "PERCENTAGE" ? "Discount (%)" : `Discount (${currencyCode})`}
+                      <input
+                        key={`disc-${activeTier.id}-${activeTier.rewardType}`}
+                        type="number"
+                        min="1"
+                        step={activeTier.rewardType === "PERCENTAGE" ? "1" : "0.01"}
+                        className="icart-input"
+                        defaultValue={activeTier.rewardType === "PERCENTAGE" ? activeTier.discountValue : (activeTier.discountValue / 100).toFixed(2)}
+                        onChange={(e) => {
+                          const num = Number.parseFloat(e.target.value || "0");
+                          if (Number.isNaN(num)) return;
+                          updateTier(activeTierIdx, {
+                            discountValue:
+                              activeTier.rewardType === "PERCENTAGE"
+                                ? Math.max(1, Math.min(95, Math.round(num || 0)))
+                                : Math.max(1, Math.round((num || 0) * 100)),
+                          });
+                        }}
+                      />
+                    </label>
+                  ) : null}
+
+                  {activeTier.rewardType === "FREE_GIFT" ? (
+                    <div className="icart-field">
+                      <span>Gift Product</span>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "9px 12px" }}>
+                        <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#1f2937" }}>
+                          {activeTier.giftTitle || "No gift product chosen"}
+                        </span>
+                        <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(activeTierIdx)}>
+                          + Add product
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {showGeneral ? (
+            <>
+              <div className="upcart-card">
+                <div className="upcart-card-head">
+                  <h3 className="upcart-card-title">Full rewards ladder</h3>
+                  <span style={{ fontSize: "12px", color: "#6b7280", fontWeight: 500 }}>
+                    Evaluated on {calcLabel}
+                  </span>
+                </div>
+                <div className="upcart-ladder-grid">
+                  {tiers.map((t, i) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`upcart-ladder-card ${activeTierIdx === i ? "is-active" : ""}`}
+                      onClick={() => {
+                        setActiveTierIdx(i);
+                        setRewardsTab("milestones");
+                      }}
+                    >
+                      <span className="upcart-ladder-left">
+                        <span
+                          className="upcart-ladder-ico"
+                          style={{ color: t.rewardType === "FREE_GIFT" ? "#db2777" : "#005bd3" }}
+                        >
+                          <EditorIcon name={tierIconName(t.rewardType)} size={15} />
+                        </span>
+                        <span style={{ minWidth: 0 }}>
+                          <strong style={{ display: "block", fontSize: "13px", color: "#111827", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {t.title}
+                          </strong>
+                          <span style={{ fontSize: "11.5px", color: "#6b7280" }}>
+                            Tier {i + 1} milestone
+                          </span>
+                        </span>
+                      </span>
+                      <strong style={{ fontSize: "13px", color: "#111827", flexShrink: 0 }}>
+                        {t.thresholdType === "QUANTITY"
+                          ? `${t.thresholdValue} items`
+                          : formatMoneyCents(t.thresholdValue, currencyCode)}
+                      </strong>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="upcart-card">
+                <div>
+                  <h3 className="upcart-card-title">Behavior &amp; triggers</h3>
+                  <p className="upcart-card-desc">Control when the rewards bar appears and how gifts are fulfilled.</p>
+                </div>
+
+                <div className="upcart-toggle-row" role="presentation" onClick={() => {
+                  const next = !showOnEmptyCart;
+                  setShowOnEmptyCart(next);
+                  emitLiveProgress({ showOnEmptyCart: next });
+                }}>
+                  <div>
+                    <span className="upcart-toggle-row-title">Show rewards on empty cart</span>
+                    <span className="upcart-toggle-row-sub">Display the progress bar even when the customer has 0 items in their cart.</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showOnEmptyCart}
+                    aria-label="Show rewards on empty cart"
+                    className={`upcart-switch ${showOnEmptyCart ? "is-on" : ""}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      removeTier(i);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") removeTier(i);
+                      const next = !showOnEmptyCart;
+                      setShowOnEmptyCart(next);
+                      emitLiveProgress({ showOnEmptyCart: next });
                     }}
                   >
-                    ×
-                  </span>
-                </button>
-              ))}
-              {tiers.length < 4 ? (
-                <button type="button" className="icart-icon-btn" style={{ borderStyle: "dashed" }} onClick={addTier}>
-                  + Add tier
-                </button>
-              ) : null}
-            </div>
+                    <span className="upcart-switch-thumb" />
+                  </button>
+                </div>
 
-            {activeTier ? (
-              <div style={{ border: "1px solid #e5e7eb", borderRadius: "10px", padding: "12px", background: "#f9fafb", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div className="upcart-toggle-row" role="presentation" onClick={() => {
+                  const next = !autoAddFreeGift;
+                  setAutoAddFreeGift(next);
+                  emitLiveProgress({ autoAddFreeGift: next });
+                }}>
+                  <div>
+                    <span className="upcart-toggle-row-title">Auto-add unlocked Free Gift</span>
+                    <span className="upcart-toggle-row-sub">Automatically add the complimentary gift SKU when the customer hits the threshold.</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoAddFreeGift}
+                    aria-label="Auto-add unlocked Free Gift"
+                    className={`upcart-switch ${autoAddFreeGift ? "is-on" : ""}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const next = !autoAddFreeGift;
+                      setAutoAddFreeGift(next);
+                      emitLiveProgress({ autoAddFreeGift: next });
+                    }}
+                  >
+                    <span className="upcart-switch-thumb" />
+                  </button>
+                </div>
+
                 <div className="icart-grid-2">
                   <label className="icart-field">
-                    Reward type
-                    <select className="icart-select" value={activeTier.rewardType} onChange={(e) => updateTier(activeTierIdx, { rewardType: e.target.value as ProgressTierSpec["rewardType"] })}>
-                      <option value="FREE_SHIPPING">Free shipping</option>
-                      <option value="PERCENTAGE">Percentage discount (%)</option>
-                      <option value="FIXED_AMOUNT">Fixed discount ({currencyCode})</option>
-                      <option value="FREE_GIFT">Product (Free Gift)</option>
+                    Rewards calculation
+                    <select
+                      value={calcMode}
+                      onChange={(e) => {
+                        const next = e.target.value as ProgressBarWidgetConfig["calculationMode"];
+                        setCalcMode(next);
+                        setTiers((prev) => {
+                          const mapped: ProgressTierSpec[] = prev.map((t) => ({
+                            ...t,
+                            thresholdType: next === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
+                            thresholdValue:
+                              next === "QUANTITY" && t.thresholdType !== "QUANTITY"
+                                ? Math.max(1, Math.round(t.thresholdValue / 1000) || 2)
+                                : next !== "QUANTITY" && t.thresholdType === "QUANTITY"
+                                  ? Math.max(100, t.thresholdValue * 2500)
+                                  : t.thresholdValue,
+                          }));
+                          emitLiveProgress({ calculationMode: next, tiers: mapped });
+                          return mapped;
+                        });
+                      }}
+                      className="icart-select"
+                    >
+                      <option value="CART_TOTAL">Cart total ({currencyCode})</option>
+                      <option value="SUBTOTAL_BEFORE_DISCOUNT">Subtotal before discounts</option>
+                      <option value="QUANTITY">Cart item quantity</option>
                     </select>
                   </label>
                   <label className="icart-field">
-                    {activeTier.thresholdType === "QUANTITY" ? "Minimum quantity" : `Minimum amount (${currencyCode})`}
+                    Text after completing all rewards
                     <input
-                      key={`thresh-${activeTier.id}-${activeTier.thresholdType}`}
-                      type="number"
-                      min="1"
-                      step={activeTier.thresholdType === "QUANTITY" ? "1" : "0.01"}
-                      className="icart-input"
-                      defaultValue={activeTier.thresholdType === "QUANTITY" ? activeTier.thresholdValue : (activeTier.thresholdValue / 100).toFixed(2)}
+                      type="text"
+                      value={completionText}
                       onChange={(e) => {
-                        const num = Number.parseFloat(e.target.value || "0");
-                        if (Number.isNaN(num)) return;
-                        updateTier(activeTierIdx, {
-                          thresholdValue: activeTier.thresholdType === "QUANTITY" ? Math.max(1, Math.round(num || 1)) : Math.max(100, Math.round((num || 1) * 100)),
-                        });
+                        setCompletionText(e.target.value);
+                        emitLiveProgress({ completionText: e.target.value });
                       }}
+                      className="icart-input"
                     />
                   </label>
                 </div>
-
-                <label className="icart-field">
-                  Reward title / Milestone label
-                  <input type="text" className="icart-input" value={activeTier.title} onChange={(e) => updateTier(activeTierIdx, { title: e.target.value })} />
-                </label>
-                <label className="icart-field">
-                  Reward description (shown below milestone icon)
-                  <input type="text" className="icart-input" value={activeTier.rewardDescription ?? activeTier.title} onChange={(e) => updateTier(activeTierIdx, { rewardDescription: e.target.value })} />
-                </label>
-                <label className="icart-field">
-                  Title before achieving tier (use {"{AMOUNT}"})
-                  <input type="text" className="icart-input" value={activeTier.titleBeforeAchieving ?? ""} placeholder="You are {AMOUNT} away from Free Gift" onChange={(e) => updateTier(activeTierIdx, { titleBeforeAchieving: e.target.value })} />
-                </label>
-
-                {activeTier.rewardType === "PERCENTAGE" || activeTier.rewardType === "FIXED_AMOUNT" ? (
-                  <label className="icart-field">
-                    {activeTier.rewardType === "PERCENTAGE" ? "Discount (%)" : `Discount (${currencyCode})`}
-                    <input
-                      key={`disc-${activeTier.id}-${activeTier.rewardType}`}
-                      type="number"
-                      min="1"
-                      step={activeTier.rewardType === "PERCENTAGE" ? "1" : "0.01"}
-                      className="icart-input"
-                      defaultValue={activeTier.rewardType === "PERCENTAGE" ? activeTier.discountValue : (activeTier.discountValue / 100).toFixed(2)}
-                      onChange={(e) => {
-                        const num = Number.parseFloat(e.target.value || "0");
-                        if (Number.isNaN(num)) return;
-                        updateTier(activeTierIdx, {
-                          discountValue: activeTier.rewardType === "PERCENTAGE" ? Math.max(1, Math.min(95, Math.round(num || 0))) : Math.max(1, Math.round((num || 0) * 100)),
-                        });
-                      }}
-                    />
-                  </label>
-                ) : null}
-
-                {activeTier.rewardType === "FREE_GIFT" ? (
-                  <div className="icart-field">
-                    <span>Gift Product</span>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#fff", border: "1px solid #d1d5db", borderRadius: "8px", padding: "8px 10px" }}>
-                      <span style={{ fontSize: "12px", fontWeight: 500 }}>{activeTier.giftTitle || "No gift product chosen"}</span>
-                      <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(activeTierIdx)}>
-                        + Add product
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
               </div>
-            ) : null}
-          </div>
+            </>
+          ) : null}
+
+          {showAppearance ? (
+            <div className="upcart-card">
+              <div>
+                <h3 className="upcart-card-title">Progress bar &amp; icon colors</h3>
+                <p className="upcart-card-desc">Match the rewards bar to your storefront theme palette.</p>
+              </div>
+              <div className="icart-grid-2">
+                <ColorSwatchField
+                  label="Bar background color"
+                  name="trackColor"
+                  defaultValue={trackColor}
+                  onChange={(hex) => {
+                    setTrackColor(hex);
+                    emitLiveProgress({ trackColor: hex });
+                  }}
+                />
+                <ColorSwatchField
+                  label="Bar foreground color"
+                  name="barColor"
+                  defaultValue={barColor}
+                  onChange={(hex) => {
+                    setBarColor(hex);
+                    emitLiveProgress({ barColor: hex });
+                  }}
+                />
+                <ColorSwatchField
+                  label="Complete tier icon color"
+                  name="completeIconColor"
+                  defaultValue={completeIconColor}
+                  onChange={(hex) => {
+                    setCompleteIconColor(hex);
+                    emitLiveProgress({ completeIconColor: hex });
+                  }}
+                />
+                <ColorSwatchField
+                  label="Incomplete tier icon color"
+                  name="incompleteIconColor"
+                  defaultValue={incompleteIconColor}
+                  onChange={(hex) => {
+                    setIncompleteIconColor(hex);
+                    emitLiveProgress({ incompleteIconColor: hex });
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
         </>
       );
     }
@@ -814,18 +1094,18 @@ export function WidgetInspectorPanel({
     );
   };
 
-  const MODULE_META: Record<string, { title: string; subFeature?: string }> = {
-    header: { title: "Header" },
-    announcements: { title: "Announcements" },
-    tiered_rewards: { title: "Tiered Rewards" },
-    recommendations: { title: "Recommendations" },
-    subscriptions: { title: "Subscription Upgrades", subFeature: "enableSubscriptionUpgrade" },
-    upsells: { title: "Upsells" },
-    addons: { title: "Add-ons", subFeature: "enableProductAddon" },
-    discount_codes: { title: "Discount Codes" },
-    express_payments: { title: "Express Payments", subFeature: "showPaymentIcons" },
-    trust_badges: { title: "Trust Badges", subFeature: "showTrustBar" },
-    checkout: { title: "Checkout CTA" },
+  const MODULE_META: Record<string, { title: string; subtitle: string; subFeature?: string }> = {
+    header: { title: "Header", subtitle: "Configure cart drawer title, announcement bar, and close control." },
+    announcements: { title: "Announcements", subtitle: "Display a reservation timer or promotional callout bar." },
+    tiered_rewards: { title: "Tiered Rewards", subtitle: "Set free shipping, discounts, and complimentary gift milestones for your cart drawer." },
+    recommendations: { title: "Recommendations", subtitle: "Show fallback product suggestions when the cart is empty." },
+    subscriptions: { title: "Subscriptions", subtitle: "Let shoppers switch cart items to subscribe & save plans.", subFeature: "enableSubscriptionUpgrade" },
+    upsells: { title: "Upsells", subtitle: "Configure slider layout, autoplay interval, and upsell catalog." },
+    addons: { title: "Add-ons", subtitle: "Enable terms acceptance and checkout upgrade options.", subFeature: "enableProductAddon" },
+    discount_codes: { title: "Discount Codes", subtitle: "Customize the promo code input placeholder and button text." },
+    express_payments: { title: "Express Payments", subtitle: "Control payment gateway display options.", subFeature: "showPaymentIcons" },
+    trust_badges: { title: "Trust Badges", subtitle: "Customize trust messaging and guarantee icons.", subFeature: "showTrustBar" },
+    checkout: { title: "Checkout CTA", subtitle: "Personalize checkout button copy and continue shopping button." },
   };
   const subFeature = MODULE_META[activeModule]?.subFeature ?? "";
   const effectiveEnabled = !widget.enabled
@@ -840,41 +1120,61 @@ export function WidgetInspectorPanel({
             ? Boolean(caCfg.enableProductAddon || caCfg.enableTermsCheckbox)
             : true;
   const headerTitle = MODULE_META[activeModule]?.title ?? widget.title;
+  const headerSubtitle = MODULE_META[activeModule]?.subtitle ?? "";
 
   return (
-    <div className="icart-panel">
-      <div className="cfg-card-header" style={{ paddingBottom: "10px", borderBottom: "1px solid #e5e7eb" }}>
-        <div className="cfg-inline-actions">
-          <strong style={{ fontSize: "15px", color: "#111827" }}>{headerTitle}</strong>
-          <span className={`cfg-pill ${effectiveEnabled ? "cfg-pill-success" : "cfg-pill-muted"}`}>
-            {effectiveEnabled ? "Active" : "Disabled"}
-          </span>
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div className="upcart-mod-header">
+        <div>
+          <div className="upcart-mod-title-row">
+            <h2 className="upcart-mod-title">{headerTitle}</h2>
+            <span className={`cfg-pill ${effectiveEnabled ? "cfg-pill-success" : "cfg-pill-muted"}`}>
+              {effectiveEnabled ? "Active" : "Disabled"}
+            </span>
+          </div>
+          {headerSubtitle ? <p className="upcart-mod-sub">{headerSubtitle}</p> : null}
         </div>
+
         <Form method="post">
           <input type="hidden" name="intent" value="toggle-widget" />
           <input type="hidden" name="widgetId" value={widget.id} />
           {subFeature ? <input type="hidden" name="subFeature" value={subFeature} /> : null}
           <input type="hidden" name="nextEnabled" value={effectiveEnabled ? "false" : "true"} />
-          <s-button type="submit" variant={effectiveEnabled ? "secondary" : "primary"} disabled={isBusy}>
-            {effectiveEnabled ? "Disable" : "Enable"}
-          </s-button>
+          <div className="upcart-module-toggle-pill">
+            <span className="upcart-module-toggle-label">Module enabled</span>
+            <button
+              type="submit"
+              role="switch"
+              aria-checked={effectiveEnabled}
+              aria-label={`Toggle ${headerTitle}`}
+              className={`upcart-switch ${effectiveEnabled ? "is-on" : ""}`}
+              disabled={isBusy}
+            >
+              <span className="upcart-switch-thumb" />
+            </button>
+          </div>
         </Form>
       </div>
 
-      <Form key={`${activeModule}-${widget.id}-${effectiveEnabled}`} method="post" className="icart-field-stack" style={{ marginTop: "6px" }}>
+      <Form
+        id="icart-active-form"
+        key={`${activeModule}-${widget.id}-${effectiveEnabled}`}
+        method="post"
+        className="icart-field-stack"
+      >
         <input type="hidden" name="intent" value="update-widget" />
         <input type="hidden" name="widgetId" value={widget.id} />
         <input type="hidden" name="widgetType" value={widget.widgetType} />
         <input type="hidden" name="title" value={widget.title} />
         {widget.enabled || subFeature ? <input type="hidden" name="enabled" value="on" /> : null}
 
-        {renderModuleFields()}
-
-        <div className="cfg-inline-actions" style={{ marginTop: "8px", paddingTop: "10px", borderTop: "1px solid #e5e7eb" }}>
-          <s-button type="submit" variant="primary" disabled={isBusy}>
-            Save Module Settings
-          </s-button>
-        </div>
+        {widget.widgetType === "PROGRESS_BAR" ? (
+          renderModuleFields()
+        ) : (
+          <div className="upcart-card">
+            {renderModuleFields()}
+          </div>
+        )}
       </Form>
 
       {showUpsellModal ? (

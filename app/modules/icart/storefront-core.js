@@ -2,7 +2,7 @@
   if (window.__icartBoot) return;
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, code: "", terms: false, sel: {}, tick: null, upIdx: 0, upTicks: 0, upOpen: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, code: "", terms: false, sel: {}, cmp: {}, hnd: {}, tick: null, upIdx: 0, upTicks: 0, upOpen: false };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
@@ -61,6 +61,7 @@
         } catch (e) { logErr(e); }
         finally { S.syncing = false; }
       }
+      window.__icartCmp?.(S, origFetch, renderAll);
       if (doRender) renderAll();
     } catch (e) { logErr(e); }
   }
@@ -79,7 +80,7 @@
     const buildCtx = (tmpl) => {
       const cart = S.cart || { items: [], item_count: 0, total_price: 0 };
       const pbW = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      return { cart, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, terms: S.terms, sel: S.sel, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
+      return { cart, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
     };
     const root = document.getElementById("icart-root");
     if (root && ov) {
@@ -123,7 +124,7 @@
     for (const vp of document.querySelectorAll("[data-icart-slider]")) {
       const cnt = Number(vp.getAttribute("data-icart-slider") || 0), trk = vp.querySelector(".ic-up-trk");
       if (cnt < 2 || !trk) continue;
-      const step = window.innerWidth <= 420 ? 100 : 50, wrap = next >= cnt && S.upIdx === cnt - 1;
+      const step = window.innerWidth <= 420 ? 100 : 45, wrap = next >= cnt && S.upIdx === cnt - 1;
       S.upIdx = ((next % cnt) + cnt) % cnt;
       S.upTicks = 0;
       trk.style.transition = "transform .35s ease";
@@ -228,6 +229,7 @@
       const boot = readBoot();
       if (!boot?.config) return;
       S.boot = boot;
+      Object.assign(S.cmp, boot.compareAt || {});
       patchNativeDialog();
       syncActiveClass(overlayTmpl(boot.config));
       bind();

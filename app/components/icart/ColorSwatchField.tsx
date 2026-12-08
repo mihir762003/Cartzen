@@ -4,6 +4,7 @@ interface ColorSwatchFieldProps {
   label: string;
   name: string;
   defaultValue: string;
+  onChange?: (hex: string) => void;
 }
 
 function toFullHex(raw: string): string {
@@ -18,7 +19,7 @@ function toFullHex(raw: string): string {
 /**
  * Clean swatch + hex pill color picker matching SaaS cart customizer UI.
  */
-export function ColorSwatchField({ label, name, defaultValue }: ColorSwatchFieldProps) {
+export function ColorSwatchField({ label, name, defaultValue, onChange }: ColorSwatchFieldProps) {
   const [hex, setHex] = useState(() => toFullHex(defaultValue));
 
   return (
@@ -30,7 +31,11 @@ export function ColorSwatchField({ label, name, defaultValue }: ColorSwatchField
             type="color"
             name={name}
             value={hex}
-            onChange={(e) => setHex(e.target.value.toUpperCase())}
+            onChange={(e) => {
+              const next = e.target.value.toUpperCase();
+              setHex(next);
+              onChange?.(next);
+            }}
             className="icart-color-native"
             aria-label={label}
           />

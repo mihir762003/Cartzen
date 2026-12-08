@@ -12,6 +12,11 @@
         "cartChangeUrl": {{ routes.cart_change_url | json }},
         "cartUpdateUrl": {{ routes.cart_update_url | json }},
         "interceptCartIcon": {{ block.settings.intercept_cart_icon | json }},
+        "compareAt": {
+          {% for item in cart.items %}
+            {{ item.variant_id | json }}: {{ item.variant.compare_at_price | default: 0 | json }}{% unless forloop.last %},{% endunless %}
+          {% endfor %}
+        },
         "config": {{ icart_config | json }}
       }
     </script>

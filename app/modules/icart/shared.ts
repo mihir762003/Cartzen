@@ -258,25 +258,25 @@ export interface CartDesignConfig {
 }
 
 export const DEFAULT_CART_DESIGN: CartDesignConfig = {
-  drawerWidthPx: 420,
+  drawerWidthPx: 460,
   desktopWidthMode: "default",
   mobileWidthMode: "full",
   inheritThemeFonts: false,
   showStrikethroughPrices: true,
   enableSubtotalLine: true,
-  backgroundColor: "#ffffff",
-  cardColor: "#f7f9f8",
+  backgroundColor: "#f4f6f9",
+  cardColor: "#ffffff",
   textColor: "#1f2937",
   headingColor: "#111827",
-  accentColor: "#008060",
-  savingsTextColor: "#008060",
-  buttonBgColor: "#008060",
+  accentColor: "#0052cc",
+  savingsTextColor: "#059669",
+  buttonBgColor: "#0047b3",
   buttonTextColor: "#ffffff",
   borderColor: "#eaecef",
   autoOpenOnAdd: true,
   stickyCartEnabled: true,
   stickyCartPosition: "bottom-right",
-  stickyCartBgColor: "#008060",
+  stickyCartBgColor: "#0052cc",
   stickyCartIconStyle: "bag",
   stickyCartIconColor: "#ffffff",
   stickyCartBadgeBgColor: "#111827",
@@ -399,8 +399,10 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
       } satisfies HeaderWidgetConfig;
     case "PROGRESS_BAR":
       return {
-        barColor: "#008060",
+        barColor: "#047857",
         trackColor: "#e5e7eb",
+        completeIconColor: "#047857",
+        incompleteIconColor: "#4d4949",
         autoAddFreeGift: true,
         tiers: [
           {
@@ -423,7 +425,7 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
       } satisfies CartItemsWidgetConfig;
     case "PRODUCT_UPSELL":
       return {
-        heading: "Frequently Bought Together",
+        heading: "Complete the look",
         layout: "carousel",
         autoplaySlider: true,
         autoplayIntervalSec: 3,

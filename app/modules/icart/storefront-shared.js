@@ -50,14 +50,14 @@
   const designOf = (t) => {
     const d = (t && t.design) || {};
     return {
-      w: d.drawerWidthPx || 420, bg: d.backgroundColor || "#ffffff", card: d.cardColor || "#f7f9f8",
-      txt: d.textColor || "#1f2937", hd: d.headingColor || "#111827", acc: d.accentColor || "#008060",
-      sav: d.savingsTextColor || "#008060", font: d.inheritThemeFonts ? "inherit" : "",
+      w: d.desktopWidthMode === "default" && d.drawerWidthPx === 420 ? 460 : d.drawerWidthPx || 460, bg: d.backgroundColor || "#f4f6f9", card: d.cardColor || "#ffffff",
+      txt: d.textColor || "#1f2937", hd: d.headingColor || "#111827", acc: d.accentColor || "#0052cc",
+      sav: d.savingsTextColor || "#059669", font: d.inheritThemeFonts ? "inherit" : "",
       mMode: d.mobileWidthMode || "full", showCmp: d.showStrikethroughPrices !== false,
       subLine: d.enableSubtotalLine !== false,
-      btnBg: d.buttonBgColor || "#008060", btnTxt: d.buttonTextColor || "#ffffff", bdr: d.borderColor || "#eaecef",
+      btnBg: d.buttonBgColor || "#0047b3", btnTxt: d.buttonTextColor || "#ffffff", bdr: d.borderColor || "#eaecef",
       autoOpen: d.autoOpenOnAdd !== false, sticky: d.stickyCartEnabled !== false,
-      pos: d.stickyCartPosition || "bottom-right", sBg: d.stickyCartBgColor || "#008060",
+      pos: d.stickyCartPosition || "bottom-right", sBg: d.stickyCartBgColor || "#0052cc",
       sIc: d.stickyCartIconStyle || "bag", sIcClr: d.stickyCartIconColor || "#ffffff",
       sBdgBg: d.stickyCartBadgeBgColor || "#111827", sBdgTxt: d.stickyCartBadgeTextColor || "#ffffff",
       sDev: d.stickyCartDevice || "all",
@@ -127,13 +127,14 @@
     x: svg('<path d="M18 6 6 18M6 6l12 12"/>', 16),
     ch: svg('<path d="m6 9 6 6 6-6"/>', 15),
     tr: svg('<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M10 11v6M14 11v6"/>', 18),
-    gf: svg('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>', 12),
+    gf: svg('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/>', 14),
     ok: svg('<path d="M20 6 9 17l-5-5"/>', 12),
-    tag: svg('<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>', 10),
+    tag: svg('<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>', 12),
     sh: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
     lk: '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M7 11V7a5 5 0 0 1 10 0v4"/><rect x="4" y="11" width="16" height="10" rx="2.5" fill="currentColor"/><circle cx="12" cy="15.3" r="1.4" fill="var(--icart-btn-bg,#111827)"/><rect x="11.3" y="15.3" width="1.4" height="2.7" rx="0.6" fill="var(--icart-btn-bg,#111827)"/></svg>',
     bg: svg('<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>', 15),
-    truck: svg('<rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>', 15),
+    cart: svg('<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>', 22),
+    truck: svg('<rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>', 14),
     ret: svg('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>', 14),
     sv: svg('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>'),
   };
@@ -141,11 +142,13 @@
   const btn = (cls, attrs, txt) => `<button type="button" class="${cls}" ${attrs}>${txt}</button>`;
   const rHeader = (c, isFull, itemCount) => {
     const rawH = c.heading || "Your Cart", qStr = String(itemCount || 0);
-    const hTxt = rawH.includes("{{cart_quantity}}") ? rawH.replace(/\{\{cart_quantity\}\}/g, qStr) : `${rawH}${c.showItemCount !== false ? ` (${qStr})` : ""}`;
-    const xBtn = !isFull ? btn("ic-x", `data-icart-close="1" aria-label="Close" style="background:${esc(c.closeBgColor || "transparent")};color:${esc(c.closeIconColor || "#111827")}"`, ICO.x) : "";
+    const hasCount = rawH.includes("{{cart_quantity}}");
+    const baseTxt = hasCount ? rawH.replace(/\s*\(?\{\{cart_quantity\}\}\)?/g, "").trim() || "Your Cart" : rawH;
+    const showCnt = hasCount || c.showItemCount !== false;
+    const xBtn = !isFull ? btn("ic-x", `data-icart-close="1" aria-label="Close" style="background:${esc(c.closeBgColor || "#ffffff")};color:${esc(c.closeIconColor || "#4b5563")}"`, ICO.x) : "";
     const ctr = c.alignment === "center", tag = c.headingElement === "h2" || c.headingElement === "h4" ? c.headingElement : "h3";
-    const tEl = c.titleMode === "logo" && c.brandLogoUrl ? `<img src="${esc(c.brandLogoUrl)}" alt="${esc(hTxt)}" style="max-height:28px;object-fit:contain"/>` : `<${tag} class="ic-hd" style="${ctr ? "flex:1;justify-content:center" : ""}"><span class="ic-hd-ic">${ICO.bg}</span><span>${esc(hTxt)}</span></${tag}>`;
-    const hPad = c.height === "slim" ? "9px 16px" : "13px 16px", hBdr = c.bottomBorder === "none" ? "border-bottom:0;" : "";
+    const tEl = c.titleMode === "logo" && c.brandLogoUrl ? `<img src="${esc(c.brandLogoUrl)}" alt="${esc(baseTxt)}" style="max-height:28px;object-fit:contain"/>` : `<${tag} class="ic-hd" style="${ctr ? "flex:1;justify-content:center" : ""}"><span class="ic-hd-ic">${ICO.bg}</span><span>${esc(baseTxt)}</span>${showCnt ? `<span class="ic-hd-cnt">(${esc(qStr)})</span>` : ""}</${tag}>`;
+    const hPad = c.height === "slim" ? "10px 16px" : "13px 16px", hBdr = c.bottomBorder === "none" ? "border-bottom:0;" : "";
     const hBg = c.headerBgColor ? `background:${esc(c.headerBgColor)};` : "";
     return `<div class="icart-w-header" style="${hBdr}${hBg}"><div class="icart-w-header-top" style="padding:${hPad}">${c.closeButtonLocation === "left" ? xBtn : ""}${tEl}${c.closeButtonLocation !== "left" ? xBtn : ""}</div>${c.announcementText ? `<div class="ic-ann">${esc(c.announcementText)}</div>` : ""}</div>`;
   };

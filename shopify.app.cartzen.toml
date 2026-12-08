@@ -1,17 +1,19 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
 client_id = "6d609a7c1fe948222604f50c01f5a055"
 application_url = "https://example.com"
 embedded = true
 name = "Cartzen"
 
 [webhooks]
-api_version = "2026-10"
+api_version = "2027-01"
 
 [access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "write_discounts,write_products"
 
 [auth]
-redirect_urls = ["https://example.com/api/auth"]
+redirect_urls = [ "https://example.com/api/auth" ]
 
 [build]
-include_config_on_deploy = true
 automatically_update_urls_on_dev = true

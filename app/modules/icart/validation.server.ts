@@ -98,7 +98,7 @@ export function parseCartDesignInput(
   const mobileWidthRaw = str(formData, "mobileWidthMode");
   const mobileWidthMode = mobileWidthRaw === "compact" ? "compact" : "full";
   const widthFromMode =
-    desktopWidthMode === "narrow" ? 360 : desktopWidthMode === "wide" ? 500 : 420;
+    desktopWidthMode === "narrow" ? 380 : desktopWidthMode === "wide" ? 520 : 460;
   const widthRaw = intOr(str(formData, "drawerWidthPx"), widthFromMode);
   const drawerWidthPx = Math.min(640, Math.max(320, widthRaw));
   const posRaw = str(formData, "stickyCartPosition");
