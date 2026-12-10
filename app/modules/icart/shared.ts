@@ -472,19 +472,45 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
   }
 }
 
+export function getCurrencySymbol(
+  currencyCode?: string | null,
+  locale?: string,
+): string {
+  const code = currencyCode?.trim();
+  if (!code) return "";
+  try {
+    const parts = new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: code,
+    }).formatToParts(0);
+    return parts.find((p) => p.type === "currency")?.value ?? code;
+  } catch {
+    return code;
+  }
+}
+
 export function formatMoneyCents(
   cents: number,
-  currencyCode = "USD",
+  currencyCode?: string | null,
+  locale?: string,
 ): string {
+  const code = currencyCode?.trim();
+  if (code) {
+    try {
+      return new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency: code,
+      }).format(cents / 100);
+    } catch {
+      return `${code} ${(cents / 100).toFixed(2)}`;
+    }
+  }
   try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: currencyCode || "USD",
+    return new Intl.NumberFormat(locale, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(cents / 100);
   } catch {
-    const neg = cents < 0 ? "-" : "";
-    return `${neg}$${(Math.abs(cents) / 100).toFixed(2)}`;
+    return (cents / 100).toFixed(2);
   }
 }

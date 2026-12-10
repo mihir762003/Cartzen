@@ -120,13 +120,13 @@ describe("iCart multi-tenant CRUD, Pro CSS gate & Shopify sync", () => {
     const mockAdmin = {
       graphql: vi.fn(async (query: string) => {
         graphqlCalls.push(query);
-        if (query.includes("discountAutomaticBasicCreate")) {
+        if (query.includes("discountAutomaticAppCreate")) {
           return new Response(
             JSON.stringify({
               data: {
-                discountAutomaticBasicCreate: {
-                  automaticDiscountNode: {
-                    id: "gid://shopify/DiscountAutomaticNode/501",
+                discountAutomaticAppCreate: {
+                  automaticAppDiscount: {
+                    discountId: "gid://shopify/DiscountAutomaticNode/501",
                   },
                   userErrors: [],
                 },
@@ -155,8 +155,8 @@ describe("iCart multi-tenant CRUD, Pro CSS gate & Shopify sync", () => {
       "gid://shopify/Shop/icart-a",
     );
     expect(result.ok).toBe(true);
-    expect(result.syncedDiscounts).toBe(1); // default stack has 1 PERCENTAGE tier + 1 FREE_SHIPPING tier
-    expect(graphqlCalls.some((q) => q.includes("discountAutomaticBasicCreate"))).toBe(
+    expect(result.syncedDiscounts).toBe(1); // unified app discount covers PERCENTAGE + FREE_SHIPPING tiers
+    expect(graphqlCalls.some((q) => q.includes("discountAutomaticAppCreate"))).toBe(
       true,
     );
     expect(graphqlCalls.some((q) => q.includes("metafieldsSet"))).toBe(true);

@@ -1,51 +1,115 @@
 (() => {
-  if (window.__icartBoot) return;
+  if (window.__icartBoot) {
+    window.__icartReinit?.();
+    return;
+  }
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, code: "", terms: false, sel: {}, cmp: {}, hnd: {}, tick: null, upIdx: 0, upTicks: 0, upOpen: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", terms: false, sel: {}, cmp: {}, hnd: {}, tick: null, upIdx: 0, upTicks: 0, upOpen: false, lastUserIntentAt: 0, perfObs: false };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
   const gid = (v) => H()?.gid(v) ?? String(v ?? "");
-  const money = (cents, cObj) => H()?.moneyFmt(S.boot, cents, cObj || S.cart) ?? `$${(Number(cents || 0) / 100).toFixed(2)}`;
+  const money = (cents, cObj) => H()?.moneyFmt(S.boot, cents, cObj || S.cart) ?? (Number(cents || 0) / 100).toFixed(2);
   const overlayTmpl = (cfg) => (cfg ? cfg.slideDrawer || cfg.popupCart || null : null);
   const isActive = () => Boolean(S.boot && overlayTmpl(S.boot.config) && S.boot.interceptCartIcon !== false && !window.Shopify?.designMode);
   window.__icartIsOn = () => isActive() || S.open;
 
-  const origFetch = window.fetch;
+  const syncLoading = () => {
+    const on = S.busy > 0;
+    document.querySelectorAll("#icart-root .icart-drawer, .icart-full-surface").forEach((el) => {
+      el.classList.toggle("is-loading", on);
+    });
+  };
+  const setBusy = (delta) => {
+    S.busy = Math.max(0, S.busy + delta);
+    syncLoading();
+  };
+
+  const rawFetch = () => window.__icartOrigFetch || window.fetch;
   const closeThemeDrawers = () => window.__icartG?.closeAll();
   const patchNativeDialog = () => window.__icartG?.patch();
-  const syncThemeCount = (cart) => window.__icartG?.syncCount?.(cart, S.boot, origFetch);
+  const syncThemeCount = (cart) => window.__icartG?.syncCount?.(cart, S.boot, rawFetch());
   const api = (url, body) =>
-    origFetch(url + ".js", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    rawFetch()(url + ".js", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  const ensureMount = (hasOverlay) => {
+    if (!hasOverlay || !document.body) return null;
+    let root = document.getElementById("icart-root");
+    if (!root) {
+      root = document.createElement("div");
+      root.id = "icart-root";
+      root.className = "icart-root";
+      root.setAttribute("aria-hidden", S.open ? "false" : "true");
+      document.body.appendChild(root);
+    }
+    if (!document.getElementById("icart-sticky-bubble")) {
+      const bub = document.createElement("button");
+      bub.type = "button";
+      bub.id = "icart-sticky-bubble";
+      bub.className = "icart-sticky-bubble";
+      bub.setAttribute("aria-label", "Open Cart");
+      bub.hidden = true;
+      bub.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg><span id="icart-sticky-count" class="icart-sticky-count">0</span>';
+      document.body.appendChild(bub);
+    }
+    return root;
+  };
 
   async function syncGifts(cart, ev) {
     if (!ev || S.syncing || !S.boot) return false;
-    const have = new Set((cart.items || []).map((i) => String(i.variant_id)));
-    const toAdd = ev.addG.filter((id) => !have.has(id)), toRem = ev.remG.filter((id) => have.has(id));
-    if (!toAdd.length && !toRem.length) return false;
+    const items = cart.items || [];
+    const haveGift = new Set(items.filter((i) => i.properties?._icart_gift === "true" || i.properties?._icart_gift === true).map((i) => String(i.variant_id)));
+    const want = new Set(ev.addG);
+    const toAdd = [...want].filter((id) => !haveGift.has(id));
+    const updates = {};
+    for (const it of items) {
+      const isGift = it.properties?._icart_gift === "true" || it.properties?._icart_gift === true;
+      if (!isGift) continue;
+      const key = String(it.key || it.variant_id);
+      if (!want.has(String(it.variant_id))) updates[key] = 0;
+      else if (Number(it.quantity || 0) > 1) updates[key] = 1;
+    }
+    const hasUpdates = Object.keys(updates).length > 0;
+    if (!toAdd.length && !hasUpdates) return false;
     S.syncing = true;
     try {
       for (const id of toAdd) await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(id) || id, quantity: 1, properties: { _icart_gift: "true" } }] });
-      if (toRem.length) await api(S.boot.cartUpdateUrl || "/cart/update", { updates: Object.fromEntries(toRem.map((id) => [id, 0])) });
+      if (hasUpdates) await api(S.boot.cartUpdateUrl || "/cart/update", { updates });
       return true;
     } catch (e) { logErr(e); return false; }
     finally { S.syncing = false; }
   }
 
-  const fetchCart = () => origFetch((S.boot.cartUrl || "/cart") + ".js", { headers: { Accept: "application/json" } });
+  const fetchCart = () => rawFetch()((S.boot.cartUrl || "/cart") + ".js", { cache: "no-store", headers: { Accept: "application/json" } });
+  const enqueue = (fn) => {
+    setBusy(1);
+    const p = S.mutQ.then(fn, fn);
+    S.mutQ = p.catch(() => 0);
+    return p.finally(() => setBusy(-1));
+  };
 
-  async function refresh(doRender = true) {
+  async function runRefresh(doRender = true, preCart = null) {
     if (!S.boot) return;
+    const seq = ++S.refreshSeq;
+    setBusy(1);
     try {
-      const res = await fetchCart();
-      if (!res.ok) return;
-      S.cart = await res.json();
+      let cart = preCart;
+      if (!cart) {
+        const res = await fetchCart();
+        if (!res.ok || seq !== S.refreshSeq) return;
+        cart = await res.json();
+      }
+      if (seq !== S.refreshSeq) return;
+      S.cart = cart;
       const tmpl = overlayTmpl(S.boot.config) || S.boot.config?.fullCart;
       const pb = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      if (pb && H() && (await syncGifts(S.cart, H().evalProgress(S.boot, S.cart, pb.config || {})))) {
-        const r2 = await fetchCart();
-        if (r2.ok) S.cart = await r2.json();
+      if (H()) {
+        S.giftsChecked = true;
+        if (pb && (await syncGifts(S.cart, H().evalProgress(S.boot, S.cart, pb.config || {})))) {
+          const r2 = await fetchCart();
+          if (r2.ok && seq === S.refreshSeq) S.cart = await r2.json();
+        }
       }
       const adW = tmpl?.widgets?.find((w) => w.widgetType === "CHECKOUT_ADDONS" && w.enabled !== false);
       const pVid = adW?.config?.protectionVariantId ? gid(adW.config.protectionVariantId) : "";
@@ -55,15 +119,38 @@
         try {
           const upd = { attributes: { _icart_protection: "no" } };
           if (pItem) upd.updates = { [String(pItem.key || pItem.variant_id)]: 0 };
-          await api(S.boot.cartUpdateUrl || "/cart/update", upd);
-          const r3 = await fetchCart();
-          if (r3.ok) S.cart = await r3.json();
+          const ur = await api(S.boot.cartUpdateUrl || "/cart/update", upd);
+          if (ur?.ok) {
+            const uCart = await ur.json().catch(() => null);
+            if (uCart?.items && seq === S.refreshSeq) S.cart = uCart;
+          }
         } catch (e) { logErr(e); }
         finally { S.syncing = false; }
       }
-      window.__icartCmp?.(S, origFetch, renderAll);
-      if (doRender) renderAll();
+      window.__icartCmp?.(S, rawFetch(), renderAll);
+      if (doRender && seq === S.refreshSeq) renderAll();
     } catch (e) { logErr(e); }
+    finally { setBusy(-1); }
+  }
+
+  function refresh(doRender = true, preCart = null) {
+    if (!S.boot) return Promise.resolve();
+    if (S.refreshing) {
+      S.pendingRefresh = true;
+      return S.refreshing;
+    }
+    let nextPre = preCart;
+    S.refreshing = (async () => {
+      do {
+        S.pendingRefresh = false;
+        const c = nextPre;
+        nextPre = null;
+        await runRefresh(doRender, c);
+      } while (S.pendingRefresh);
+    })().finally(() => {
+      S.refreshing = null;
+    });
+    return S.refreshing;
   }
 
   function syncActiveClass(ov) {
@@ -80,9 +167,9 @@
     const buildCtx = (tmpl) => {
       const cart = S.cart || { items: [], item_count: 0, total_price: 0 };
       const pbW = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      return { cart, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
+      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
     };
-    const root = document.getElementById("icart-root");
+    const root = ensureMount(Boolean(ov));
     if (root && ov) {
       const ctx = buildCtx(ov), d = h.designOf(ov);
       const wasOpen = root.classList.contains("is-open");
@@ -92,7 +179,7 @@
         root.innerHTML = '<div class="icart-backdrop" data-icart-close="true"></div><div class="icart-drawer" role="dialog" aria-label="Shopping Cart"></div>';
         drw = root.querySelector(".icart-drawer");
       }
-      drw.className = `icart-drawer${ov.cartMode === "POPUP_CART" ? " is-popup" : ""}${d.mMode === "compact" ? " is-mcompact" : ""}`;
+      drw.className = `icart-drawer${ov.cartMode === "POPUP_CART" ? " is-popup" : ""}${d.mMode === "compact" ? " is-mcompact" : ""}${S.busy > 0 ? " is-loading" : ""}`;
       drw.setAttribute("style", h.vars(d));
       drw.innerHTML = window.__icartRenderHtml(ov, false, ctx);
       root.setAttribute("aria-hidden", S.open ? "false" : "true");
@@ -106,19 +193,25 @@
     for (const m of document.querySelectorAll('[data-icart-full-cart="true"]')) {
       if (fl) {
         const ctx = buildCtx(fl);
-        m.innerHTML = `<div class="icart-full-surface" style="${h.vars(h.designOf(fl))}">${window.__icartRenderHtml(fl, true, ctx)}</div>`;
+        m.innerHTML = `<div class="icart-full-surface${S.busy > 0 ? " is-loading" : ""}" style="${h.vars(h.designOf(fl))}">${window.__icartRenderHtml(fl, true, ctx)}</div>`;
         window.__icartParty?.(ctx.pbEv, m.querySelector(".icart-full-surface"));
       }
     }
   }
 
   window.__icartOnWidgetsReady = () => {
-    if (S.cart) renderAll();
+    if (!S.boot) {
+      init();
+      return;
+    }
+    patchNativeDialog();
+    syncActiveClass(overlayTmpl(S.boot.config));
+    if (S.cart && S.giftsChecked) renderAll();
     else void refresh(true);
   };
 
   const CART_TRIGGERS =
-    'a[href="/cart"],a[href*="/cart?"],a[href$="/cart"],#cart-icon-bubble,.header__icon--cart,.header-actions__cart-icon,[data-cart-drawer-trigger],[data-testid*="cart" i],[data-action="open-cart"],[aria-controls*="CartDrawer" i],[aria-controls*="cart-drawer" i],cart-drawer-component button,cart-drawer-component summary,cart-drawer-component [role="button"],cart-icon button,cart-icon a,header button[aria-label*="cart" i]:not([name="add"]),.site-header__cart,.cart-link';
+    'a[href="/cart"],a[href$="/cart/"],a[href*="/cart?"],a[href*="/cart#"],a[href$="/cart"],#cart-icon-bubble,.header__icon--cart,.header-actions__cart-icon,[data-cart-drawer-trigger],[data-cart-trigger],[data-open-cart],[data-cart-toggle],[data-drawer-trigger*="cart" i],[data-open-drawer*="cart" i],[data-action="open-cart"],[data-action="open-mini-cart"],[data-testid*="cart" i],[aria-controls*="CartDrawer" i],[aria-controls*="cart-drawer" i],[aria-controls*="mini-cart" i],[aria-controls*="cart" i],.js-drawer-open-cart,.cart-drawer-trigger,.cart-drawer-open,.header__cart-toggle,.site-nav__link--cart,.site-header__cart,.cart-link,[class*="cart-toggle" i],[class*="cart-drawer-trigger" i],cart-drawer-component button,cart-drawer-component summary,cart-drawer-component [role="button"],cart-icon button,cart-icon a,header button[aria-label*="cart" i]:not([name="add"]),header a[aria-label*="cart" i],[role="button"][aria-label*="cart" i]:not([name="add"])';
 
   const moveSlider = (next) => {
     for (const vp of document.querySelectorAll("[data-icart-slider]")) {
@@ -138,6 +231,7 @@
     window.addEventListener("click", (ev) => {
       const path = ev.composedPath?.() || [], t = path.find((n) => n instanceof Element) || ev.target;
       if (!(t instanceof Element)) return;
+      if (!t.closest("#icart-root")) S.lastUserIntentAt = Date.now();
       if (t.closest("[data-icart-close]")) {
         ev.preventDefault(); S.open = false;
         document.documentElement.classList.remove("icart-drawer-open");
@@ -147,24 +241,74 @@
         if (ov) H()?.renderBubble(ov, S.cart, false);
         return;
       }
-      if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); void refresh(true).then(() => { S.open = true; renderAll(); }); return; }
+      if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); S.open = true; closeThemeDrawers(); renderAll(); void refresh(true); return; }
       const acc = t.closest("[data-icart-up-toggle]");
       if (acc) { ev.preventDefault(); S.upOpen = !S.upOpen; S.upTicks = 0; const box = acc.closest(".ic-up"); if (box) { box.classList.toggle("is-open", S.upOpen); acc.setAttribute("aria-expanded", String(S.upOpen)); } return; }
       const dt = t.closest("[data-icart-slide-to]");
       if (dt) { ev.preventDefault(); return moveSlider(Number(dt.getAttribute("data-icart-slide-to") || 0)); }
       const q = t.closest("[data-icart-qty]");
-      if (q) { ev.preventDefault(); void api(S.boot.cartChangeUrl || "/cart/change", { line: Number(q.getAttribute("data-icart-line")), quantity: Number(q.getAttribute("data-icart-qty")) }).then(() => refresh(true)); return; }
+      if (q) {
+        ev.preventDefault();
+        const key = q.getAttribute("data-icart-key") || "";
+        const line = Number(q.getAttribute("data-icart-line"));
+        const hasDelta = q.hasAttribute("data-icart-delta");
+        const delta = Number(q.getAttribute("data-icart-delta") || 0);
+        const fallbackQty = Number(q.getAttribute("data-icart-qty"));
+        void enqueue(async () => {
+          const items = S.cart?.items || [];
+          const curItem = key ? items.find((i) => String(i.key) === key) : items[line - 1];
+          const quantity = hasDelta
+            ? Math.max(0, Number(curItem?.quantity ?? (fallbackQty - delta)) + delta)
+            : fallbackQty;
+          const payload = key ? { id: key, quantity } : { line, quantity };
+          const r = await api(S.boot.cartChangeUrl || "/cart/change", payload);
+          let nextCart = null;
+          if (r?.ok) {
+            const parsed = await r.json().catch(() => null);
+            if (parsed?.items) nextCart = parsed;
+          }
+          await refresh(true, nextCart);
+        });
+        return;
+      }
       const add = t.closest("[data-icart-add-variant]");
-      if (add) { ev.preventDefault(); const id = add.getAttribute("data-icart-add-variant"); if (id) void api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(id) || id, quantity: 1 }] }).then((r) => { if (!r?.ok) { add.setAttribute("disabled", "true"); add.textContent = "Sold out"; return; } return refresh(true); }); return; }
+      if (add) {
+        ev.preventDefault();
+        const id = add.getAttribute("data-icart-add-variant");
+        if (id) {
+          void enqueue(async () => {
+            const r = await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(id) || id, quantity: 1 }] });
+            if (!r?.ok) {
+              add.setAttribute("disabled", "true");
+              add.textContent = "Sold out";
+              return;
+            }
+            await refresh(true);
+          });
+        }
+        return;
+      }
       const db = t.closest("[data-icart-discount-apply]");
       if (db) { ev.preventDefault(); S.code = db.closest(".icart-w-discount")?.querySelector("[data-icart-discount-input]")?.value.trim() || ""; return renderAll(); }
       if (t.closest("[data-icart-discount-clear]")) { ev.preventDefault(); S.code = ""; return renderAll(); }
       if (t.closest("[data-icart-checkout]")) { ev.preventDefault(); window.location.href = S.code.trim() ? `/checkout?discount=${encodeURIComponent(S.code.trim())}` : "/checkout"; return; }
+      if (!S.boot) reinit();
       if (isActive() && !t.closest('#icart-root,.icart-full-cart-mount,form[action*="/cart/add"],[name="add"]')) {
-        const lk = t.closest(CART_TRIGGERS) || t.closest("cart-icon")?.closest("a,button") || path.find((n) => n instanceof Element && n.matches?.(CART_TRIGGERS));
-        if (lk && !lk.closest("dialog,.cart-drawer__dialog")) {
+        const cartPath = (S.boot?.cartUrl || "/cart").replace(/\/$/, "");
+        const anchor = t.closest("a[href]");
+        const anchorMatch = anchor && (() => {
+          try {
+            const p = new URL(anchor.href, window.location.origin).pathname.replace(/\/$/, "");
+            return p === cartPath || p === "/cart" || p.endsWith("/cart");
+          } catch { return false; }
+        })();
+        const lk = (anchorMatch ? anchor : null) || t.closest(CART_TRIGGERS) || t.closest("cart-icon")?.closest("a,button") || path.find((n) => n instanceof Element && n.matches?.(CART_TRIGGERS));
+        if (lk && !lk.closest("#CartDrawer,#cart-drawer,cart-drawer,.cart-drawer,.cart-drawer__dialog")) {
           ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); closeThemeDrawers();
-          void refresh(true).then(() => { S.open = true; closeThemeDrawers(); renderAll(); });
+          S.open = true;
+          closeThemeDrawers();
+          renderAll();
+          void refresh(true);
         }
       }
     }, true);
@@ -177,27 +321,147 @@
         if (pid) { S.sel[pid] = t.value; t.closest(".icart-upsell-card")?.querySelector("[data-icart-add-variant]")?.setAttribute("data-icart-add-variant", gid(t.value)); }
       } else if (t.matches("[data-icart-terms]")) { S.terms = Boolean(t.checked); renderAll(); }
       else if (t.matches("[data-icart-note]")) void api(S.boot.cartUpdateUrl || "/cart/update", { note: t.value });
-      else if (t.matches("[data-icart-sub]")) void api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_subscribe: t.checked ? "yes" : "no" } }).then(() => refresh(true));
+      else if (t.matches("[data-icart-sub]")) void enqueue(() => api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_subscribe: t.checked ? "yes" : "no" } }).then(() => refresh(true)));
     });
 
-    window.fetch = function (input) {
-      const url = typeof input === "string" ? input : input?.url || String(input || ""), p = origFetch.apply(this, arguments);
-      if (S.boot && /\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(url)) {
-        const isAdd = url.includes("/cart/add");
-        p.then((res) => {
-          if (!res?.ok) return;
-          if (isAdd) {
-            const ov = overlayTmpl(S.boot.config); closeThemeDrawers();
-            window.requestAnimationFrame(closeThemeDrawers);
-            void refresh(true).then(() => { if (ov && H()?.designOf(ov).autoOpen && !S.syncing) { S.open = true; closeThemeDrawers(); renderAll(); } });
-          } else void refresh(true);
-        }).catch(() => 0);
+    const onCartNetworkChange = (url) => {
+      if (!S.boot) reinit();
+      if (!S.boot) return;
+      const isAdd = url.includes("/cart/add");
+      if (isAdd) {
+        const ov = overlayTmpl(S.boot?.config);
+        closeThemeDrawers();
+        window.requestAnimationFrame(closeThemeDrawers);
+        if (ov && H()?.designOf(ov).autoOpen) {
+          S.open = true;
+          closeThemeDrawers();
+          renderAll();
+        }
+        void refresh(true);
+      } else {
+        void refresh(true);
       }
-      return p;
     };
 
-    window.addEventListener("pageshow", () => { if (S.boot) void refresh(true); });
-    window.addEventListener("load", () => { if (S.cart) syncThemeCount(S.cart); });
+    window.__icartOnNetStart = () => setBusy(1);
+    window.__icartOnNetEnd = () => setBusy(-1);
+    window.__icartOnNet = onCartNetworkChange;
+    window.__icartOnBlockedDrawer = () => {
+      if (!S.boot) reinit();
+      if (!isActive() || S.open) return;
+      if (Date.now() - S.lastUserIntentAt > 2500) return;
+      S.open = true;
+      closeThemeDrawers();
+      renderAll();
+      void refresh(true);
+    };
+
+    document.addEventListener("submit", (ev) => {
+      const f = ev.target;
+      if (f instanceof HTMLFormElement && /\/cart\/add/.test(f.getAttribute("action") || "")) {
+        S.lastUserIntentAt = Date.now();
+      }
+    }, true);
+
+    if (!window.__icartFetchHooked && typeof window.fetch === "function") {
+      window.__icartFetchHooked = true;
+      const baseFetch = window.fetch;
+      window.__icartOrigFetch = baseFetch;
+      window.fetch = function (input) {
+        const url = typeof input === "string" ? input : input?.url || String(input || ""), p = baseFetch.apply(this, arguments);
+        if (/\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(url)) {
+          setBusy(1);
+          p.then((res) => { if (res?.ok) onCartNetworkChange(url); }).catch(() => 0).finally(() => setBusy(-1));
+        }
+        return p;
+      };
+    }
+
+    const XHR = window.XMLHttpRequest?.prototype;
+    if (XHR && !XHR.__icartPatched) {
+      XHR.__icartPatched = true;
+      const origOpen = XHR.open, origSend = XHR.send;
+      XHR.open = function (_method, url) {
+        this.__icartUrl = typeof url === "string" ? url : String(url || "");
+        return origOpen.apply(this, arguments);
+      };
+      XHR.send = function () {
+        const url = this.__icartUrl || "";
+        if (/\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(url)) {
+          setBusy(1);
+          this.addEventListener("loadend", () => {
+            if (this.status >= 200 && this.status < 300) onCartNetworkChange(url);
+            setBusy(-1);
+          }, { once: true });
+        }
+        return origSend.apply(this, arguments);
+      };
+    }
+
+    if (!S.perfObs && typeof window.PerformanceObserver === "function") {
+      try {
+        S.perfObs = true;
+        let lastPerfUrlTs = 0;
+        const po = new window.PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            const name = entry?.name || "";
+            if (/\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(name) && S.boot && S.busy === 0 && Date.now() - lastPerfUrlTs > 450) {
+              lastPerfUrlTs = Date.now();
+              onCartNetworkChange(name);
+            }
+          }
+        });
+        po.observe({ type: "resource", buffered: false });
+      } catch (e) {
+        logErr(e);
+      }
+    }
+
+    const onThemeCartEvent = (ev) => {
+      if (!S.boot) reinit();
+      if (!S.boot || ev?.detail?.sourceId === "icart" || ev?.detail?.data?.source === "icart") return;
+      const isAddEv = ev.type === "ajaxProduct:added" || ev.type === "product:added" || ev.type === "cart:add";
+      if (isAddEv) onCartNetworkChange("/cart/add");
+      else void refresh(true);
+    };
+    for (const evName of ["cart:update", "cart:updated", "cart:refresh", "cart:add", "ajaxProduct:added", "product:added"]) {
+      document.addEventListener(evName, onThemeCartEvent);
+    }
+
+    const onNavRestore = (ev) => {
+      if (ev?.persisted) {
+        S.open = false;
+        document.documentElement.classList.remove("icart-drawer-open");
+      }
+      if (!reinit()) {
+        syncActiveClass(null);
+      }
+    };
+    window.addEventListener("pageshow", onNavRestore);
+    window.addEventListener("popstate", onNavRestore);
+    window.addEventListener("pagereveal", onNavRestore);
+    window.addEventListener("load", () => {
+      if (!S.boot) reinit();
+      else {
+        patchNativeDialog();
+        syncActiveClass(overlayTmpl(S.boot.config));
+        if (S.cart) {
+          syncThemeCount(S.cart);
+          renderAll();
+        } else {
+          void refresh(true);
+        }
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        if (!S.boot) reinit();
+        else if (S.open) void refresh(true);
+      }
+    });
+    for (const navEv of ["turbo:load", "turbo:render", "turbolinks:load", "page:load", "shopify:section:load", "shopify:block:select"]) {
+      document.addEventListener(navEv, onNavRestore);
+    }
 
     if (!S.tick) {
       S.tick = window.setInterval(() => {
@@ -224,27 +488,56 @@
     return el ? json(el.textContent) : null;
   };
 
-  function init() {
+  let bound = false;
+
+  function reinit() {
     try {
       const boot = readBoot();
-      if (!boot?.config) return;
+      if (!boot?.config) {
+        syncActiveClass(null);
+        return false;
+      }
       S.boot = boot;
+      S.giftsChecked = false;
       Object.assign(S.cmp, boot.compareAt || {});
+      ensureMount(Boolean(overlayTmpl(boot.config)));
       patchNativeDialog();
       syncActiveClass(overlayTmpl(boot.config));
-      bind();
-      void refresh(true);
+      if (!bound) {
+        bound = true;
+        bind();
+      }
+      const queued = Array.isArray(window.__icartEarlyNet) ? window.__icartEarlyNet.splice(0) : [];
+      if (queued.some((u) => String(u).includes("/cart/add"))) {
+        window.__icartOnNet?.("/cart/add");
+      } else {
+        void refresh(true);
+      }
       window.setTimeout(() => { if (S.cart) syncThemeCount(S.cart); }, 400);
-    } catch (e) { logErr(e); }
+      return true;
+    } catch (e) { logErr(e); return false; }
   }
 
-  if (window.Shopify?.designMode) window.requestAnimationFrame(init);
-  else if (readBoot()) init();
-  else if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
-  else init();
+  function init() {
+    if (!bound) {
+      bound = true;
+      bind();
+    }
+    if (!reinit()) {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", reinit, { once: true });
+      } else if (window.MutationObserver && document.documentElement) {
+        const obs = new window.MutationObserver(() => {
+          if (reinit()) obs.disconnect();
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+        window.setTimeout(() => obs.disconnect(), 8000);
+      }
+    }
+  }
 
-  document.addEventListener("shopify:section:load", () => {
-    const boot = readBoot();
-    if (boot?.config) { S.boot = boot; void refresh(true); }
-  });
+  window.__icartReinit = reinit;
+
+  if (window.Shopify?.designMode) window.requestAnimationFrame(init);
+  else init();
 })();

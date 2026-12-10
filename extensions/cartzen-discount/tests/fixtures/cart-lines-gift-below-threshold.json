@@ -1,0 +1,57 @@
+{
+  "payload": {
+    "export": "cart-lines-discounts-generate-run",
+    "target": "cart.lines.discounts.generate.run",
+    "input": {
+      "presentmentCurrencyRate": "1.0",
+      "discount": {
+        "discountClasses": ["PRODUCT", "ORDER"],
+        "metafield": {
+          "jsonValue": {
+            "gifts": [
+              {
+                "id": "tier-gift",
+                "title": "Free Gift",
+                "thresholdType": "CART_TOTAL",
+                "thresholdCents": 20000,
+                "giftVariantId": "gid://shopify/ProductVariant/999",
+                "giftProductId": "gid://shopify/Product/888"
+              }
+            ],
+            "orderDiscounts": [],
+            "freeShippings": []
+          }
+        }
+      },
+      "cart": {
+        "lines": [
+          {
+            "id": "gid://shopify/CartLine/1",
+            "quantity": 1,
+            "attribute": null,
+            "cost": { "subtotalAmount": { "amount": "150.00" } },
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "id": "gid://shopify/ProductVariant/101",
+              "product": { "id": "gid://shopify/Product/1001" }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/gift",
+            "quantity": 1,
+            "attribute": { "value": "true" },
+            "cost": { "subtotalAmount": { "amount": "60.00" } },
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "id": "gid://shopify/ProductVariant/999",
+              "product": { "id": "gid://shopify/Product/888" }
+            }
+          }
+        ]
+      }
+    },
+    "output": {
+      "operations": []
+    }
+  }
+}

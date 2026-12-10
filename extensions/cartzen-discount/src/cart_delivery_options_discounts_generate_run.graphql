@@ -1,0 +1,29 @@
+query DeliveryInput {
+  cart {
+    lines {
+      id
+      quantity
+      attribute(key: "_icart_gift") {
+        value
+      }
+      cost {
+        subtotalAmount {
+          amount
+        }
+      }
+    }
+    deliveryGroups {
+      id
+      deliveryOptions {
+        deliveryMethodType
+      }
+    }
+  }
+  presentmentCurrencyRate
+  discount {
+    discountClasses
+    metafield(key: "function-configuration") {
+      jsonValue
+    }
+  }
+}

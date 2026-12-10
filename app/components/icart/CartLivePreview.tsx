@@ -53,38 +53,40 @@ const DEFAULT_SIM_LINES: SimCartLine[] = [
   },
 ];
 
+function createInitialSimLines(storeProducts: CartUpsellProductSpec[]): SimCartLine[] {
+  if (storeProducts.length > 0) {
+    const first = storeProducts[0];
+    const v = first.variants[0];
+    return [
+      {
+        productId: first.shopifyProductId,
+        variantId: v?.id ?? first.shopifyProductId,
+        title: first.title,
+        variantTitle: v?.title && v.title !== "Default Title" ? v.title : undefined,
+        priceCents: v?.priceCents ?? first.priceCents,
+        compareAtPriceCents: v?.compareAtPriceCents ?? first.compareAtPriceCents,
+        quantity: 1,
+        imageUrl: v?.imageUrl ?? first.imageUrl,
+      },
+    ];
+  }
+  return DEFAULT_SIM_LINES;
+}
+
 export function CartLivePreview({
   templateName,
   cartMode,
   designRaw,
   widgets,
   storeProducts = [],
-  currencyCode = "USD",
+  currencyCode,
   selectedWidgetId,
   onSelectWidget,
 }: CartLivePreviewProps) {
   const design = useMemo(() => parseCartDesign(designRaw), [designRaw]);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [showEmpty, setShowEmpty] = useState(false);
-  const [simLines, setSimLines] = useState<SimCartLine[]>(() => {
-    if (storeProducts.length > 0) {
-      const first = storeProducts[0];
-      const v = first.variants[0];
-      return [
-        {
-          productId: first.shopifyProductId,
-          variantId: v?.id ?? first.shopifyProductId,
-          title: first.title,
-          variantTitle: v?.title && v.title !== "Default Title" ? v.title : undefined,
-          priceCents: v?.priceCents ?? first.priceCents,
-          compareAtPriceCents: v?.compareAtPriceCents ?? first.compareAtPriceCents,
-          quantity: 1,
-          imageUrl: v?.imageUrl ?? first.imageUrl,
-        },
-      ];
-    }
-    return DEFAULT_SIM_LINES;
-  });
+  const [simLines, setSimLines] = useState<SimCartLine[]>(() => createInitialSimLines(storeProducts));
   const [addonOn, setAddonOn] = useState(false);
   const [subscribeOn, setSubscribeOn] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(true);
@@ -163,6 +165,50 @@ export function CartLivePreview({
     );
   }, [progressWidget, baseSubtotalCents, totalItemCount, currencyCode]);
 
+  const unlockedGiftLines = useMemo<SimCartLine[]>(() => {
+    if (!hasActiveLines || !progressEval?.freeGiftVariantIdsToEnsure.length) return [];
+    const existingVariantIds = new Set(activeLines.map((l) => l.variantId));
+    const seenGiftIds = new Set<string>();
+    const gifts: SimCartLine[] = [];
+
+    for (const giftVariantId of progressEval.freeGiftVariantIdsToEnsure) {
+      if (!giftVariantId || existingVariantIds.has(giftVariantId) || seenGiftIds.has(giftVariantId)) {
+        continue;
+      }
+      seenGiftIds.add(giftVariantId);
+
+      const matchedProd = storeProducts.find(
+        (p) => p.shopifyProductId === giftVariantId || p.variants.some((v) => v.id === giftVariantId),
+      );
+      const matchedVar = matchedProd?.variants.find((v) => v.id === giftVariantId);
+      const matchedTier = progressEval.unlockedTiers.find(
+        (t) => t.rewardType === "FREE_GIFT" && t.giftVariantId === giftVariantId,
+      );
+
+      gifts.push({
+        productId: matchedProd?.shopifyProductId ?? matchedTier?.giftProductId ?? giftVariantId,
+        variantId: giftVariantId,
+        title: matchedProd?.title ?? matchedTier?.giftTitle ?? "Free Gift",
+        variantTitle:
+          matchedVar?.title && matchedVar.title !== "Default Title"
+            ? matchedVar.title
+            : "Complimentary gift",
+        priceCents: 0,
+        compareAtPriceCents: matchedVar?.priceCents ?? matchedProd?.priceCents ?? null,
+        quantity: 1,
+        imageUrl: matchedVar?.imageUrl ?? matchedProd?.imageUrl ?? matchedTier?.giftImageUrl ?? null,
+      });
+    }
+
+    return gifts;
+  }, [hasActiveLines, progressEval, activeLines, storeProducts]);
+
+  const displayLines = useMemo(
+    () => (hasActiveLines ? [...activeLines, ...unlockedGiftLines] : []),
+    [hasActiveLines, activeLines, unlockedGiftLines],
+  );
+  const displayItemCount = totalItemCount + unlockedGiftLines.length;
+
   const compareAtSavingsCents = activeLines.reduce((sum, line) => {
     if (line.compareAtPriceCents && line.compareAtPriceCents > line.priceCents) {
       return sum + (line.compareAtPriceCents - line.priceCents) * line.quantity;
@@ -216,7 +262,7 @@ export function CartLivePreview({
 
   const resetSampleCart = () => {
     setShowEmpty(false);
-    setSimLines(DEFAULT_SIM_LINES);
+    setSimLines(createInitialSimLines(storeProducts));
   };
 
   const timerW = orderedWidgets.find((w) => w.widgetType === "COUNTDOWN_TIMER");
@@ -319,7 +365,7 @@ export function CartLivePreview({
             Live Cart Preview
           </strong>
           <div style={{ fontSize: "11.5px", color: "#6b7280", marginTop: "1px" }}>
-            {modeShort} · {device === "desktop" ? `${design.drawerWidthPx}px` : "Mobile"} · {showEmpty ? "Empty" : `${totalItemCount} item(s)`}
+            {modeShort} · {device === "desktop" ? `${design.drawerWidthPx}px` : "Mobile"} · {showEmpty ? "Empty" : `${displayItemCount} item(s)`}
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
@@ -392,7 +438,7 @@ export function CartLivePreview({
                     </svg>
                   </span>
                   <span>{baseHeading}</span>
-                  {showCount ? <span style={{ fontSize: "13px", fontWeight: 500, color: "#6b7280" }}>({totalItemCount})</span> : null}
+                  {showCount ? <span style={{ fontSize: "13px", fontWeight: 500, color: "#6b7280" }}>({displayItemCount})</span> : null}
                 </Tag>
               );
             return (
@@ -442,6 +488,14 @@ export function CartLivePreview({
                     {progressEval.tiers.map((tier) => {
                       const unlocked = progressEval.unlockedTiers.some((u) => u.id === tier.id);
                       const iconName = tier.rewardType === "FREE_GIFT" ? "gift" : tier.rewardType === "FREE_SHIPPING" ? "truck" : "tag";
+                      const rawDesc = String(tier.rewardDescription ?? "").trim();
+                      const formattedThresh = tier.thresholdType === "QUANTITY"
+                        ? `${tier.thresholdValue} item${tier.thresholdValue === 1 ? "" : "s"}`
+                        : formatMoneyCents(tier.thresholdValue, currencyCode);
+                      const isAutoMoneyDesc =
+                        tier.thresholdType !== "QUANTITY" &&
+                        /^Unlock at\s+(?:\$|[^\w\s]|USD|EUR|GBP|INR|CAD|AUD)/i.test(rawDesc);
+                      const descDisplay = !rawDesc ? null : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
                       return (
                         <div key={tier.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
                           <span style={{ width: "30px", height: "30px", borderRadius: "999px", border: "2.5px solid #ffffff", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: unlocked ? "0 0 0 1.5px rgba(5,150,105,.28), 0 2px 6px rgba(5,150,105,.2)" : "0 0 0 1px rgba(148,163,184,.35), 0 2px 4px rgba(15,23,42,.1)" }}>
@@ -450,9 +504,9 @@ export function CartLivePreview({
                           <span style={{ fontSize: "11.5px", fontWeight: 600, color: design.headingColor, marginTop: "6px", lineHeight: 1.25 }}>
                             {tier.title}
                           </span>
-                          {tier.rewardDescription ? (
+                          {descDisplay ? (
                             <span style={{ fontSize: "10.5px", fontWeight: 500, color: unlocked ? "#059669" : "#6b7280", marginTop: "2px", lineHeight: 1.2 }}>
-                              {tier.rewardDescription}
+                              {descDisplay}
                             </span>
                           ) : null}
                         </div>
@@ -521,12 +575,12 @@ export function CartLivePreview({
                   </div>
                 ) : (
                   <div style={{ background: design.cardColor || "#ffffff", borderRadius: "12px", border: "1px solid #e5e7eb", overflow: "hidden", boxShadow: "0 1px 2px rgba(15,23,42,.03)" }}>
-                    {activeLines.map((line, lIdx) => {
+                    {displayLines.map((line, lIdx) => {
                       const lineFin = line.priceCents * line.quantity;
                       const lineOrig = (line.compareAtPriceCents ?? line.priceCents) * line.quantity;
                       const isGift = line.priceCents === 0;
                       return (
-                        <div key={line.variantId} style={{ display: "grid", gridTemplateColumns: "58px 1fr", gap: "12px", padding: "12px 14px", borderTop: lIdx > 0 ? "1px solid #eef2f6" : "none" }}>
+                        <div key={`${line.variantId}-${isGift ? "gift" : "item"}`} style={{ display: "grid", gridTemplateColumns: "58px 1fr", gap: "12px", padding: "12px 14px", borderTop: lIdx > 0 ? "1px solid #eef2f6" : "none" }}>
                           <div style={{ width: "58px", height: "58px", borderRadius: "9px", background: "#f8fafc", border: "1px solid #eef2f6", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", fontSize: "10px", fontWeight: 700, color: "#6b7280" }}>
                             {line.imageUrl ? <img src={line.imageUrl} alt={line.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : "IMG"}
                           </div>

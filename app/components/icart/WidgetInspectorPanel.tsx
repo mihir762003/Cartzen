@@ -3,6 +3,7 @@ import { Form } from "react-router";
 
 import {
   formatMoneyCents,
+  getCurrencySymbol,
   type CartItemsWidgetConfig,
   type CartUpsellProductSpec,
   type CheckoutAddonsWidgetConfig,
@@ -59,7 +60,7 @@ export function WidgetInspectorPanel({
   widget,
   activeModule,
   storeProducts,
-  currencyCode = "USD",
+  currencyCode,
   isBusy,
   onLiveConfigChange,
 }: WidgetInspectorPanelProps) {
@@ -124,46 +125,40 @@ export function WidgetInspectorPanel({
   };
 
   const updateTier = (idx: number, patch: Partial<ProgressTierSpec>) => {
-    setTiers((prev) => {
-      const next = prev.map((t, i) => (i === idx ? { ...t, ...patch } : t));
-      emitLiveProgress({ tiers: next });
-      return next;
-    });
+    const next = tiers.map((t, i) => (i === idx ? { ...t, ...patch } : t));
+    setTiers(next);
+    emitLiveProgress({ tiers: next });
   };
 
   const addTier = () => {
     if (tiers.length >= 4) return;
     const nextIdx = tiers.length;
-    setTiers((prev) => {
-      const next: ProgressTierSpec[] = [
-        ...prev,
-        {
-          id: `tier-${Date.now().toString(36)}`,
-          title: nextIdx === 1 ? "Free Gift" : "Free Shipping",
-          rewardType: nextIdx === 1 ? "FREE_GIFT" : "FREE_SHIPPING",
-          thresholdType: calcMode === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
-          thresholdValue: calcMode === "QUANTITY" ? nextIdx + 2 : (nextIdx + 2) * 5000,
-          discountValue: 0,
-          rewardDescription:
-            calcMode === "QUANTITY"
-              ? `Unlock at ${nextIdx + 2} items`
-              : `Unlock at $${(nextIdx + 2) * 50}`,
-          titleBeforeAchieving: "Add {AMOUNT} more to unlock Free Shipping",
-        },
-      ];
-      emitLiveProgress({ tiers: next });
-      return next;
-    });
+    const next: ProgressTierSpec[] = [
+      ...tiers,
+      {
+        id: `tier-${Date.now().toString(36)}`,
+        title: nextIdx === 1 ? "Free Gift" : "Free Shipping",
+        rewardType: nextIdx === 1 ? "FREE_GIFT" : "FREE_SHIPPING",
+        thresholdType: calcMode === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
+        thresholdValue: calcMode === "QUANTITY" ? nextIdx + 2 : (nextIdx + 2) * 5000,
+        discountValue: 0,
+        rewardDescription:
+          calcMode === "QUANTITY"
+            ? `Unlock at ${nextIdx + 2} items`
+            : `Unlock at ${formatMoneyCents((nextIdx + 2) * 5000, currencyCode)}`,
+        titleBeforeAchieving: "Add {AMOUNT} more to unlock Free Shipping",
+      },
+    ];
+    setTiers(next);
+    emitLiveProgress({ tiers: next });
     setActiveTierIdx(nextIdx);
   };
 
   const removeTier = (idx: number) => {
-    setTiers((prev) => {
-      const next = prev.filter((_, i) => i !== idx);
-      emitLiveProgress({ tiers: next });
-      return next;
-    });
-    setActiveTierIdx((i) => Math.max(0, Math.min(i, tiers.length - 2)));
+    const next = tiers.filter((_, i) => i !== idx);
+    setTiers(next);
+    emitLiveProgress({ tiers: next });
+    setActiveTierIdx((i) => Math.max(0, Math.min(i, next.length - 1)));
   };
 
   const toggleGateway = (name: string) => {
@@ -445,7 +440,7 @@ export function WidgetInspectorPanel({
                     <label className="icart-field">
                       {activeTier.thresholdType === "QUANTITY" ? "Minimum quantity" : `Minimum amount (${currencyCode})`}
                       <div className="upcart-prefix-input">
-                        <span className="upcart-prefix-symbol">{activeTier.thresholdType === "QUANTITY" ? "#" : "$"}</span>
+                        <span className="upcart-prefix-symbol">{activeTier.thresholdType === "QUANTITY" ? "#" : getCurrencySymbol(currencyCode) || "$"}</span>
                         <input
                           key={`thresh-${activeTier.id}-${activeTier.thresholdType}`}
                           type="number"
@@ -656,20 +651,18 @@ export function WidgetInspectorPanel({
                       onChange={(e) => {
                         const next = e.target.value as ProgressBarWidgetConfig["calculationMode"];
                         setCalcMode(next);
-                        setTiers((prev) => {
-                          const mapped: ProgressTierSpec[] = prev.map((t) => ({
-                            ...t,
-                            thresholdType: next === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
-                            thresholdValue:
-                              next === "QUANTITY" && t.thresholdType !== "QUANTITY"
-                                ? Math.max(1, Math.round(t.thresholdValue / 1000) || 2)
-                                : next !== "QUANTITY" && t.thresholdType === "QUANTITY"
-                                  ? Math.max(100, t.thresholdValue * 2500)
-                                  : t.thresholdValue,
-                          }));
-                          emitLiveProgress({ calculationMode: next, tiers: mapped });
-                          return mapped;
-                        });
+                        const mapped: ProgressTierSpec[] = tiers.map((t) => ({
+                          ...t,
+                          thresholdType: next === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
+                          thresholdValue:
+                            next === "QUANTITY" && t.thresholdType !== "QUANTITY"
+                              ? Math.max(1, Math.round(t.thresholdValue / 1000) || 2)
+                              : next !== "QUANTITY" && t.thresholdType === "QUANTITY"
+                                ? Math.max(100, t.thresholdValue * 2500)
+                                : t.thresholdValue,
+                        }));
+                        setTiers(mapped);
+                        emitLiveProgress({ calculationMode: next, tiers: mapped });
                       }}
                       className="icart-select"
                     >
@@ -1223,32 +1216,57 @@ export function WidgetInspectorPanel({
               <input type="search" className="icart-input" placeholder="Search gift product..." value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} />
             </div>
             <div className="icart-modal-body">
-              {filteredCatalog.map((prod) => (
-                <div key={prod.shopifyProductId} style={{ border: "1px solid #e5e7eb", borderRadius: "9px", padding: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                  <strong style={{ fontSize: "13px" }}>{prod.title}</strong>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {prod.variants.map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        className="icart-icon-btn"
-                        disabled={v.availableForSale === false}
-                        onClick={() => {
-                          updateTier(giftPickerTierIdx, {
-                            giftProductId: prod.shopifyProductId,
-                            giftVariantId: v.id,
-                            giftTitle: v.title && v.title !== "Default Title" ? `${prod.title} (${v.title})` : prod.title,
-                            giftImageUrl: v.imageUrl ?? prod.imageUrl,
-                          });
-                          setGiftPickerTierIdx(null);
-                        }}
-                      >
-                        Gift: {v.title} ({formatMoneyCents(v.priceCents, currencyCode)}){v.availableForSale === false ? " · Sold out" : ""}
-                      </button>
-                    ))}
+              {filteredCatalog.map((prod) => {
+                const pickedTier = tiers[giftPickerTierIdx];
+                return (
+                  <div key={prod.shopifyProductId} style={{ border: "1px solid #e5e7eb", borderRadius: "9px", padding: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                    <strong style={{ fontSize: "13px" }}>{prod.title}</strong>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                      {prod.variants.length > 0 ? (
+                        prod.variants.map((v) => {
+                          const isSelected = pickedTier?.giftVariantId === v.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              className="icart-icon-btn"
+                              style={isSelected ? { borderColor: "#008060", background: "#ecfdf5", color: "#065f46", fontWeight: 600 } : undefined}
+                              disabled={v.availableForSale === false}
+                              onClick={() => {
+                                updateTier(giftPickerTierIdx, {
+                                  giftProductId: prod.shopifyProductId,
+                                  giftVariantId: v.id,
+                                  giftTitle: v.title && v.title !== "Default Title" ? `${prod.title} (${v.title})` : prod.title,
+                                  giftImageUrl: v.imageUrl ?? prod.imageUrl,
+                                });
+                                setGiftPickerTierIdx(null);
+                              }}
+                            >
+                              {isSelected ? "✓ " : ""}Gift: {v.title} ({formatMoneyCents(v.priceCents, currencyCode)}){v.availableForSale === false ? " · Sold out" : ""}
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <button
+                          type="button"
+                          className="icart-icon-btn"
+                          onClick={() => {
+                            updateTier(giftPickerTierIdx, {
+                              giftProductId: prod.shopifyProductId,
+                              giftVariantId: prod.shopifyProductId,
+                              giftTitle: prod.title,
+                              giftImageUrl: prod.imageUrl,
+                            });
+                            setGiftPickerTierIdx(null);
+                          }}
+                        >
+                          Gift: {prod.title} ({formatMoneyCents(prod.priceCents, currencyCode)})
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

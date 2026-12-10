@@ -2,29 +2,77 @@
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const gid = (v) => { const s = String(v ?? ""), i = s.lastIndexOf("/"); return i >= 0 ? s.slice(i + 1) : s; };
-  const activeCurr = (b, c) => c?.currency || window.Shopify?.currency?.active || b?.cartCurrency || b?.shopCurrency || "USD";
+  const activeCurr = (b, c) => c?.currency || window.Shopify?.currency?.active || b?.cartCurrency || b?.shopCurrency || "";
+  const activeLocale = (b) => b?.locale || (typeof document !== "undefined" && document.documentElement?.lang) || (typeof navigator !== "undefined" && navigator.language) || undefined;
+
+  const parseMoneyNum = (raw) => {
+    const s = String(raw ?? "").replace(/[^0-9.,]/g, "");
+    if (!s) return NaN;
+    const ld = s.lastIndexOf("."), lc = s.lastIndexOf(",");
+    if (ld >= 0 && lc >= 0) {
+      return ld > lc ? Number.parseFloat(s.replace(/,/g, "")) : Number.parseFloat(s.replace(/\./g, "").replace(",", "."));
+    }
+    if (lc >= 0) {
+      const after = s.length - lc - 1;
+      return s.indexOf(",") === lc && after > 0 && after <= 2
+        ? Number.parseFloat(s.replace(",", "."))
+        : Number.parseFloat(s.replace(/,/g, ""));
+    }
+    if (ld >= 0) {
+      return s.indexOf(".") !== ld ? Number.parseFloat(s.replace(/\./g, "")) : Number.parseFloat(s);
+    }
+    return Number.parseFloat(s);
+  };
 
   const fxRate = (b, c) => {
     const act = activeCurr(b, c), base = b?.shopCurrency || act;
-    if (!act || act === base) return 1;
+    if (!act || !base || act === base) return 1;
     const sr = Number(window.Shopify?.currency?.rate);
     if (window.Shopify?.currency?.active === act && Number.isFinite(sr) && sr > 0) return sr;
-    const num = Number.parseFloat(String(b?.probeConverted || "").replace(/[^0-9.]/g, ""));
-    return Number.isFinite(num) && num > 0 ? num / 1000 : 1;
+    if (b?.cartCurrency === act && b?.probeConverted) {
+      const num = parseMoneyNum(b.probeConverted);
+      if (Number.isFinite(num) && num > 0) return num / 1000;
+    }
+    return 1;
+  };
+
+  const decFor = (curr, loc) => {
+    if (!curr) return 2;
+    try {
+      return new Intl.NumberFormat(loc, { style: "currency", currency: curr }).resolvedOptions().maximumFractionDigits ?? 2;
+    } catch {
+      return 2;
+    }
   };
 
   const moneyFmt = (b, cents, cObj) => {
-    const n = Number(cents || 0), act = activeCurr(b, cObj), base = b?.shopCurrency || act;
-    if (act && act !== base) {
+    const n = Number(cents || 0), act = activeCurr(b, cObj), base = b?.shopCurrency || act, loc = activeLocale(b);
+    const fmt = b?.moneyFormat || "";
+    const canUseShopFmt = act && act === base && fmt && !fmt.includes("<") && (!b?.cartCurrency || b.cartCurrency === act);
+    if (canUseShopFmt) {
+      const dec = decFor(act, loc), major = n / 100, fixed = major.toFixed(dec);
+      const [intPart, fracPart] = fixed.split(".");
+      const addSep = (sep) => intPart.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+      const noDec = String(Math.round(major));
+      return fmt
+        .replace(/\{\{\s*amount_no_decimals_with_comma_separator\s*\}\}/g, noDec.replace(/\B(?=(\d{3})+(?!\d))/g, "."))
+        .replace(/\{\{\s*amount_no_decimals_with_space_separator\s*\}\}/g, noDec.replace(/\B(?=(\d{3})+(?!\d))/g, " "))
+        .replace(/\{\{\s*amount_no_decimals\s*\}\}/g, noDec.replace(/\B(?=(\d{3})+(?!\d))/g, ","))
+        .replace(/\{\{\s*amount_with_comma_separator\s*\}\}/g, `${addSep(".")}${fracPart ? `,${fracPart}` : ""}`)
+        .replace(/\{\{\s*amount_with_space_separator\s*\}\}/g, `${addSep(" ")}${fracPart ? `,${fracPart}` : ""}`)
+        .replace(/\{\{\s*amount_with_apostrophe_separator\s*\}\}/g, `${addSep("'")}${fracPart ? `.${fracPart}` : ""}`)
+        .replace(/\{\{\s*amount\s*\}\}/g, `${addSep(",")}${fracPart ? `.${fracPart}` : ""}`);
+    }
+    if (act) {
       try {
-        return new Intl.NumberFormat(undefined, { style: "currency", currency: act, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n / 100);
+        return new Intl.NumberFormat(loc, { style: "currency", currency: act }).format(n / 100);
       } catch (e) { window.__icartErr = e; }
     }
-    const val = (n / 100).toFixed(2), fmt = b?.moneyFormat || "${{amount}}";
-    return fmt
-      .replace(/\{\{\s*amount_no_decimals\s*\}\}/g, String(Math.round(n / 100)))
-      .replace(/\{\{\s*amount_with_comma_separator\s*\}\}/g, val.replace(".", ","))
-      .replace(/\{\{\s*amount\s*\}\}/g, val);
+    try {
+      return new Intl.NumberFormat(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n / 100);
+    } catch {
+      return (n / 100).toFixed(2);
+    }
   };
 
   const timerFmt = (mins) => {
@@ -71,22 +119,33 @@
     const tiers = (pb.tiers || []).slice().sort((a, b2) => (a.thresholdValue || 0) - (b2.thresholdValue || 0));
     const fx = fxRate(b, cart);
     if (!tiers.length) return { tiers: [], unlocked: [], pct: 100, msg: "", disc: 0, addG: [], remG: [], fx };
-    const gifts = new Set(tiers.filter((t) => t.rewardType === "FREE_GIFT" && t.giftVariantId).map((t) => gid(t.giftVariantId)));
-    let sub = 0, qty = 0;
+    let paidSub = 0, giftSub = 0, origPaidSub = 0, qty = 0;
     for (const it of cart.items || []) {
-      if (!gifts.has(String(it.variant_id))) {
-        sub += pb.calculationMode === "SUBTOTAL_BEFORE_DISCOUNT" ? Number(it.original_line_price || it.price * it.quantity || 0) : Number(it.final_line_price || it.price * it.quantity || 0);
-        qty += Number(it.quantity || 0);
+      const q = Number(it.quantity || 0);
+      const lineFin = Number(it.final_line_price ?? (Number(it.price || 0) * q));
+      const lineOrig = Number(it.original_line_price ?? (Number(it.price || 0) * q));
+      if (it.properties?._icart_gift === "true" || it.properties?._icart_gift === true) {
+        giftSub += lineFin;
+      } else {
+        paidSub += lineFin;
+        origPaidSub += lineOrig;
+        qty += q;
       }
     }
+    const sub =
+      pb.calculationMode === "SUBTOTAL_BEFORE_DISCOUNT"
+        ? origPaidSub
+        : cart.total_price != null
+          ? Math.max(0, Number(cart.total_price) - giftSub)
+          : paidSub;
     const threshOf = (t) => (t.thresholdType === "QUANTITY" ? Number(t.thresholdValue || 0) : Math.round(Number(t.thresholdValue || 0) * fx));
     const unlocked = [], addG = [], remG = [];
     let next = null;
     for (const t of tiers) {
       const val = t.thresholdType === "QUANTITY" ? qty : sub, target = threshOf(t);
       const gId = t.rewardType === "FREE_GIFT" && pb.autoAddFreeGift !== false && t.giftVariantId ? gid(t.giftVariantId) : "";
-      if (val >= target) { unlocked.push(t); if (gId) addG.push(gId); }
-      else { if (!next) next = t; if (gId) remG.push(gId); }
+      if (val >= target) { unlocked.push(t); if (gId && !addG.includes(gId)) addG.push(gId); }
+      else { if (!next) next = t; if (gId && !remG.includes(gId)) remG.push(gId); }
     }
     const last = tiers[tiers.length - 1], metric = last.thresholdType === "QUANTITY" ? qty : sub;
     const pct = Math.min(100, Math.round((metric / Math.max(1, threshOf(last))) * 100));
@@ -98,8 +157,9 @@
     let msg = "";
     if (next) {
       const rem = Math.max(1, threshOf(next) - (next.thresholdType === "QUANTITY" ? qty : sub));
-      const remStr = next.thresholdType === "QUANTITY" ? `${rem} more item${rem === 1 ? "" : "s"}` : `${moneyFmt(b, rem, cart)} more`;
-      const tmplMsg = next.titleBeforeAchieving ? next.titleBeforeAchieving.replace(/\{AMOUNT\}/gi, remStr) : "";
+      const amtOnly = next.thresholdType === "QUANTITY" ? `${rem} item${rem === 1 ? "" : "s"}` : moneyFmt(b, rem, cart);
+      const remStr = next.thresholdType === "QUANTITY" ? `${rem} more item${rem === 1 ? "" : "s"}` : `${amtOnly} more`;
+      const tmplMsg = next.titleBeforeAchieving ? next.titleBeforeAchieving.replace(/\{AMOUNT\}/gi, amtOnly) : "";
       msg = tmplMsg || (unlocked.length ? `🎉 Unlocked ${unlocked[unlocked.length - 1].title}. Add ${remStr} for ${next.title}.` : `Add ${remStr} to unlock ${next.title}`);
     } else msg = pb.completionText || `🎉 Unlocked: ${unlocked.map((t) => t.title).join(" + ")}`;
     return { tiers, unlocked, pct, msg, disc, addG, remG, fx };
@@ -147,7 +207,7 @@
     const showCnt = hasCount || c.showItemCount !== false;
     const xBtn = !isFull ? btn("ic-x", `data-icart-close="1" aria-label="Close" style="background:${esc(c.closeBgColor || "#ffffff")};color:${esc(c.closeIconColor || "#4b5563")}"`, ICO.x) : "";
     const ctr = c.alignment === "center", tag = c.headingElement === "h2" || c.headingElement === "h4" ? c.headingElement : "h3";
-    const tEl = c.titleMode === "logo" && c.brandLogoUrl ? `<img src="${esc(c.brandLogoUrl)}" alt="${esc(baseTxt)}" style="max-height:28px;object-fit:contain"/>` : `<${tag} class="ic-hd" style="${ctr ? "flex:1;justify-content:center" : ""}"><span class="ic-hd-ic">${ICO.bg}</span><span>${esc(baseTxt)}</span>${showCnt ? `<span class="ic-hd-cnt">(${esc(qStr)})</span>` : ""}</${tag}>`;
+    const tEl = c.titleMode === "logo" && c.brandLogoUrl ? `<img src="${esc(c.brandLogoUrl)}" alt="${esc(baseTxt)}" style="max-height:28px;object-fit:contain"/>` : `<${tag} class="ic-hd" style="${ctr ? "flex:1;justify-content:center" : ""}"><span class="ic-hd-ic">${ICO.bg}</span><span>${esc(baseTxt)}</span>${showCnt ? `<span class="ic-hd-cnt">(${esc(qStr)})</span>` : ""}<span class="ic-spin" aria-hidden="true"></span></${tag}>`;
     const hPad = c.height === "slim" ? "10px 16px" : "13px 16px", hBdr = c.bottomBorder === "none" ? "border-bottom:0;" : "";
     const hBg = c.headerBgColor ? `background:${esc(c.headerBgColor)};` : "";
     return `<div class="icart-w-header" style="${hBdr}${hBg}"><div class="icart-w-header-top" style="padding:${hPad}">${c.closeButtonLocation === "left" ? xBtn : ""}${tEl}${c.closeButtonLocation !== "left" ? xBtn : ""}</div>${c.announcementText ? `<div class="ic-ann">${esc(c.announcementText)}</div>` : ""}</div>`;
@@ -166,6 +226,51 @@
     return "";
   };
 
+  const payIco3 = (k) => {
+    const S = (w, b) => `<svg width="${w}" viewBox="0 0 ${w} 18">${b}</svg>`, P = (c, d) => `<path fill="${c}" d="${d}"/>`;
+    if (k.includes("apple")) return S(40, P("#111", "M8.8 4.4c.5-.6.9-1.5.8-2.4-.8 0-1.7.5-2.3 1.2-.5.6-.9 1.5-.8 2.4.9.1 1.8-.5 2.3-1.2Zm1.9 5.9c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.9-1.2-2.3-1.2-.9-.1-1.9.6-2.4.6-.5 0-1.3-.6-2.1-.6-1.1 0-2 .6-2.6 1.6-1.1 1.9-.3 4.8.8 6.4.5.8 1.2 1.6 2 1.6.8 0 1.1-.5 2.1-.5 1 0 1.3.5 2.1.5.9 0 1.4-.8 2-1.6.6-.9.9-1.8.9-1.8 0 0-1.8-.7-1.8-2.6Z") + '<text x="15" y="13" fill="#111" font-size="9.5">Pay</text>');
+    if (k.includes("google") || k.includes("g pay")) return S(40, P("#4285F4", "M13.6 9.2v-1H9.1v2h2.5c-.2.6-.5 1.1-1 1.4v1.2h1.6c1-.9 1.4-2.2 1.4-3.6Z") + P("#34A853", "M9.1 13.7c1.3 0 2.3-.4 3.1-1.1l-1.5-1.2c-.4.3-1 .5-1.6.5-1.2 0-2.3-.8-2.7-2H4.8v1.2c.8 1.5 2.4 2.6 4.3 2.6Z") + P("#FBBC05", "M6.4 9.9a2.7 2.7 0 0 1 0-1.8V6.9H4.8a4.5 4.5 0 0 0 0 4.2z") + P("#EA4335", "M9.1 6.1c.7 0 1.3.2 1.8.7l1.4-1.4A4.5 4.5 0 0 0 4.8 6.9l1.6 1.2c.4-1.2 1.5-2 2.7-2Z") + '<text x="16" y="12.6" fill="#5F6368" font-size="9.2">Pay</text>');
+    if (k.includes("meta")) return S(44, '<path fill="none" stroke="#0064E0" stroke-width="1.8" d="M4 11.8c0-2.7 1.6-5.3 3.4-5.3 1.4 0 2.3 1.3 3.3 3.2 1-1.9 1.9-3.2 3.3-3.2 1.8 0 3.4 2.6 3.4 5.3 0 1.4-.7 2.2-1.7 2.2-1.1 0-2-1-3-2.9l-.6-1-.6 1c-1 1.9-1.9 2.9-3 2.9-1 0-1.7-.8-1.7-2.2Z"/><text x="21" y="12.6" fill="#1C2B33" font-size="9">Pay</text>');
+    return "";
+  };
+
+  const party = (ev, host) => {
+    if (!ev || !host?.animate) return;
+    const ids = (ev.unlocked || []).map((u) => String(u.id));
+    let seen = [];
+    try { seen = JSON.parse(window.sessionStorage.getItem("icart_party") || "[]"); } catch { seen = []; }
+    const fresh = ids.some((id) => !seen.includes(id));
+    try { window.sessionStorage.setItem("icart_party", JSON.stringify(ids)); } catch (e) { window.__icartErr = e; }
+    if (!fresh) return;
+    if (window.getComputedStyle(host).position === "static") host.style.position = "relative";
+    const box = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:30";
+    const cols = ["#008060", "#10b981", "#f59e0b", "#ec4899", "#3b82f6", "#8b5cf6", "#ef4444"];
+    for (let i = 0; i < 42; i++) {
+      const p = document.createElement("span"), L = i % 2 === 0;
+      const w = 6 + (i % 4) * 2, h = i % 3 === 0 ? w : 10 + (i % 5) * 2;
+      const dx1 = (L ? 1 : -1) * (35 + Math.random() * 190), dy1 = -(65 + Math.random() * 115);
+      const dx2 = dx1 + (Math.random() - 0.5) * 110, dy2 = 170 + Math.random() * 220;
+      const r1 = (Math.random() - 0.5) * 420, r2 = r1 + (Math.random() - 0.5) * 540;
+      p.style.cssText = `position:absolute;top:115px;left:${L ? "16%" : "84%"};width:${w}px;height:${h}px;background:${cols[i % cols.length]};border-radius:${i % 3 === 0 ? "999px" : "2px"};opacity:0`;
+      box.appendChild(p);
+      p.animate([
+        { transform: "translate3d(0,0,0) rotate(0deg) scale(.5)", opacity: 1, offset: 0 },
+        { transform: `translate3d(${dx1}px,${dy1}px,0) rotate(${r1}deg) scale(1.05)`, opacity: 1, offset: 0.34 },
+        { transform: `translate3d(${dx2}px,${dy2}px,0) rotate(${r2}deg) scale(.85)`, opacity: 0, offset: 1 },
+      ], { duration: 1550 + Math.random() * 650, delay: (i % 6) * 35, easing: "cubic-bezier(.16,.84,.44,1)", fill: "forwards" });
+    }
+    host.appendChild(box);
+    host.querySelector(".ic-pb")?.animate(
+      [{ transform: "scale(1)" }, { transform: "scale(1.03)" }, { transform: "scale(1)" }],
+      { duration: 480, easing: "ease-out" },
+    );
+    window.setTimeout(() => box.remove(), 2400);
+  };
+
   window.__icartH = { esc, gid, fxRate, moneyFmt, timerFmt, applyCss, designOf, vars, evalProgress, renderBubble, ICO, btn, rHeader, rTrust, rPay2 };
+  window.__icartPay = payIco3;
+  window.__icartParty = party;
   window.__icartOnWidgetsReady?.();
 })();

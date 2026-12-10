@@ -19,22 +19,29 @@ import {
   formatMoneyCents,
   type CartModeValue,
 } from "../modules/icart/shared";
-import { syncICartToStorefront } from "../modules/icart/sync-icart.server";
+import {
+  ensureUnifiedDiscountSynced,
+  syncICartToStorefront,
+} from "../modules/icart/sync-icart.server";
 import { fetchShopCurrency } from "../modules/products/shopify-products.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, shop, scope } = await requireShop(request);
-  const [templates, summary, subscription, icartMeta] = await Promise.all([
+  let syncWarning: string | null = null;
+  try {
+    const migration = await ensureUnifiedDiscountSynced(admin, scope, shop.shopifyGid ?? null);
+    syncWarning = migration.warning ?? null;
+  } catch {
+    // Non-fatal
+  }
+  const [templates, summary, subscription, icartMeta, shopCurr] = await Promise.all([
     scope.cartTemplates.list(),
     scope.cartAnalytics.summary(),
     scope.subscription.get(),
     scope.icartMeta.get(),
+    fetchShopCurrency(admin),
   ]);
-  const shopCurr =
-    templates.length > 0 || summary.upsellRevenueCents > 0
-      ? await fetchShopCurrency(admin)
-      : { currencyCode: "USD", moneyFormat: "${{amount}}" };
 
   return {
     domain: shop.domain,
@@ -43,6 +50,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     summary,
     planTier: subscription.planTier,
     triggeredCount: icartMeta.triggeredDiscounts.length,
+    syncWarning,
   };
 };
 
@@ -79,7 +87,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function ICartDashboard() {
-  const { currencyCode, templates, summary, triggeredCount } =
+  const { currencyCode, templates, summary, triggeredCount, syncWarning } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -156,6 +164,9 @@ export default function ICartDashboard() {
         ) : null}
         {actionData && "error" in actionData && actionData.error ? (
           <s-banner tone="critical" heading={actionData.error} />
+        ) : null}
+        {syncWarning ? (
+          <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
         ) : null}
 
         {/* TOP HEADER */}

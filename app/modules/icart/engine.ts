@@ -35,7 +35,7 @@ export function evaluateProgressBar(
   itemCount: number,
   config: ProgressBarWidgetConfig,
   currencyRate = 1,
-  currencyCode = "USD",
+  currencyCode?: string | null,
 ): ProgressBarEvaluation {
   const fx = Number.isFinite(currencyRate) && currencyRate > 0 ? currencyRate : 1;
   const tiers = [...(config.tiers ?? [])].sort(
@@ -73,7 +73,7 @@ export function evaluateProgressBar(
       unlockedTiers.push(tier);
       if (
         tier.rewardType === "FREE_GIFT" &&
-        config.autoAddFreeGift &&
+        config.autoAddFreeGift !== false &&
         tier.giftVariantId
       ) {
         freeGiftVariantIdsToEnsure.push(tier.giftVariantId);
@@ -82,7 +82,7 @@ export function evaluateProgressBar(
       if (!nextTier) nextTier = tier;
       if (
         tier.rewardType === "FREE_GIFT" &&
-        config.autoAddFreeGift &&
+        config.autoAddFreeGift !== false &&
         tier.giftVariantId
       ) {
         freeGiftVariantIdsToRemove.push(tier.giftVariantId);
@@ -118,16 +118,24 @@ export function evaluateProgressBar(
   if (nextTier) {
     const val = nextTier.thresholdType === "QUANTITY" ? itemCount : subtotalCents;
     const rem = Math.max(1, thresholdOf(nextTier) - val);
+    const amtOnly =
+      nextTier.thresholdType === "QUANTITY"
+        ? `${rem} item${rem === 1 ? "" : "s"}`
+        : formatMoneyCents(rem, currencyCode);
     const remFormatted =
       nextTier.thresholdType === "QUANTITY"
         ? `${rem} more item${rem === 1 ? "" : "s"}`
-        : `${formatMoneyCents(rem, currencyCode)} more`;
-    statusMessage =
-      unlockedTiers.length > 0
+        : `${amtOnly} more`;
+    const tmpl = nextTier.titleBeforeAchieving?.trim();
+    statusMessage = tmpl
+      ? tmpl.replace(/\{AMOUNT\}/gi, amtOnly)
+      : unlockedTiers.length > 0
         ? `Unlocked ${unlockedTiers[unlockedTiers.length - 1].title}. Add ${remFormatted} for ${nextTier.title}.`
         : `Add ${remFormatted} to unlock ${nextTier.title}`;
   } else {
-    statusMessage = `Unlocked: ${unlockedTiers.map((t) => t.title).join(" + ")}`;
+    statusMessage =
+      config.completionText?.trim() ||
+      `Unlocked: ${unlockedTiers.map((t) => t.title).join(" + ")}`;
   }
 
   return {

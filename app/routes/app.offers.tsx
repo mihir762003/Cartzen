@@ -14,6 +14,7 @@ import {
 } from "../modules/icart/shared";
 import {
   deleteICartAutomaticDiscounts,
+  ensureUnifiedDiscountSynced,
   syncICartToStorefront,
 } from "../modules/icart/sync-icart.server";
 import { moneyToCents } from "../modules/icart/validation.server";
@@ -21,7 +22,12 @@ import { fetchShopCurrency } from "../modules/products/shopify-products.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin, scope } = await requireShop(request);
+  const { admin, shop, scope } = await requireShop(request);
+  try {
+    await ensureUnifiedDiscountSynced(admin, scope, shop.shopifyGid ?? null);
+  } catch {
+    // Non-fatal
+  }
   const [templates, shopCurr, icartMeta] = await Promise.all([
     scope.cartTemplates.list(),
     fetchShopCurrency(admin),

@@ -8,11 +8,17 @@ import {
   parseCartDesign,
   type CartDesignConfig,
   type CartModeValue,
-  type DiscountCombinations,
   type ProgressBarWidgetConfig,
   type ProgressTierSpec,
   type StoreTriggeredDiscount,
 } from "./shared";
+
+export const CARTZEN_FUNCTION_HANDLE = "cartzen-discount";
+export const CARTZEN_APP_DISCOUNT_TITLE = "Cartzen Rewards & Free Gift";
+export const CARTZEN_APP_DISCOUNT_WIDGET_ID = "__cartzen_app_discount__";
+export const CARTZEN_APP_DISCOUNT_TIER_ID = "__unified__";
+const FUNCTION_CONFIG_NAMESPACE = "$app";
+const FUNCTION_CONFIG_KEY = "function-configuration";
 
 export interface StorefrontCartPayload {
   slideDrawer: CompiledCartTemplate | null;
@@ -38,59 +44,100 @@ export interface CompiledCartTemplate {
   }>;
 }
 
-function buildAutomaticRewardInput(
-  templateName: string,
-  tier: ProgressTierSpec,
-  allProductIds: string[],
-  combinesWith?: DiscountCombinations,
-) {
-  const title = `iCart ${templateName} · ${tier.title}`;
-  const isSubtotal = tier.thresholdType !== "QUANTITY";
-  const minimumRequirement = isSubtotal
-    ? {
-        subtotal: {
-          greaterThanOrEqualToSubtotal: (tier.thresholdValue / 100).toFixed(2),
-        },
-      }
-    : {
-        quantity: {
-          greaterThanOrEqualToQuantity: String(Math.max(1, tier.thresholdValue)),
-        },
-      };
+export interface CartzenFunctionConfig {
+  gifts: Array<{
+    id: string;
+    title: string;
+    thresholdType: "SUBTOTAL" | "QUANTITY";
+    thresholdCents: number;
+    giftVariantId?: string;
+    giftProductId?: string;
+  }>;
+  orderDiscounts: Array<{
+    id: string;
+    title: string;
+    thresholdType: "SUBTOTAL" | "QUANTITY";
+    thresholdCents: number;
+    valueType: "PERCENTAGE" | "FIXED_AMOUNT";
+    value: number;
+  }>;
+  freeShippings: Array<{
+    id: string;
+    title: string;
+    thresholdType: "SUBTOTAL" | "QUANTITY";
+    thresholdCents: number;
+  }>;
+}
 
-  const value =
-    tier.rewardType === "FREE_GIFT"
-      ? { percentage: 1.0 }
-      : tier.rewardType === "PERCENTAGE"
-        ? { percentage: Math.min(0.95, Math.max(0.01, tier.discountValue / 100)) }
-        : {
-            discountAmount: {
-              amount: (Math.max(1, tier.discountValue) / 100).toFixed(2),
-              appliesOnEachItem: false,
-            },
-          };
-
-  const items =
-    tier.rewardType === "FREE_GIFT" && tier.giftProductId
-      ? { products: { productsToAdd: [tier.giftProductId] } }
-      : allProductIds.length > 0
-        ? { products: { productsToAdd: allProductIds } }
-        : { all: true };
-
-  return {
-    title,
-    startsAt: new Date().toISOString(),
-    combinesWith: {
-      orderDiscounts: combinesWith?.orderDiscounts ?? true,
-      productDiscounts: combinesWith?.productDiscounts ?? false,
-      shippingDiscounts: combinesWith?.shippingDiscounts ?? true,
-    },
-    minimumRequirement,
-    customerGets: {
-      value,
-      items,
-    },
+export function buildFunctionConfigFromTiers(tiers: ProgressTierSpec[]): {
+  config: CartzenFunctionConfig;
+  discountClasses: Array<"PRODUCT" | "ORDER" | "SHIPPING">;
+} {
+  const config: CartzenFunctionConfig = {
+    gifts: [],
+    orderDiscounts: [],
+    freeShippings: [],
   };
+  const seen = new Set<string>();
+
+  for (const tier of tiers) {
+    const dedupeKey = [
+      tier.rewardType,
+      tier.thresholdType,
+      tier.thresholdValue,
+      tier.discountValue ?? 0,
+      tier.giftVariantId ?? "",
+      tier.giftProductId ?? "",
+    ].join(":");
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const thresholdType = tier.thresholdType === "QUANTITY" ? "QUANTITY" : "SUBTOTAL";
+    const thresholdCents = Math.max(0, Math.round(Number(tier.thresholdValue || 0)));
+
+    if (tier.rewardType === "FREE_GIFT" && (tier.giftVariantId || tier.giftProductId)) {
+      config.gifts.push({
+        id: tier.id,
+        title: tier.title || "Free Gift",
+        thresholdType,
+        thresholdCents,
+        ...(tier.giftVariantId ? { giftVariantId: tier.giftVariantId } : {}),
+        ...(tier.giftProductId ? { giftProductId: tier.giftProductId } : {}),
+      });
+    } else if (tier.rewardType === "PERCENTAGE" && Number(tier.discountValue || 0) > 0) {
+      config.orderDiscounts.push({
+        id: tier.id,
+        title: tier.title || `${tier.discountValue}% Off`,
+        thresholdType,
+        thresholdCents,
+        valueType: "PERCENTAGE",
+        value: Math.min(95, Math.max(1, Number(tier.discountValue))),
+      });
+    } else if (tier.rewardType === "FIXED_AMOUNT" && Number(tier.discountValue || 0) > 0) {
+      config.orderDiscounts.push({
+        id: tier.id,
+        title: tier.title || "Order Discount",
+        thresholdType,
+        thresholdCents,
+        valueType: "FIXED_AMOUNT",
+        value: Math.max(1, Math.round(Number(tier.discountValue))),
+      });
+    } else if (tier.rewardType === "FREE_SHIPPING") {
+      config.freeShippings.push({
+        id: tier.id,
+        title: tier.title || "Free Shipping",
+        thresholdType,
+        thresholdCents,
+      });
+    }
+  }
+
+  const discountClasses: Array<"PRODUCT" | "ORDER" | "SHIPPING"> = [];
+  if (config.gifts.length > 0) discountClasses.push("PRODUCT");
+  if (config.orderDiscounts.length > 0) discountClasses.push("ORDER");
+  if (config.freeShippings.length > 0) discountClasses.push("SHIPPING");
+
+  return { config, discountClasses };
 }
 
 export async function deleteICartAutomaticDiscounts(
@@ -115,6 +162,88 @@ export async function deleteICartAutomaticDiscounts(
   }
 }
 
+async function listAutomaticDiscountNodes(admin: AdminGraphqlClient): Promise<
+  Array<{ id: string; title: string }>
+> {
+  try {
+    const res = await admin.graphql(
+      `#graphql
+      query ICartListAutomaticDiscountNodes {
+        discountNodes(first: 100, query: "method:automatic") {
+          nodes {
+            id
+            discount {
+              ... on DiscountAutomaticBasic { title }
+              ... on DiscountAutomaticBxgy { title }
+              ... on DiscountAutomaticFreeShipping { title }
+              ... on DiscountAutomaticApp { title }
+            }
+          }
+        }
+      }`,
+    );
+    const body = (await res.json()) as {
+      data?: {
+        discountNodes?: {
+          nodes?: Array<{
+            id?: string;
+            discount?: { title?: string } | null;
+          }>;
+        };
+      };
+    };
+    return (body.data?.discountNodes?.nodes ?? [])
+      .filter((n): n is { id: string; discount?: { title?: string } | null } => Boolean(n?.id))
+      .map((n) => ({ id: n.id, title: n.discount?.title ?? "" }));
+  } catch {
+    return [];
+  }
+}
+
+async function setFunctionConfigMetafield(
+  admin: AdminGraphqlClient,
+  discountId: string,
+  config: CartzenFunctionConfig,
+): Promise<string | null> {
+  const res = await admin.graphql(
+    `#graphql
+    mutation ICartSetFunctionConfig($metafields: [MetafieldsSetInput!]!) {
+      metafieldsSet(metafields: $metafields) {
+        metafields {
+          id
+          namespace
+          key
+        }
+        userErrors {
+          field
+          message
+        }
+      }
+    }`,
+    {
+      variables: {
+        metafields: [
+          {
+            ownerId: discountId,
+            namespace: FUNCTION_CONFIG_NAMESPACE,
+            key: FUNCTION_CONFIG_KEY,
+            type: "json",
+            value: JSON.stringify(config),
+          },
+        ],
+      },
+    },
+  );
+  const body = (await res.json()) as {
+    data?: {
+      metafieldsSet?: {
+        userErrors?: Array<{ message: string }>;
+      };
+    };
+  };
+  return body.data?.metafieldsSet?.userErrors?.[0]?.message ?? null;
+}
+
 export async function syncICartToStorefront(
   admin: AdminGraphqlClient,
   scope: ShopScope,
@@ -135,142 +264,241 @@ export async function syncICartToStorefront(
   const warnings: string[] = [];
   let syncedDiscounts = 0;
 
-  // Sync automatic Shopify discounts for active PROGRESS_BAR FREE_GIFT / % / $ tiers
-  for (const tmpl of activeTemplates) {
-    const existingSyncs = await scope.cartDiscounts.listForTemplate(tmpl.id);
-    const desiredTierKeys = new Set<string>();
+  // Clean up discount sync records from inactive templates
+  const allTemplates = await scope.cartTemplates.list();
+  const activeIdSet = new Set(activeTemplates.map((t) => t.id));
+  const staleIdsToDelete = new Set<string>();
+  const staleSyncRowIdsToRemove: string[] = [];
 
+  for (const tmpl of allTemplates) {
+    if (activeIdSet.has(tmpl.id)) continue;
+    for (const stale of tmpl.discountSyncs) {
+      if (stale.shopifyDiscountId) staleIdsToDelete.add(stale.shopifyDiscountId);
+      staleSyncRowIdsToRemove.push(stale.id);
+    }
+  }
+
+  // Prioritize SLIDE_DRAWER -> POPUP_CART -> FULL_CART when gathering reward tiers
+  const modePriority: Record<string, number> = {
+    SLIDE_DRAWER: 0,
+    POPUP_CART: 1,
+    FULL_CART: 2,
+  };
+  const orderedActive = [...activeTemplates].sort(
+    (a, b) => (modePriority[a.cartMode] ?? 9) - (modePriority[b.cartMode] ?? 9),
+  );
+
+  const activeTiers: ProgressTierSpec[] = [];
+  for (const tmpl of orderedActive) {
     for (const widget of tmpl.widgets) {
       if (!widget.enabled || widget.widgetType !== "PROGRESS_BAR") continue;
       const cfg = (widget.configJson ?? {}) as Partial<ProgressBarWidgetConfig>;
-      const tiers = Array.isArray(cfg.tiers) ? cfg.tiers : [];
+      if (Array.isArray(cfg.tiers)) {
+        activeTiers.push(...cfg.tiers);
+      }
+    }
+  }
 
-      for (const tier of tiers) {
-        if (
-          tier.rewardType === "FREE_SHIPPING" ||
-          (tier.rewardType === "FREE_GIFT" && !tier.giftProductId) ||
-          ((tier.rewardType === "PERCENTAGE" ||
-            tier.rewardType === "FIXED_AMOUNT") &&
-            tier.discountValue <= 0)
-        ) {
-          continue;
-        }
+  const { config: fnConfig, discountClasses } =
+    buildFunctionConfigFromTiers(activeTiers);
+  const combinesWith = {
+    productDiscounts:
+      fnConfig.gifts.length > 0 || Boolean(shopMeta.discountCombinations?.productDiscounts),
+    orderDiscounts: Boolean(shopMeta.discountCombinations?.orderDiscounts),
+    shippingDiscounts: Boolean(shopMeta.discountCombinations?.shippingDiscounts ?? true),
+  };
 
-        const key = `${widget.id}:${tier.id}`;
-        desiredTierKeys.add(key);
+  // Locate any existing unified app discount ID from DB or Shopify Admin, and sweep legacy "iCart ..." discounts
+  let existingAppDiscountId: string | null = null;
+  for (const tmpl of orderedActive) {
+    const syncs = await scope.cartDiscounts.listForTemplate(tmpl.id);
+    for (const s of syncs) {
+      if (
+        !existingAppDiscountId &&
+        s.widgetId === CARTZEN_APP_DISCOUNT_WIDGET_ID &&
+        s.tierId === CARTZEN_APP_DISCOUNT_TIER_ID &&
+        s.shopifyDiscountId
+      ) {
+        existingAppDiscountId = s.shopifyDiscountId;
+      } else {
+        if (s.shopifyDiscountId) staleIdsToDelete.add(s.shopifyDiscountId);
+        staleSyncRowIdsToRemove.push(s.id);
+      }
+    }
+  }
 
-        const prev = existingSyncs.find(
-          (s) => s.widgetId === widget.id && s.tierId === tier.id,
-        );
-        const input = buildAutomaticRewardInput(
-          tmpl.name,
-          tier,
-          [],
-          shopMeta.discountCombinations,
-        );
+  const existingNodes = await listAutomaticDiscountNodes(admin);
+  for (const node of existingNodes) {
+    if (node.title === CARTZEN_APP_DISCOUNT_TITLE) {
+      if (!existingAppDiscountId) {
+        existingAppDiscountId = node.id;
+      } else if (node.id !== existingAppDiscountId) {
+        staleIdsToDelete.add(node.id);
+      }
+    } else if (node.title.startsWith("iCart ")) {
+      staleIdsToDelete.add(node.id);
+    }
+  }
 
-        try {
-          if (prev?.shopifyDiscountId) {
-            const res = await admin.graphql(
-              `#graphql
-              mutation ICartUpdateAutomaticDiscount(
-                $id: ID!,
-                $automaticBasicDiscount: DiscountAutomaticBasicInput!
-              ) {
-                discountAutomaticBasicUpdate(
-                  id: $id,
-                  automaticBasicDiscount: $automaticBasicDiscount
-                ) {
-                  automaticDiscountNode { id }
-                  userErrors { message }
-                }
-              }`,
-              {
-                variables: {
-                  id: prev.shopifyDiscountId,
-                  automaticBasicDiscount: input,
-                },
-              },
-            );
-            const body = (await res.json()) as {
-              data?: {
-                discountAutomaticBasicUpdate?: {
-                  automaticDiscountNode?: { id: string } | null;
-                  userErrors?: Array<{ message: string }>;
-                };
-              };
-            };
-            const updatedId =
-              body.data?.discountAutomaticBasicUpdate?.automaticDiscountNode?.id;
-            if (updatedId) {
-              syncedDiscounts += 1;
-              continue;
-            }
-          }
+  if (existingAppDiscountId) {
+    staleIdsToDelete.delete(existingAppDiscountId);
+  }
 
-          const res = await admin.graphql(
-            `#graphql
-            mutation ICartCreateAutomaticDiscount(
-              $automaticBasicDiscount: DiscountAutomaticBasicInput!
+  const primaryTemplate = orderedActive[0] ?? null;
+  let shouldCleanupStale = discountClasses.length === 0 || !primaryTemplate;
+
+  if (primaryTemplate && discountClasses.length > 0) {
+    try {
+      let activeDiscountId: string | null = null;
+
+      if (existingAppDiscountId) {
+        const updateRes = await admin.graphql(
+          `#graphql
+          mutation ICartUpdateAppDiscount(
+            $id: ID!
+            $automaticAppDiscount: DiscountAutomaticAppInput!
+          ) {
+            discountAutomaticAppUpdate(
+              id: $id
+              automaticAppDiscount: $automaticAppDiscount
             ) {
-              discountAutomaticBasicCreate(
-                automaticBasicDiscount: $automaticBasicDiscount
-              ) {
-                automaticDiscountNode { id }
-                userErrors { message }
+              automaticAppDiscount {
+                discountId
               }
-            }`,
-            { variables: { automaticBasicDiscount: input } },
-          );
-          const body = (await res.json()) as {
-            data?: {
-              discountAutomaticBasicCreate?: {
-                automaticDiscountNode?: { id: string } | null;
-                userErrors?: Array<{ message: string }>;
-              };
+              userErrors {
+                field
+                message
+              }
+            }
+          }`,
+          {
+            variables: {
+              id: existingAppDiscountId,
+              automaticAppDiscount: {
+                title: CARTZEN_APP_DISCOUNT_TITLE,
+                discountClasses,
+                combinesWith,
+              },
+            },
+          },
+        );
+        const updateBody = (await updateRes.json()) as {
+          data?: {
+            discountAutomaticAppUpdate?: {
+              automaticAppDiscount?: { discountId: string } | null;
+              userErrors?: Array<{ message: string }>;
             };
-            errors?: Array<{ message: string }>;
           };
-          const createdId =
-            body.data?.discountAutomaticBasicCreate?.automaticDiscountNode?.id;
-          const errMsg =
-            body.errors?.[0]?.message ??
-            body.data?.discountAutomaticBasicCreate?.userErrors?.[0]?.message;
+        };
+        activeDiscountId =
+          updateBody.data?.discountAutomaticAppUpdate?.automaticAppDiscount
+            ?.discountId ?? null;
+      }
 
-          if (errMsg) {
-            warnings.push(errMsg);
-          } else if (createdId) {
-            await scope.cartDiscounts.upsert({
-              templateId: tmpl.id,
-              widgetId: widget.id,
-              tierId: tier.id,
-              title: tier.title,
-              rewardType: tier.rewardType,
-              thresholdCents: tier.thresholdValue,
-              giftProductId: tier.giftProductId ?? null,
-              giftVariantId: tier.giftVariantId ?? null,
-              shopifyDiscountId: createdId,
-            });
-            syncedDiscounts += 1;
-          }
-        } catch (err) {
+      if (!activeDiscountId) {
+        const createRes = await admin.graphql(
+          `#graphql
+          mutation ICartCreateAppDiscount(
+            $automaticAppDiscount: DiscountAutomaticAppInput!
+          ) {
+            discountAutomaticAppCreate(
+              automaticAppDiscount: $automaticAppDiscount
+            ) {
+              automaticAppDiscount {
+                discountId
+              }
+              userErrors {
+                field
+                message
+              }
+            }
+          }`,
+          {
+            variables: {
+              automaticAppDiscount: {
+                title: CARTZEN_APP_DISCOUNT_TITLE,
+                functionHandle: CARTZEN_FUNCTION_HANDLE,
+                startsAt: new Date(Date.now() - 60_000).toISOString(),
+                discountClasses,
+                combinesWith,
+              },
+            },
+          },
+        );
+        const createBody = (await createRes.json()) as {
+          data?: {
+            discountAutomaticAppCreate?: {
+              automaticAppDiscount?: { discountId: string } | null;
+              userErrors?: Array<{ message: string }>;
+            };
+          };
+        };
+        activeDiscountId =
+          createBody.data?.discountAutomaticAppCreate?.automaticAppDiscount
+            ?.discountId ?? null;
+        const err =
+          createBody.data?.discountAutomaticAppCreate?.userErrors?.[0]?.message;
+        if (!activeDiscountId && err) {
           warnings.push(
-            err instanceof Error ? err.message : "Discount sync warning",
+            err.includes("not found")
+              ? `${err} Restart 'npm run dev' (or run 'npm run deploy') so Shopify registers the cartzen-discount function extension, then refresh.`
+              : err,
           );
         }
       }
-    }
 
-    // Remove stale discount syncs that were disabled/deleted from tiers
-    for (const stale of existingSyncs) {
-      if (!desiredTierKeys.has(`${stale.widgetId}:${stale.tierId}`)) {
-        if (stale.shopifyDiscountId) {
-          await deleteICartAutomaticDiscounts(admin, [stale.shopifyDiscountId]);
-        }
-        await scope.cartDiscounts.removeById(stale.id);
+      if (activeDiscountId) {
+        shouldCleanupStale = true;
+        const metaErr = await setFunctionConfigMetafield(
+          admin,
+          activeDiscountId,
+          fnConfig,
+        );
+        if (metaErr) warnings.push(metaErr);
+
+        await scope.cartDiscounts.upsert({
+          templateId: primaryTemplate.id,
+          widgetId: CARTZEN_APP_DISCOUNT_WIDGET_ID,
+          tierId: CARTZEN_APP_DISCOUNT_TIER_ID,
+          title: CARTZEN_APP_DISCOUNT_TITLE,
+          rewardType:
+            fnConfig.gifts.length > 0
+              ? "FREE_GIFT"
+              : fnConfig.orderDiscounts.length > 0
+                ? "PERCENTAGE"
+                : "FREE_SHIPPING",
+          thresholdCents: 0,
+          giftProductId: fnConfig.gifts[0]?.giftProductId ?? null,
+          giftVariantId: fnConfig.gifts[0]?.giftVariantId ?? null,
+          shopifyDiscountId: activeDiscountId,
+        });
+        syncedDiscounts = 1;
+      }
+    } catch (err) {
+      warnings.push(
+        err instanceof Error ? err.message : "Discount sync warning",
+      );
+    }
+  } else if (existingAppDiscountId) {
+    await deleteICartAutomaticDiscounts(admin, [existingAppDiscountId]);
+    for (const tmpl of orderedActive) {
+      const syncs = await scope.cartDiscounts.listForTemplate(tmpl.id);
+      for (const s of syncs) {
+        await scope.cartDiscounts.removeById(s.id);
       }
     }
+  }
 
+  if (shouldCleanupStale) {
+    for (const rowId of staleSyncRowIdsToRemove) {
+      await scope.cartDiscounts.removeById(rowId);
+    }
+    if (staleIdsToDelete.size > 0) {
+      await deleteICartAutomaticDiscounts(admin, Array.from(staleIdsToDelete));
+    }
+  }
+
+  for (const tmpl of activeTemplates) {
     await scope.cartTemplates.update(tmpl.id, { lastSyncedAt: new Date() });
   }
 
@@ -330,6 +558,48 @@ export async function syncICartToStorefront(
     ...(warnings.length > 0 ? { warning: warnings[0] } : {}),
     syncedDiscounts,
   };
+}
+
+export async function ensureUnifiedDiscountSynced(
+  admin: AdminGraphqlClient,
+  scope: ShopScope,
+  shopShopifyGid?: string | null,
+): Promise<{ migrated: boolean; warning?: string }> {
+  const activeTemplates = await scope.cartTemplates.listActive();
+  if (!activeTemplates.length) return { migrated: false };
+
+  let needsSync = false;
+  let hasUnifiedRow = false;
+  const activeTiers: ProgressTierSpec[] = [];
+
+  for (const tmpl of activeTemplates) {
+    for (const s of tmpl.discountSyncs) {
+      if (
+        s.widgetId === CARTZEN_APP_DISCOUNT_WIDGET_ID &&
+        s.tierId === CARTZEN_APP_DISCOUNT_TIER_ID &&
+        s.shopifyDiscountId
+      ) {
+        hasUnifiedRow = true;
+      } else {
+        needsSync = true;
+      }
+    }
+    for (const w of tmpl.widgets) {
+      if (!w.enabled || w.widgetType !== "PROGRESS_BAR") continue;
+      const cfg = (w.configJson ?? {}) as Partial<ProgressBarWidgetConfig>;
+      if (Array.isArray(cfg.tiers)) activeTiers.push(...cfg.tiers);
+    }
+  }
+
+  const { discountClasses } = buildFunctionConfigFromTiers(activeTiers);
+  if (discountClasses.length > 0 && !hasUnifiedRow) {
+    needsSync = true;
+  }
+
+  if (!needsSync) return { migrated: false };
+
+  const res = await syncICartToStorefront(admin, scope, shopShopifyGid ?? undefined);
+  return { migrated: true, ...(res.warning ? { warning: res.warning } : {}) };
 }
 
 export async function setTemplatesStickyEnabled(

@@ -1,0 +1,112 @@
+{
+  "payload": {
+    "export": "cart-lines-discounts-generate-run",
+    "target": "cart.lines.discounts.generate.run",
+    "input": {
+      "presentmentCurrencyRate": "1.0",
+      "discount": {
+        "discountClasses": ["PRODUCT", "ORDER"],
+        "metafield": {
+          "jsonValue": {
+            "gifts": [
+              {
+                "id": "tier-gift",
+                "title": "Free Gift",
+                "thresholdType": "CART_TOTAL",
+                "thresholdCents": 10000,
+                "giftVariantId": "gid://shopify/ProductVariant/999",
+                "giftProductId": "gid://shopify/Product/888"
+              }
+            ],
+            "orderDiscounts": [
+              {
+                "id": "tier-10",
+                "title": "10% Off",
+                "thresholdType": "CART_TOTAL",
+                "thresholdCents": 10000,
+                "valueType": "PERCENTAGE",
+                "value": 10
+              }
+            ],
+            "freeShippings": []
+          }
+        }
+      },
+      "cart": {
+        "lines": [
+          {
+            "id": "gid://shopify/CartLine/paid-same-variant",
+            "quantity": 2,
+            "attribute": null,
+            "cost": { "subtotalAmount": { "amount": "120.00" } },
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "id": "gid://shopify/ProductVariant/999",
+              "product": { "id": "gid://shopify/Product/888" }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/gift-line",
+            "quantity": 2,
+            "attribute": { "value": "true" },
+            "cost": { "subtotalAmount": { "amount": "120.00" } },
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "id": "gid://shopify/ProductVariant/999",
+              "product": { "id": "gid://shopify/Product/888" }
+            }
+          }
+        ]
+      }
+    },
+    "output": {
+      "operations": [
+        {
+          "productDiscountsAdd": {
+            "candidates": [
+              {
+                "message": "Free Gift",
+                "targets": [
+                  {
+                    "cartLine": {
+                      "id": "gid://shopify/CartLine/gift-line",
+                      "quantity": 1
+                    }
+                  }
+                ],
+                "value": {
+                  "percentage": {
+                    "value": 100
+                  }
+                }
+              }
+            ],
+            "selectionStrategy": "ALL"
+          }
+        },
+        {
+          "orderDiscountsAdd": {
+            "candidates": [
+              {
+                "message": "10% Off",
+                "targets": [
+                  {
+                    "orderSubtotal": {
+                      "excludedCartLineIds": ["gid://shopify/CartLine/gift-line"]
+                    }
+                  }
+                ],
+                "value": {
+                  "percentage": {
+                    "value": 10
+                  }
+                }
+              }
+            ],
+            "selectionStrategy": "FIRST"
+          }
+        }
+      ]
+    }
+  }
+}

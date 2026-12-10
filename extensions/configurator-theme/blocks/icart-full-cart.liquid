@@ -5,10 +5,12 @@
   data-heading-override="{{ block.settings.heading_override | escape }}"
 >
   {% if icart_config != blank %}
+    {% capture icart_locale %}{{ localization.language.iso_code | default: request.locale.iso_code }}{% if localization.country.iso_code != blank %}-{{ localization.country.iso_code }}{% endif %}{% endcapture %}
     <script type="application/json" data-icart-section-data="true">
       {
         "shopCurrency": {{ shop.currency | json }},
-        "cartCurrency": {{ cart.currency.iso_code | default: shop.currency | json }},
+        "cartCurrency": {{ cart.currency.iso_code | default: localization.country.currency.iso_code | default: shop.currency | json }},
+        "locale": {{ icart_locale | strip | json }},
         "probeConverted": {{ 100000 | money_without_currency | json }},
         "moneyFormat": {{ shop.money_format | json }},
         "cartUrl": {{ routes.cart_url | json }},
@@ -25,6 +27,7 @@
   {% endif %}
   <script src="{{ 'icart-shared.js' | asset_url }}" defer></script>
   <script src="{{ 'icart-widgets.js' | asset_url }}" defer></script>
+  <script src="{{ 'icart-core.js' | asset_url }}" defer></script>
 </div>
 
 {% schema %}
@@ -33,7 +36,7 @@
   "target": "section",
   "templates": ["cart"],
   "stylesheet": "icart-storefront.css",
-  "javascript": "icart-storefront.js",
+  "javascript": "icart-guard.js",
   "settings": [
     {
       "type": "text",

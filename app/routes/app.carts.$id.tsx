@@ -31,6 +31,7 @@ import {
 } from "../modules/icart/shared";
 import {
   deleteICartAutomaticDiscounts,
+  ensureUnifiedDiscountSynced,
   setTemplatesStickyEnabled,
   syncICartToStorefront,
 } from "../modules/icart/sync-icart.server";
@@ -61,8 +62,15 @@ async function clearTemplateShopifyDiscounts(
 }
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { admin, scope } = await requireShop(request);
+  const { admin, shop, scope } = await requireShop(request);
   const templateId = params.id ?? "";
+  let syncWarning: string | null = null;
+  try {
+    const migration = await ensureUnifiedDiscountSynced(admin, scope, shop.shopifyGid ?? null);
+    syncWarning = migration.warning ?? null;
+  } catch {
+    // Non-fatal: manual Save changes can still re-trigger sync
+  }
   const [template, allTemplates] = await Promise.all([
     scope.cartTemplates.find(templateId),
     scope.cartTemplates.list(),
@@ -94,6 +102,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     storeProducts,
     currencyCode: shopCurr.currencyCode,
     productsError: productsResult.error,
+    syncWarning,
     canCustomCss: entitlements.can("feature.custom_css"),
     triggeredDiscounts: icartMeta.triggeredDiscounts,
   };
@@ -129,8 +138,17 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     await scope.cartTemplates.update(templateId, {
       designJson: parsed.data as unknown as Record<string, unknown>,
     });
-    if (existing.status === "ACTIVE") await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return { ok: true, message: "Cart design settings saved." };
+    const sync =
+      existing.status === "ACTIVE"
+        ? await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null)
+        : null;
+    return {
+      ok: sync ? sync.ok : true,
+      warning: sync?.warning ?? null,
+      message: sync?.warning
+        ? `Cart design settings saved (${sync.warning}).`
+        : "Cart design settings saved.",
+    };
   }
 
   if (intent === "toggle-sticky") {
@@ -217,8 +235,18 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       enabled: parsed.data.enabled,
       configJson: parsed.data.configJson,
     });
-    if (existing.status === "ACTIVE") await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return { ok: true, selectedWidgetId: widgetId, message: `Saved ${parsed.data.title}.` };
+    const sync =
+      existing.status === "ACTIVE"
+        ? await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null)
+        : null;
+    return {
+      ok: sync ? sync.ok : true,
+      warning: sync?.warning ?? null,
+      selectedWidgetId: widgetId,
+      message: sync?.warning
+        ? `Saved ${parsed.data.title} (${sync.warning}).`
+        : `Saved ${parsed.data.title}.`,
+    };
   }
 
   if (intent === "remove-widget") {
@@ -297,7 +325,7 @@ const SIDEBAR_GROUPS: Array<{ title?: string; items: SidebarItem[] }> = [
 ];
 
 export default function VisualCartEditorPage() {
-  const { template, allTemplates, storeProducts, currencyCode, productsError, canCustomCss, triggeredDiscounts } =
+  const { template, allTemplates, storeProducts, currencyCode, productsError, syncWarning, canCustomCss, triggeredDiscounts } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -396,6 +424,9 @@ export default function VisualCartEditorPage() {
           <s-banner tone="critical" heading={actionData.error} />
         ) : null}
         {productsError ? <s-banner tone="warning" heading={`Catalog notice: ${productsError}`} /> : null}
+        {syncWarning && !(actionData && "warning" in actionData && actionData.warning) ? (
+          <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
+        ) : null}
 
         <div className="upcart-editor-shell">
           <div className="upcart-topbar">

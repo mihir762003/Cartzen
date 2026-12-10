@@ -1,0 +1,32 @@
+query CartInput {
+  cart {
+    lines {
+      id
+      quantity
+      attribute(key: "_icart_gift") {
+        value
+      }
+      cost {
+        subtotalAmount {
+          amount
+        }
+      }
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          id
+          product {
+            id
+          }
+        }
+      }
+    }
+  }
+  presentmentCurrencyRate
+  discount {
+    discountClasses
+    metafield(key: "function-configuration") {
+      jsonValue
+    }
+  }
+}
