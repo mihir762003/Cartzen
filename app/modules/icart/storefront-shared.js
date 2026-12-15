@@ -118,15 +118,13 @@
   const evalProgress = (b, cart, pb) => {
     const tiers = (pb.tiers || []).slice().sort((a, b2) => (a.thresholdValue || 0) - (b2.thresholdValue || 0));
     const fx = fxRate(b, cart);
-    if (!tiers.length) return { tiers: [], unlocked: [], pct: 100, msg: "", disc: 0, addG: [], remG: [], fx };
-    let paidSub = 0, giftSub = 0, origPaidSub = 0, qty = 0;
+    if (!tiers.length) return { tiers: [], unlocked: [], pct: 100, msg: "", disc: 0, discItems: [], addG: [], remG: [], fx };
+    let paidSub = 0, origPaidSub = 0, qty = 0;
     for (const it of cart.items || []) {
       const q = Number(it.quantity || 0);
       const lineFin = Number(it.final_line_price ?? (Number(it.price || 0) * q));
       const lineOrig = Number(it.original_line_price ?? (Number(it.price || 0) * q));
-      if (it.properties?._icart_gift === "true" || it.properties?._icart_gift === true) {
-        giftSub += lineFin;
-      } else {
+      if (!(it.properties?._icart_gift === "true" || it.properties?._icart_gift === true)) {
         paidSub += lineFin;
         origPaidSub += lineOrig;
         qty += q;
@@ -135,24 +133,50 @@
     const sub =
       pb.calculationMode === "SUBTOTAL_BEFORE_DISCOUNT"
         ? origPaidSub
-        : cart.total_price != null
-          ? Math.max(0, Number(cart.total_price) - giftSub)
-          : paidSub;
+        : paidSub;
     const threshOf = (t) => (t.thresholdType === "QUANTITY" ? Number(t.thresholdValue || 0) : Math.round(Number(t.thresholdValue || 0) * fx));
     const unlocked = [], addG = [], remG = [];
-    let next = null;
-    for (const t of tiers) {
+    let next = null, firstLockedIdx = -1;
+    for (let i = 0; i < tiers.length; i++) {
+      const t = tiers[i];
       const val = t.thresholdType === "QUANTITY" ? qty : sub, target = threshOf(t);
       const gId = t.rewardType === "FREE_GIFT" && pb.autoAddFreeGift !== false && t.giftVariantId ? gid(t.giftVariantId) : "";
       if (val >= target) { unlocked.push(t); if (gId && !addG.includes(gId)) addG.push(gId); }
-      else { if (!next) next = t; if (gId && !remG.includes(gId)) remG.push(gId); }
+      else { if (!next) { next = t; firstLockedIdx = i; } if (gId && !remG.includes(gId)) remG.push(gId); }
     }
-    const last = tiers[tiers.length - 1], metric = last.thresholdType === "QUANTITY" ? qty : sub;
-    const pct = Math.min(100, Math.round((metric / Math.max(1, threshOf(last))) * 100));
+    const nCnt = tiers.length;
+    let pct = 100;
+    if (firstLockedIdx !== -1) {
+      const ct = tiers[firstLockedIdx];
+      const cMet = ct.thresholdType === "QUANTITY" ? qty : sub;
+      const cTgt = threshOf(ct);
+      const pPos = firstLockedIdx === 0 ? 0 : ((firstLockedIdx - 1 + 0.5) / nCnt) * 100;
+      const cPos = ((firstLockedIdx + 0.5) / nCnt) * 100;
+      let ratio = 0;
+      if (firstLockedIdx === 0) {
+        ratio = cTgt > 0 ? Math.max(0, Math.min(1, cMet / cTgt)) : 0;
+      } else {
+        const pt = tiers[firstLockedIdx - 1];
+        if (pt.thresholdType === ct.thresholdType) {
+          const pTgt = threshOf(pt), span = cTgt - pTgt;
+          ratio = span > 0 ? Math.max(0, Math.min(1, (cMet - pTgt) / span)) : 0;
+        } else {
+          ratio = cTgt > 0 ? Math.max(0, Math.min(1, cMet / cTgt)) : 0;
+        }
+      }
+      pct = Math.round((pPos + ratio * (cPos - pPos)) * 100) / 100;
+    }
     let disc = 0;
+    const discItems = [];
     for (const t of unlocked) {
-      if (t.rewardType === "PERCENTAGE" && t.discountValue > 0) disc = Math.max(disc, Math.round((sub * Math.min(95, t.discountValue)) / 100));
-      else if (t.rewardType === "FIXED_AMOUNT" && t.discountValue > 0) disc = Math.max(disc, Math.min(sub, Math.round(t.discountValue * fx)));
+      let raw = 0;
+      if (t.rewardType === "PERCENTAGE" && t.discountValue > 0) raw = Math.round((sub * Math.min(95, t.discountValue)) / 100);
+      else if (t.rewardType === "FIXED_AMOUNT" && t.discountValue > 0) raw = Math.round(t.discountValue * fx);
+      const amt = Math.max(0, Math.min(sub - disc, raw));
+      if (amt > 0) {
+        disc += amt;
+        discItems.push({ id: t.id, title: t.title || (t.rewardType === "PERCENTAGE" ? `${t.discountValue}% Off` : "Discount"), amount: amt });
+      }
     }
     let msg = "";
     if (next) {
@@ -162,7 +186,7 @@
       const tmplMsg = next.titleBeforeAchieving ? next.titleBeforeAchieving.replace(/\{AMOUNT\}/gi, amtOnly) : "";
       msg = tmplMsg || (unlocked.length ? `🎉 Unlocked ${unlocked[unlocked.length - 1].title}. Add ${remStr} for ${next.title}.` : `Add ${remStr} to unlock ${next.title}`);
     } else msg = pb.completionText || `🎉 Unlocked: ${unlocked.map((t) => t.title).join(" + ")}`;
-    return { tiers, unlocked, pct, msg, disc, addG, remG, fx };
+    return { tiers, unlocked, pct, msg, disc, discItems, addG, remG, fx };
   };
 
   const renderBubble = (ov, cart, isOpen) => {
@@ -191,7 +215,8 @@
     ok: svg('<path d="M20 6 9 17l-5-5"/>', 12),
     tag: svg('<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>', 12),
     sh: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
-    lk: '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M7 11V7a5 5 0 0 1 10 0v4"/><rect x="4" y="11" width="16" height="10" rx="2.5" fill="currentColor"/><circle cx="12" cy="15.3" r="1.4" fill="var(--icart-btn-bg,#111827)"/><rect x="11.3" y="15.3" width="1.4" height="2.7" rx="0.6" fill="var(--icart-btn-bg,#111827)"/></svg>',
+    lk: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    sp: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4M22 5h-4"/></svg>',
     bg: svg('<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>', 15),
     cart: svg('<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>', 22),
     truck: svg('<rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>', 14),
@@ -207,7 +232,7 @@
     const showCnt = hasCount || c.showItemCount !== false;
     const xBtn = !isFull ? btn("ic-x", `data-icart-close="1" aria-label="Close" style="background:${esc(c.closeBgColor || "#ffffff")};color:${esc(c.closeIconColor || "#4b5563")}"`, ICO.x) : "";
     const ctr = c.alignment === "center", tag = c.headingElement === "h2" || c.headingElement === "h4" ? c.headingElement : "h3";
-    const tEl = c.titleMode === "logo" && c.brandLogoUrl ? `<img src="${esc(c.brandLogoUrl)}" alt="${esc(baseTxt)}" style="max-height:28px;object-fit:contain"/>` : `<${tag} class="ic-hd" style="${ctr ? "flex:1;justify-content:center" : ""}"><span class="ic-hd-ic">${ICO.bg}</span><span>${esc(baseTxt)}</span>${showCnt ? `<span class="ic-hd-cnt">(${esc(qStr)})</span>` : ""}<span class="ic-spin" aria-hidden="true"></span></${tag}>`;
+    const tEl = c.titleMode === "logo" && c.brandLogoUrl ? `<img src="${esc(c.brandLogoUrl)}" alt="${esc(baseTxt)}" style="max-height:28px;object-fit:contain"/>` : `<${tag} class="ic-hd" style="${ctr ? "flex:1;justify-content:center" : ""}"><span class="ic-hd-ic">${ICO.bg}</span><span>${esc(baseTxt)}</span>${showCnt ? `<span class="ic-hd-cnt is-pill">${esc(qStr)}</span>` : ""}<span class="ic-spin" aria-hidden="true"></span></${tag}>`;
     const hPad = c.height === "slim" ? "10px 16px" : "13px 16px", hBdr = c.bottomBorder === "none" ? "border-bottom:0;" : "";
     const hBg = c.headerBgColor ? `background:${esc(c.headerBgColor)};` : "";
     return `<div class="icart-w-header" style="${hBdr}${hBg}"><div class="icart-w-header-top" style="padding:${hPad}">${c.closeButtonLocation === "left" ? xBtn : ""}${tEl}${c.closeButtonLocation !== "left" ? xBtn : ""}</div>${c.announcementText ? `<div class="ic-ann">${esc(c.announcementText)}</div>` : ""}</div>`;

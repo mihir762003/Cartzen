@@ -212,10 +212,11 @@ export function shopScope(db: PrismaClient, shopId: string) {
         isDefault?: boolean;
       }) => {
         return db.$transaction(async (tx) => {
-          if (data.status === "ACTIVE" || data.isDefault) {
+          const makeActive = data.status === "ACTIVE" || Boolean(data.isDefault);
+          if (makeActive) {
             await tx.cartTemplate.updateMany({
-              where: { shopId, cartMode: data.cartMode },
-              data: { isDefault: false },
+              where: { shopId },
+              data: { isDefault: false, status: "DRAFT" },
             });
           }
           const created = await tx.cartTemplate.create({
@@ -223,8 +224,8 @@ export function shopScope(db: PrismaClient, shopId: string) {
               shopId,
               name: data.name,
               cartMode: data.cartMode,
-              status: data.status ?? "DRAFT",
-              isDefault: data.isDefault ?? false,
+              status: makeActive ? "ACTIVE" : (data.status ?? "DRAFT"),
+              isDefault: makeActive,
               designJson: DEFAULT_CART_DESIGN as unknown as Prisma.InputJsonValue,
             },
           });
@@ -268,17 +269,26 @@ export function shopScope(db: PrismaClient, shopId: string) {
           });
           if (!existing) return null;
 
-          const targetMode = data.cartMode ?? existing.cartMode;
-          if (data.status === "ACTIVE" || data.isDefault) {
+          const makeActive = data.status === "ACTIVE" || Boolean(data.isDefault);
+          if (makeActive) {
             await tx.cartTemplate.updateMany({
-              where: { shopId, cartMode: targetMode, NOT: { id: existing.id } },
+              where: { shopId, NOT: { id: existing.id } },
               data: { isDefault: false, status: "DRAFT" },
             });
           }
 
+          const nextData = {
+            ...data,
+            ...(makeActive
+              ? { status: "ACTIVE" as CartStatus, isDefault: data.isDefault ?? true }
+              : data.status === "DRAFT"
+                ? { isDefault: false }
+                : {}),
+          };
+
           return tx.cartTemplate.update({
             where: { id: existing.id },
-            data: data as Prisma.CartTemplateUpdateInput,
+            data: nextData as Prisma.CartTemplateUpdateInput,
           });
         });
       },

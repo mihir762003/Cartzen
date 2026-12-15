@@ -71,39 +71,61 @@ export function isRuleUnlocked(rule, metrics, fxRate) {
   return metrics.paidSubtotalCents >= thresholdCents;
 }
 
-export function selectBestOrderDiscount(orderDiscounts, metrics, fxRate) {
-  if (metrics.paidLines.length === 0 || metrics.paidSubtotalMajor <= 0) {
+export function buildStackedOrderDiscount(orderDiscounts, metrics, fxRate) {
+  if (metrics.paidLines.length === 0 || metrics.paidSubtotalCents <= 0) {
     return null;
   }
 
-  let best = null;
-  let bestSavingsMajor = 0;
+  let totalSavingsCents = 0;
+  const applied = [];
 
   for (const rule of orderDiscounts) {
     if (!isRuleUnlocked(rule, metrics, fxRate)) continue;
 
-    let savingsMajor = 0;
+    let rawCents = 0;
     if (rule.valueType === "PERCENTAGE") {
       const pct = Math.min(95, Math.max(0, Number(rule.value || 0)));
       if (pct <= 0) continue;
-      savingsMajor = (metrics.paidSubtotalMajor * pct) / 100;
+      rawCents = Math.round((metrics.paidSubtotalCents * pct) / 100);
     } else if (rule.valueType === "FIXED_AMOUNT") {
-      const amountMajor = (Math.max(0, Number(rule.value || 0)) / 100) * fxRate;
-      if (amountMajor <= 0) continue;
-      savingsMajor = Math.min(metrics.paidSubtotalMajor, amountMajor);
+      rawCents = Math.round(Math.max(0, Number(rule.value || 0)) * fxRate);
     }
 
-    if (savingsMajor > bestSavingsMajor) {
-      bestSavingsMajor = savingsMajor;
-      best = {
-        ...rule,
-        presentmentAmountMajor: Number(savingsMajor.toFixed(2)),
-      };
+    const appliedCents = Math.max(
+      0,
+      Math.min(metrics.paidSubtotalCents - totalSavingsCents, rawCents),
+    );
+    if (appliedCents > 0) {
+      totalSavingsCents += appliedCents;
+      applied.push({ rule, appliedCents });
     }
   }
 
-  return best;
+  if (applied.length === 0 || totalSavingsCents <= 0) {
+    return null;
+  }
+
+  if (applied.length === 1 && applied[0].rule.valueType === "PERCENTAGE") {
+    return {
+      ...applied[0].rule,
+      presentmentAmountMajor: Number((totalSavingsCents / 100).toFixed(2)),
+    };
+  }
+
+  const combinedTitle = applied
+    .map((entry) => entry.rule.title)
+    .filter(Boolean)
+    .join(" + ");
+
+  return {
+    id: applied.map((entry) => entry.rule.id).filter(Boolean).join("+"),
+    title: combinedTitle || "Cartzen Discount",
+    valueType: "FIXED_AMOUNT",
+    presentmentAmountMajor: Number((totalSavingsCents / 100).toFixed(2)),
+  };
 }
+
+export const selectBestOrderDiscount = buildStackedOrderDiscount;
 
 export function matchesGiftRule(line, rule) {
   const merchandise = line?.merchandise;

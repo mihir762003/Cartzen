@@ -2675,3 +2675,363 @@ input[type="color"].icart-input {
   color: #005bd3;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
+
+/* ---------- Shopify-Style Product & Variant Picker Modal ---------- */
+.icart-picker-modal {
+  width: min(620px, 100%);
+  max-height: 84vh;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+}
+
+.icart-picker-head {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #ffffff;
+}
+
+.icart-picker-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.icart-picker-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.icart-picker-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.icart-picker-close:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.icart-picker-search-wrap {
+  position: relative;
+}
+
+.icart-picker-search-ico {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #6b7280;
+  pointer-events: none;
+}
+
+.icart-picker-search {
+  padding-left: 32px !important;
+  font-size: 13px !important;
+}
+
+.icart-picker-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  background: #ffffff;
+}
+
+.icart-picker-empty {
+  padding: 36px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.icart-picker-group {
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.icart-picker-group:last-child {
+  border-bottom: 0;
+}
+
+.icart-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  transition: background 0.12s ease;
+}
+
+.icart-picker-row:hover {
+  background: #f9fafb;
+}
+
+.icart-picker-row.is-selected {
+  background: #f0fdf4;
+}
+
+.icart-picker-row.is-disabled,
+.icart-picker-vrow.is-disabled {
+  opacity: 0.55;
+}
+
+.icart-picker-check-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.icart-picker-checkbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  accent-color: #111827;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.icart-picker-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  flex-shrink: 0;
+}
+
+.icart-picker-vthumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  flex-shrink: 0;
+}
+
+.icart-picker-placeholder {
+  border-radius: 7px;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  color: #9ca3af;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.icart-picker-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.icart-picker-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.3;
+}
+
+.icart-picker-meta {
+  font-size: 11.5px;
+  color: #6b7280;
+  margin-top: 1px;
+}
+
+.icart-picker-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.icart-picker-price {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1f2937;
+  white-space: nowrap;
+}
+
+.icart-picker-chevron {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.icart-picker-chevron:hover {
+  background: #e5e7eb;
+  color: #111827;
+}
+
+.icart-picker-variants {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+}
+
+.icart-picker-vrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px 8px 42px;
+  border-top: 1px solid #f3f4f6;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.icart-picker-vrow:hover {
+  background: #f9fafb;
+}
+
+.icart-picker-vrow.is-selected {
+  background: #ecfdf5;
+}
+
+.icart-picker-vleft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.icart-picker-vname {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1f2937;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icart-picker-soldout {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #b91c1c;
+  background: #fee2e2;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.icart-picker-foot {
+  padding: 11px 16px;
+  border-top: 1px solid #e5e7eb;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.icart-picker-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.icart-picker-foot-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 1px solid #e5e7eb;
+  flex-shrink: 0;
+}
+
+.icart-picker-foot-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.icart-picker-foot-muted {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.icart-picker-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.icart-picker-btn-close {
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #111827;
+  border-radius: 8px;
+  padding: 6px 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.icart-picker-btn-close:hover {
+  background: #f9fafb;
+}
+
+.icart-picker-btn-save {
+  border: 0;
+  background: #1f2937;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 6px 15px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.icart-picker-btn-save:hover {
+  background: #111827;
+}
+
+.icart-gift-selected-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.icart-gift-selected-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}

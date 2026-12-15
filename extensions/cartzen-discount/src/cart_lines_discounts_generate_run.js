@@ -4,12 +4,12 @@ import {
   ProductDiscountSelectionStrategy,
 } from '../generated/api';
 import {
+  buildStackedOrderDiscount,
   isRuleUnlocked,
   matchesGiftRule,
   parseDiscountConfig,
   parseFxRate,
   partitionCartLines,
-  selectBestOrderDiscount,
 } from './discount-eval';
 
 /**
@@ -82,19 +82,19 @@ export function cartLinesDiscountsGenerateRun(input) {
   }
 
   if (hasOrderClass && config.orderDiscounts.length > 0) {
-    const bestOrder = selectBestOrderDiscount(config.orderDiscounts, metrics, fxRate);
-    if (bestOrder) {
+    const stackedOrder = buildStackedOrderDiscount(config.orderDiscounts, metrics, fxRate);
+    if (stackedOrder) {
       const excludedCartLineIds = metrics.giftLines.map((line) => line.id);
       const value =
-        bestOrder.valueType === 'PERCENTAGE'
-          ? { percentage: { value: Math.min(95, Math.max(0, Number(bestOrder.value))) } }
-          : { fixedAmount: { amount: bestOrder.presentmentAmountMajor.toFixed(2) } };
+        stackedOrder.valueType === 'PERCENTAGE'
+          ? { percentage: { value: Math.min(95, Math.max(0, Number(stackedOrder.value))) } }
+          : { fixedAmount: { amount: stackedOrder.presentmentAmountMajor.toFixed(2) } };
 
       operations.push({
         orderDiscountsAdd: {
           candidates: [
             {
-              message: bestOrder.title || 'Cartzen Discount',
+              message: stackedOrder.title || 'Cartzen Discount',
               targets: [
                 {
                   orderSubtotal: {

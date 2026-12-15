@@ -49,7 +49,33 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(res.freeGiftVariantIdsToRemove).toEqual([
       "gid://shopify/ProductVariant/888",
     ]);
-    expect(res.progressPercent).toBe(17);
+    expect(res.progressPercent).toBeCloseTo(8.33, 2);
+  });
+
+  it("aligns bar width with multi-milestone node centers without overshooting incomplete tiers", () => {
+    // 3 tiers ($50, $100, $150) sit at 16.67%, 50%, 83.33%
+    expect(evaluateProgressBar(4500, 1, pbConfig).progressPercent).toBeLessThan(16.67);
+    expect(evaluateProgressBar(5000, 1, pbConfig).progressPercent).toBeCloseTo(16.67, 2);
+    expect(evaluateProgressBar(7500, 1, pbConfig).progressPercent).toBeCloseTo(33.33, 2);
+    expect(evaluateProgressBar(9500, 2, pbConfig).progressPercent).toBeLessThan(50);
+    expect(evaluateProgressBar(10000, 2, pbConfig).progressPercent).toBeCloseTo(50, 2);
+    expect(evaluateProgressBar(12500, 2, pbConfig).progressPercent).toBeCloseTo(66.67, 2);
+    expect(evaluateProgressBar(14500, 2, pbConfig).progressPercent).toBeLessThan(83.33);
+    expect(evaluateProgressBar(15000, 3, pbConfig).progressPercent).toBe(100);
+
+    // Uneven thresholds ($50, $400, $500) must also never overshoot tier 3 (83.33%) at $450
+    const unevenCfg: ProgressBarWidgetConfig = {
+      ...pbConfig,
+      tiers: [
+        { ...pbConfig.tiers[0], thresholdValue: 5000 },
+        { ...pbConfig.tiers[1], thresholdValue: 40000 },
+        { ...pbConfig.tiers[2], thresholdValue: 50000 },
+      ],
+    };
+    const at450 = evaluateProgressBar(45000, 3, unevenCfg);
+    expect(at450.unlockedTiers).toHaveLength(2);
+    expect(at450.progressPercent).toBeCloseTo(66.67, 2);
+    expect(at450.progressPercent).toBeLessThan(83.33);
   });
 
   it("unlocks percentage tier and auto-adds free gift once highest tier is crossed", () => {
@@ -188,7 +214,7 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     const inr4000 = evaluateProgressBar(400000, 1, shippingOnly, 85, "INR");
     expect(inr4000.unlockedTiers).toHaveLength(0);
     expect(inr4000.nextTier?.id).toBe("t-ship-100");
-    expect(inr4000.progressPercent).toBe(47);
+    expect(inr4000.progressPercent).toBeCloseTo(23.53, 2);
     expect(inr4000.statusMessage).toContain("4,500.00");
 
     // 9,000 INR = 900,000 paise >= 850,000 paise -> unlocked!
@@ -218,7 +244,7 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
 
     const gbpBelow = evaluateProgressBar(6000, 1, freeShipConfig, 1, "GBP");
     expect(gbpBelow.unlockedTiers).toHaveLength(0);
-    expect(gbpBelow.progressPercent).toBe(60);
+    expect(gbpBelow.progressPercent).toBe(30);
     expect(gbpBelow.statusMessage).toContain("£40.00");
     expect(gbpBelow.statusMessage).not.toContain("$");
     expect(gbpBelow.statusMessage).not.toContain("more more");
@@ -280,7 +306,7 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     const inrCart = { currency: "INR", total_price: 30000, items: [{ variant_id: 1, final_line_price: 30000, quantity: 1 }] };
     const inrEv = H.evalProgress(inrBoot, inrCart, pb);
     expect(inrEv.fx).toBe(1);
-    expect(inrEv.pct).toBe(60);
+    expect(inrEv.pct).toBe(30);
     expect(inrEv.msg).toBe("Add ₹200.00 more to unlock Free Shipping");
 
     // Multi-currency EUR store with EU comma-decimal probeConverted ("920,00" for 1000.00 base)
@@ -527,6 +553,7 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
       id: "",
       className: "",
       classList: makeClassList(),
+      style: {} as Record<string, string>,
       attributes: new Map<string, string>(),
       children: [] as unknown[],
       textContent: "",
@@ -609,13 +636,27 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     themeDrawerInstance.open();
     expect(themeDrawerOpenCount).toBe(0);
 
+    // Non-cart menu-drawer must NEVER be blocked or trigger Cartzen
+    let menuDrawerOpenCount = 0;
+    class ThemeMenuDrawer {
+      tagName = "MENU-DRAWER";
+      open() { menuDrawerOpenCount += 1; }
+    }
+    (sandbox.customElements as { define: (n: string, c: unknown) => void }).define("menu-drawer", ThemeMenuDrawer);
+    new ThemeMenuDrawer().open();
+    expect(menuDrawerOpenCount).toBe(1);
+
     // 2. Load shared, widgets, and core — recreates #icart-root & #icart-sticky-bubble even if absent
     vm.runInNewContext(sharedCode, sandbox);
     vm.runInNewContext(widgetsCode, sandbox);
     vm.runInNewContext(coreCode, sandbox);
 
     expect(docEl.classList.contains("icart-active")).toBe(true);
-    expect(elements.get("icart-root")).toBeDefined();
+    const rootEl = elements.get("icart-root") as { hidden?: boolean; style?: Record<string, string>; classList?: { contains: (c: string) => boolean } } | undefined;
+    expect(rootEl).toBeDefined();
+    expect(rootEl?.hidden).toBe(true);
+    expect(rootEl?.style?.display).toBe("none");
+    expect(rootEl?.classList?.contains("is-open")).toBe(false);
     expect(elements.get("icart-sticky-bubble")).toBeDefined();
 
     // 3. Simulate disabling app cart (or removing overlay template) & pageshow/section reload
@@ -649,5 +690,811 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     );
     expect(embedLiquid).not.toContain("{{ item.variant_id | json }}:");
     expect(embedLiquid).toContain("{{ icart_vid | json }}:");
+  });
+
+  it("syncs theme header cart badge when transitioning 0 -> 1, clearing cart -> 0, and re-adding 0 -> 1", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const guardCode = fs.readFileSync(
+      path.resolve(process.cwd(), "app/modules/icart/storefront-guard.js"),
+      "utf8",
+    );
+
+    const makeClassList = (initial: string[] = []) => {
+      const set = new Set<string>(initial);
+      return {
+        add: (c: string) => set.add(c),
+        remove: (...cs: string[]) => cs.forEach((c) => set.delete(c)),
+        toggle: (c: string, force?: boolean) => {
+          if (force === undefined) {
+            if (set.has(c)) { set.delete(c); return false; }
+            set.add(c); return true;
+          }
+          if (force) set.add(c); else set.delete(c);
+          return force;
+        },
+        contains: (c: string) => set.has(c),
+      };
+    };
+
+    type MockNode = {
+      tagName: string;
+      id: string;
+      className: string;
+      classList: ReturnType<typeof makeClassList>;
+      hidden: boolean;
+      style: Record<string, string>;
+      dataset: Record<string, string>;
+      attributes: Map<string, string>;
+      children: MockNode[];
+      textContent: string;
+      setAttribute: (k: string, v: string) => void;
+      hasAttribute: (k: string) => boolean;
+      removeAttribute: (k: string) => void;
+      appendChild: (c: MockNode) => MockNode;
+      querySelector: (sel: string) => MockNode | null;
+      querySelectorAll: (sel: string) => MockNode[];
+      matches: (sel: string) => boolean;
+      closest: () => null;
+    };
+
+    const makeNode = (tag: string, id = "", cls = ""): MockNode => {
+      const node: MockNode = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: cls,
+        classList: makeClassList(cls ? cls.split(/\s+/) : []),
+        hidden: false,
+        style: {},
+        dataset: {},
+        attributes: new Map<string, string>(),
+        children: [],
+        textContent: "",
+        setAttribute(k, v) { this.attributes.set(k, v); if (k === "id") this.id = v; if (k === "hidden") this.hidden = true; },
+        hasAttribute(k) { return k === "hidden" ? this.hidden : this.attributes.has(k); },
+        removeAttribute(k) { this.attributes.delete(k); if (k === "hidden") this.hidden = false; },
+        appendChild(c) { this.children.push(c); return c; },
+        querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+        querySelectorAll(sel) {
+          const out: MockNode[] = [];
+          const walk = (n: MockNode) => {
+            for (const ch of n.children) {
+              if (ch.matches(sel)) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        matches(sel) {
+          const parts = sel.split(",");
+          return parts.some((raw) => {
+            const s = raw.trim();
+            if (s === ".cart-count-bubble") return this.classList.contains("cart-count-bubble") || this.className.includes("cart-count-bubble");
+            if (s === 'span[aria-hidden="true"]') return this.tagName === "SPAN" && this.attributes.get("aria-hidden") === "true";
+            if (s === ".visually-hidden") return this.classList.contains("visually-hidden") || this.className.includes("visually-hidden");
+            return false;
+          });
+        },
+        closest: () => null,
+      };
+      return node;
+    };
+
+    // Dawn theme starts with empty cart: #cart-icon-bubble exists with NO .cart-count-bubble child!
+    const rootDoc = makeNode("html");
+    const dawnIcon = makeNode("a", "cart-icon-bubble", "header__icon header__icon--cart");
+    rootDoc.appendChild(dawnIcon);
+
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: {
+        documentElement: rootDoc,
+        body: rootDoc,
+        head: makeNode("head"),
+        getElementById: (id: string) => (id === "cart-icon-bubble" ? dawnIcon : null),
+        querySelectorAll: (sel: string) => rootDoc.querySelectorAll(sel),
+        createElement: (tag: string) => makeNode(tag),
+        dispatchEvent: () => true,
+      },
+      CustomEvent: class { constructor(public type: string, public detail?: unknown) {} },
+      DOMParser: class {},
+      Element: class {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(guardCode, sandbox);
+
+    const G = (sandbox.window as Record<string, unknown>).__icartG as {
+      syncCount: (cart: { item_count: number }, boot: unknown) => void;
+    };
+
+    // 0 -> 1: creates .cart-count-bubble synchronously with "1"
+    G.syncCount({ item_count: 1 }, {});
+    const bub = dawnIcon.querySelector(".cart-count-bubble");
+    expect(bub).not.toBeNull();
+    expect(bub?.querySelector('span[aria-hidden="true"]')?.textContent).toBe("1");
+    expect(bub?.style.display).toBe("");
+
+    // 1 -> 3: updates badge text to "3"
+    G.syncCount({ item_count: 3 }, {});
+    expect(bub?.querySelector('span[aria-hidden="true"]')?.textContent).toBe("3");
+
+    // Clear cart -> 0: hides badge cleanly
+    G.syncCount({ item_count: 0 }, {});
+    expect(bub?.style.display).toBe("none");
+    expect(bub?.hidden).toBe(true);
+
+    // Clear ke baad first time add -> 1: shows badge with "1" again!
+    G.syncCount({ item_count: 1 }, {});
+    expect(bub?.style.display).toBe("");
+    expect(bub?.hidden).toBe(false);
+    expect(bub?.querySelector('span[aria-hidden="true"]')?.textContent).toBe("1");
+  });
+
+  it("syncs header cart counts across SVG-wrapped badges, hidden parents, OS 2.0 header sections, and fallback pills", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const guardCode = fs.readFileSync(
+      path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-guard.js"),
+      "utf8",
+    );
+
+    const makeClassList = (initial: string[] = []) => {
+      const set = new Set<string>(initial);
+      return {
+        add: (...cs: string[]) => cs.forEach((c) => set.add(c)),
+        remove: (...cs: string[]) => cs.forEach((c) => set.delete(c)),
+        toggle: (c: string, force?: boolean) => {
+          if (force === undefined) {
+            if (set.has(c)) { set.delete(c); return false; }
+            set.add(c); return true;
+          }
+          if (force) set.add(c); else set.delete(c);
+          return force;
+        },
+        contains: (c: string) => set.has(c),
+      };
+    };
+
+    type MockEl = {
+      tagName: string;
+      id: string;
+      className: string;
+      classList: ReturnType<typeof makeClassList>;
+      hidden: boolean;
+      style: Record<string, string>;
+      attributes: Map<string, string>;
+      children: MockEl[];
+      parentElement: MockEl | null;
+      textContent: string;
+      _innerHtml: string;
+      innerHTML: string;
+      setAttribute: (k: string, v: string) => void;
+      getAttribute: (k: string) => string | null;
+      hasAttribute: (k: string) => boolean;
+      removeAttribute: (k: string) => void;
+      appendChild: (c: MockEl) => MockEl;
+      remove: () => void;
+      querySelector: (sel: string) => MockEl | null;
+      querySelectorAll: (sel: string) => MockEl[];
+      matches: (sel: string) => boolean;
+      closest: (sel: string) => MockEl | null;
+      contains: (other: MockEl) => boolean;
+    };
+
+    const matchOne = (el: MockEl, raw: string): boolean => {
+      const s = raw.trim();
+      if (!s) return false;
+      if (s === "svg") return el.tagName === "SVG";
+      if (s === "header") return el.tagName === "HEADER";
+      if (s === "nav") return el.tagName === "NAV";
+      if (s === "body") return el.tagName === "BODY";
+      if (s === "html") return el.tagName === "HTML";
+      if (s === "*") return true;
+      if (s.startsWith("#")) return el.id === s.slice(1);
+      if (s.startsWith(".")) return el.classList.contains(s.slice(1));
+      if (s === "[data-cart-count]") return el.hasAttribute("data-cart-count");
+      if (s === "[ref='cartBubble']" || s === '[ref="cartBubble"]') return el.getAttribute("ref") === "cartBubble";
+      if (s === "[ref='cartBubbleCount']" || s === '[ref="cartBubbleCount"]') return el.getAttribute("ref") === "cartBubbleCount";
+      if (s === '[id^="shopify-section-"]') return el.id.startsWith("shopify-section-");
+      if (s === '[class*="site-header" i]') return el.className.toLowerCase().includes("site-header");
+      if (s === '[class*="header-actions" i]') return el.className.toLowerCase().includes("header-actions");
+      if (s === 'a[href*="/cart"]' || s === 'a[href$="/cart"]') return el.tagName === "A" && (el.getAttribute("href") || "").includes("/cart");
+      if (s === 'header a[href*="/cart"]') return matchOne(el, 'a[href*="/cart"]') && Boolean(el.closest("header"));
+      if (s === "span,b,strong,em,i,small") return el.tagName === "SPAN";
+      return el.tagName.toLowerCase() === s.toLowerCase();
+    };
+
+    const makeEl = (tag: string, attrs: Record<string, string> = {}, text = ""): MockEl => {
+      const cls = attrs.class || "";
+      let clsStr = cls;
+      const el: MockEl = {
+        tagName: tag.toUpperCase(),
+        id: attrs.id || "",
+        get className() { return clsStr; },
+        set className(v: string) { clsStr = v; this.classList = makeClassList(v ? v.split(/\s+/) : []); },
+        classList: makeClassList(cls ? cls.split(/\s+/) : []),
+        hidden: "hidden" in attrs,
+        style: {},
+        attributes: new Map(Object.entries(attrs)),
+        children: [],
+        parentElement: null,
+        textContent: text,
+        _innerHtml: "",
+        get innerHTML() { return this._innerHtml; },
+        set innerHTML(v: string) { this._innerHtml = v; },
+        setAttribute(k, v) {
+          this.attributes.set(k, v);
+          if (k === "id") this.id = v;
+          if (k === "class") { this.className = v; this.classList = makeClassList(v ? v.split(/\s+/) : []); }
+          if (k === "hidden") this.hidden = true;
+        },
+        getAttribute(k) { return this.attributes.get(k) ?? null; },
+        hasAttribute(k) { return k === "hidden" ? this.hidden : this.attributes.has(k); },
+        removeAttribute(k) { this.attributes.delete(k); if (k === "hidden") this.hidden = false; },
+        appendChild(c) { c.parentElement = this; this.children.push(c); return c; },
+        remove() {
+          if (this.parentElement) {
+            this.parentElement.children = this.parentElement.children.filter((x) => x !== this);
+            this.parentElement = null;
+          }
+        },
+        querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+        querySelectorAll(sel) {
+          const parts = sel.split(",");
+          const out: MockEl[] = [];
+          const walk = (n: MockEl) => {
+            for (const ch of n.children) {
+              if (parts.some((p) => matchOne(ch, p))) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        matches(sel) { return sel.split(",").some((p) => matchOne(this, p)); },
+        closest(sel) {
+          let cur: MockEl | null = el;
+          while (cur) {
+            if (cur.matches(sel)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        contains(other) {
+          let cur: MockEl | null = other;
+          while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+          return false;
+        },
+      };
+      return el;
+    };
+
+    // Case 1: Theme with <svg> + hidden wrapper span + .cart-count inside <header><a href="/cart">
+    const docRoot = makeEl("html");
+    const hdr = makeEl("header");
+    const link = makeEl("a", { href: "/cart", "data-cart-count": "0" });
+    link.appendChild(makeEl("svg"));
+    const wrap = makeEl("span", { class: "badge-wrap hide" });
+    const cnt = makeEl("span", { class: "cart-count" }, "0");
+    wrap.appendChild(cnt);
+    link.appendChild(wrap);
+    hdr.appendChild(link);
+    docRoot.appendChild(hdr);
+
+    // Case 2: OS 2.0/3.0 theme section missing count badge at 0 items until ?sections= returns it
+    const secWrap = makeEl("div", { id: "shopify-section-sections--999__header" });
+    const secHdr = makeEl("header");
+    const secLink = makeEl("a", { href: "/cart", class: "site-header__cart" });
+    secLink.appendChild(makeEl("svg"));
+    secHdr.appendChild(secLink);
+    secWrap.appendChild(secHdr);
+    docRoot.appendChild(secWrap);
+
+    const fetchedUrls: string[] = [];
+    const mockFetch = async (url: string) => {
+      fetchedUrls.push(url);
+      return {
+        ok: true,
+        json: async () => ({
+          "sections--999__header": '<a href="/cart" class="site-header__cart has-items"><svg></svg><span class="custom-badge">1</span></a>',
+        }),
+      };
+    };
+
+    class MockDOMParser {
+      parseFromString(html: string) {
+        const body = makeEl("body");
+        const a = makeEl("a", { href: "/cart", class: "site-header__cart has-items" });
+        a.appendChild(makeEl("svg"));
+        a.appendChild(makeEl("span", { class: "custom-badge" }, "1"));
+        a._innerHtml = '<svg></svg><span class="custom-badge">1</span>';
+        if (html.includes("custom-badge")) body.appendChild(a);
+        return { body, getElementById: () => null };
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: {
+        documentElement: docRoot,
+        body: docRoot,
+        head: makeEl("head"),
+        getElementById: (id: string) => docRoot.querySelector(`#${id}`),
+        querySelectorAll: (sel: string) => docRoot.querySelectorAll(sel),
+        createElement: (tag: string) => makeEl(tag),
+        dispatchEvent: () => true,
+      },
+      CustomEvent: class { constructor(public type: string, public detail?: unknown) {} },
+      DOMParser: MockDOMParser,
+      Element: class {},
+      getComputedStyle: () => ({ position: "static" }),
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(guardCode, sandbox);
+
+    const G = (sandbox.window as Record<string, unknown>).__icartG as {
+      syncCount: (cart: { item_count: number }, boot: unknown, doFetch?: typeof mockFetch) => void;
+    };
+
+    // Initial load at 0
+    G.syncCount({ item_count: 0 }, { cartUrl: "/cart" }, mockFetch);
+    expect(cnt.textContent).toBe("0");
+
+    // 0 -> 1: SVG-wrapped .cart-count updates AND hidden .badge-wrap unhides AND ?sections= syncs section header
+    G.syncCount({ item_count: 1 }, { cartUrl: "/cart" }, mockFetch);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(cnt.textContent).toBe("1");
+    expect(link.getAttribute("data-cart-count")).toBe("1");
+    expect(wrap.classList.contains("hide")).toBe(false);
+    expect(fetchedUrls.some((u) => u.includes("sections=sections--999__header"))).toBe(true);
+    expect(secLink.innerHTML).toContain("custom-badge");
+    expect(secLink.classList.contains("has-items")).toBe(true);
+
+    // Clear cart -> 0 restores .hide on .badge-wrap
+    G.syncCount({ item_count: 0 }, { cartUrl: "/cart" }, mockFetch);
+    expect(wrap.classList.contains("hide")).toBe(true);
+
+    // Case 3: Site-header div (no <header> tag), button[data-action="open-cart"], and parenthesized count "(0)"
+    const siteHdr = makeEl("div", { class: "site-header" });
+    const openBtn = makeEl("button", { "data-action": "open-cart", "data-cart-count": "0" });
+    const parenCount = makeEl("span", { class: "cart-badge" }, "(0)");
+    openBtn.appendChild(parenCount);
+    siteHdr.appendChild(openBtn);
+    docRoot.appendChild(siteHdr);
+
+    G.syncCount({ item_count: 3 }, { cartUrl: "/cart" }, mockFetch);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(openBtn.getAttribute("data-cart-count")).toBe("3");
+    expect(parenCount.textContent).toBe("(3)");
+
+    // Case 4: Horizon theme where <cart-drawer-component class="cart-drawer"> wraps BOTH header <cart-icon> AND <dialog>
+    const hHdr = makeEl("header");
+    const cdComp = makeEl("cart-drawer-component", { class: "cart-drawer" });
+    const cdBtn = makeEl("button", { class: "header-actions__cart-icon" });
+    const cIcon = makeEl("cart-icon", { class: "header-actions__cart-icon" });
+    const hBub = makeEl("div", { ref: "cartBubble", class: "cart-bubble visually-hidden" });
+    const hCnt = makeEl("span", { ref: "cartBubbleCount", class: "cart-bubble__text-count" }, "");
+    hBub.appendChild(hCnt);
+    cIcon.appendChild(hBub);
+    cdBtn.appendChild(cIcon);
+    cdComp.appendChild(cdBtn);
+    const cdDialog = makeEl("dialog", { class: "cart-drawer__dialog" });
+    const drawerInnerCount = makeEl("span", { class: "cart-count" }, "99");
+    cdDialog.appendChild(drawerInnerCount);
+    cdComp.appendChild(cdDialog);
+    hHdr.appendChild(cdComp);
+    docRoot.appendChild(hHdr);
+
+    // Case 5: Prestige/Impact theme where <cart-count class="header__cart-count count-bubble opacity-0">0</cart-count>
+    const pCount = makeEl("cart-count", { class: "header__cart-count count-bubble opacity-0" }, "0");
+    hHdr.appendChild(pCount);
+
+    G.syncCount({ item_count: 2 }, { cartUrl: "/cart" }, mockFetch);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hCnt.textContent).toBe("2");
+    expect(hBub.classList.contains("visually-hidden")).toBe(false);
+    expect(cIcon.classList.contains("header-actions__cart-icon--has-cart")).toBe(true);
+    // Element inside <dialog> must NOT be overwritten
+    expect(drawerInnerCount.textContent).toBe("99");
+    // Prestige/Impact opacity-0 removed on 0 -> 2
+    expect(pCount.textContent).toBe("2");
+    expect(pCount.classList.contains("opacity-0")).toBe(false);
+
+    // Clearing back to 0 restores opacity-0 and hides Horizon bubble
+    G.syncCount({ item_count: 0 }, { cartUrl: "/cart" }, mockFetch);
+    expect(pCount.classList.contains("opacity-0")).toBe(true);
+    expect(hBub.classList.contains("visually-hidden")).toBe(true);
+
+    // Case 6: Impact-style nested <div class="header__cart-count"><cart-count class="count-bubble"><span>20</span></cart-count></div> updating 20 -> 16 on minus
+    const impLink = makeEl("a", { href: "/cart", "aria-controls": "cart-drawer" });
+    const impWrap = makeEl("div", { class: "header__cart-count" });
+    const impCc = makeEl("cart-count", { class: "count-bubble" });
+    const impSpan = makeEl("span", { "aria-hidden": "true" }, "20");
+    impCc.appendChild(impSpan);
+    impWrap.appendChild(impCc);
+    impLink.appendChild(impWrap);
+    hHdr.appendChild(impLink);
+
+    G.syncCount({ item_count: 20 }, { cartUrl: "/cart" }, mockFetch);
+    expect(impSpan.textContent).toBe("20");
+    G.syncCount({ item_count: 16 }, { cartUrl: "/cart" }, mockFetch);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(impSpan.textContent).toBe("16");
+
+    // Case 7: Turbo/Flex <a href="#cart" class="mini_cart"><span class="cart_count">20</span></a> + Warehouse .site-header-cart--count + Archetype empty dot .cart-link__bubble
+    const turboLink = makeEl("a", { href: "#cart", class: "mini_cart" });
+    const turboCnt = makeEl("span", { class: "cart_count" }, "20");
+    turboLink.appendChild(turboCnt);
+    const whCnt = makeEl("span", { class: "site-header-cart--count" }, "20");
+    const archDot = makeEl("span", { class: "cart-link__bubble" }, "");
+    hHdr.appendChild(turboLink);
+    hHdr.appendChild(whCnt);
+    hHdr.appendChild(archDot);
+
+    G.syncCount({ item_count: 5 }, { cartUrl: "/cart" }, mockFetch);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(turboCnt.textContent).toBe("5");
+    expect(whCnt.textContent).toBe("5");
+    expect(archDot.classList.contains("cart-link__bubble--visible")).toBe(true);
+    expect(archDot.textContent).toBe("");
+  });
+
+  it("enforces at most one active cart configuration in shopScope across modes", async () => {
+    const { shopScope } = await import("../../app/modules/tenancy/shop-scope.server");
+    let seq = 0;
+    const rows: Array<Record<string, unknown>> = [];
+    const tx = {
+      cartTemplate: {
+        findFirst: async ({ where }: { where: Record<string, unknown> }) =>
+          rows.find((r) => r.id === where.id && r.shopId === where.shopId) ?? null,
+        updateMany: async ({
+          where,
+          data,
+        }: {
+          where: { shopId: string; NOT?: { id?: string } };
+          data: Record<string, unknown>;
+        }) => {
+          let count = 0;
+          for (const r of rows) {
+            if (r.shopId === where.shopId && (!where.NOT?.id || r.id !== where.NOT.id)) {
+              Object.assign(r, data);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+        create: async ({ data }: { data: Record<string, unknown> }) => {
+          const row = { id: `tmpl-${++seq}`, ...data };
+          rows.push(row);
+          return row;
+        },
+        update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          const row = rows.find((r) => r.id === where.id)!;
+          Object.assign(row, data);
+          return row;
+        },
+      },
+      cartWidget: {
+        create: async ({ data }: { data: Record<string, unknown> }) => ({ id: `w-${++seq}`, ...data }),
+      },
+    };
+    const fakeDb = {
+      $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+      cartTemplate: {
+        ...tx.cartTemplate,
+        findMany: async ({ where }: { where: Record<string, unknown> }) =>
+          rows.filter((r) => r.shopId === where.shopId && (!where.status || r.status === where.status)),
+      },
+    };
+
+    const scope = shopScope(fakeDb as unknown as Parameters<typeof shopScope>[0], "shop-1");
+    const first = (await scope.cartTemplates.create({
+      name: "First Drawer",
+      cartMode: "SLIDE_DRAWER",
+      status: "ACTIVE",
+      isDefault: true,
+    })) as { id: string; status: string };
+    const second = (await scope.cartTemplates.create({
+      name: "Second Popup",
+      cartMode: "POPUP_CART",
+      status: "ACTIVE",
+    })) as { id: string; status: string };
+
+    expect(rows.find((r) => r.id === first.id)?.status).toBe("DRAFT");
+    expect(rows.find((r) => r.id === second.id)?.status).toBe("ACTIVE");
+
+    const third = (await scope.cartTemplates.create({
+      name: "Third Full Cart",
+      cartMode: "FULL_CART",
+      status: "DRAFT",
+    })) as { id: string; status: string };
+    expect(rows.find((r) => r.id === second.id)?.status).toBe("ACTIVE");
+    expect(rows.find((r) => r.id === third.id)?.status).toBe("DRAFT");
+
+    await scope.cartTemplates.update(third.id, { status: "ACTIVE" });
+    expect(rows.filter((r) => r.status === "ACTIVE").map((r) => r.id)).toEqual([third.id]);
+    expect(rows.find((r) => r.id === second.id)?.status).toBe("DRAFT");
+  });
+
+  it("storefront evalProgress aligns bar fill pct with multi-milestone positions", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const code = fs.readFileSync(
+      path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"),
+      "utf8",
+    );
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-US" }, getElementById: () => null },
+      navigator: { language: "en-US" },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(code, sandbox);
+
+    const evalProgress = (
+      sandbox.__icartH as {
+        evalProgress: (
+          b: Record<string, unknown>,
+          cart: Record<string, unknown>,
+          pb: Record<string, unknown>,
+        ) => { pct: number; unlocked: unknown[] };
+      }
+    ).evalProgress;
+
+    const boot = { shopCurrency: "USD", cartCurrency: "USD" };
+    const pb = {
+      tiers: [
+        { id: "t1", title: "Free Shipping", rewardType: "FREE_SHIPPING", thresholdType: "SUBTOTAL", thresholdValue: 10000 },
+        { id: "t2", title: "10% Off", rewardType: "PERCENTAGE", thresholdType: "SUBTOTAL", thresholdValue: 15000, discountValue: 10 },
+        { id: "t3", title: "Free Gift", rewardType: "FREE_GIFT", thresholdType: "SUBTOTAL", thresholdValue: 20000 },
+      ],
+    };
+    const cartAt = (totalPrice: number) => ({
+      total_price: totalPrice,
+      items: [{ quantity: 1, final_line_price: totalPrice, original_line_price: totalPrice, price: totalPrice }],
+    });
+
+    // At $90 (tier 1 = $100 not unlocked), must stay before tier 1 node center (16.67%)
+    const at90 = evalProgress(boot, cartAt(9000), pb);
+    expect(at90.unlocked).toHaveLength(0);
+    expect(at90.pct).toBe(15);
+    expect(at90.pct).toBeLessThan(16.67);
+
+    // At $100 (tier 1 unlocked), lands on tier 1 node center (16.67%)
+    const at100 = evalProgress(boot, cartAt(10000), pb);
+    expect(at100.unlocked).toHaveLength(1);
+    expect(at100.pct).toBeCloseTo(16.67, 2);
+
+    // At $175 (halfway between tier 2 $150 and tier 3 $200), lands halfway between 50% and 83.33% = 66.67%
+    const at175 = evalProgress(boot, cartAt(17500), pb);
+    expect(at175.unlocked).toHaveLength(2);
+    expect(at175.pct).toBeCloseTo(66.67, 2);
+    expect(at175.pct).toBeLessThan(83.33);
+
+    // At $200 (all 3 unlocked), fills to 100%
+    const at200 = evalProgress(boot, cartAt(20000), pb);
+    expect(at200.unlocked).toHaveLength(3);
+    expect(at200.pct).toBe(100);
+  });
+
+  it("stacks multiple unlocked discount milestones (percentage + fixed) in engine, drawer, and storefront renderer", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const pbCfg: ProgressBarWidgetConfig = {
+      barColor: "#008060",
+      trackColor: "#e5e7eb",
+      autoAddFreeGift: false,
+      tiers: [
+        { id: "t-pct", title: "10% Off", rewardType: "PERCENTAGE", thresholdType: "SUBTOTAL", thresholdValue: 10000, discountValue: 10 },
+        { id: "t-fix", title: "$15 Off", rewardType: "FIXED_AMOUNT", thresholdType: "SUBTOTAL", thresholdValue: 15000, discountValue: 1500 },
+      ],
+    };
+
+    // At $120: only tier 1 (10% = $12) applies
+    const tier1Only = evaluateProgressBar(12000, 1, pbCfg, 1, "USD");
+    expect(tier1Only.discountCents).toBe(1200);
+    expect(tier1Only.discountBreakdown).toEqual([{ id: "t-pct", title: "10% Off", amountCents: 1200 }]);
+
+    // At $200: BOTH 10% ($20) AND $15 fixed ($15) apply -> $35 total
+    const both = evaluateProgressBar(20000, 2, pbCfg, 1, "USD");
+    expect(both.discountCents).toBe(3500);
+    expect(both.discountBreakdown).toEqual([
+      { id: "t-pct", title: "10% Off", amountCents: 2000 },
+      { id: "t-fix", title: "$15 Off", amountCents: 1500 },
+    ]);
+
+    // Storefront runtime (icart-shared.js + icart-widgets.js) also stacks and renders both discounts
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const widgetsCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-widgets.js"), "utf8");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-US" } },
+      navigator: { language: "en-US" },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    vm.runInNewContext(widgetsCode, sandbox);
+
+    const H = (sandbox.window as Record<string, unknown>).__icartH as {
+      moneyFmt: (b: unknown, c: number, cart?: unknown) => string;
+      evalProgress: (b: unknown, cart: unknown, pb: unknown) => { disc: number; discItems: Array<{ id: string; title: string; amount: number }> };
+    };
+    const renderHtml = (sandbox.window as Record<string, unknown>).__icartRenderHtml as (t: unknown, f: boolean, s: unknown) => string;
+    const boot = { shopCurrency: "USD", cartCurrency: "USD", moneyFormat: "${{amount}}", locale: "en-US" };
+    const cart = {
+      currency: "USD",
+      original_total_price: 20000,
+      total_price: 20000,
+      total_discount: 0,
+      items: [{ key: "k1", variant_id: 1, product_title: "Jacket", price: 10000, original_line_price: 20000, final_line_price: 20000, quantity: 2 }],
+    };
+    const pbEv = H.evalProgress(boot, cart, pbCfg);
+    expect(pbEv.disc).toBe(3500);
+    expect(pbEv.discItems).toHaveLength(2);
+
+    const html = renderHtml(
+      {
+        design: { enableSubtotalLine: true },
+        widgets: [
+          { id: "w-items", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-co", widgetType: "CHECKOUT_BUTTON", enabled: true, position: 2, config: {} },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: false },
+    );
+    expect(html).toContain("10% Off");
+    expect(html).toContain("-$20.00");
+    expect(html).toContain("$15 Off");
+    expect(html).toContain("-$15.00");
+    expect(html).toContain("$165.00");
+  });
+
+  it("renders the Figma empty cart design with pill count, illustration, Shop Now CTA, and CART PERKS footer", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const widgetsCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-widgets.js"), "utf8");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-IN" } },
+      navigator: { language: "en-IN" },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    vm.runInNewContext(widgetsCode, sandbox);
+
+    const H = (sandbox.window as Record<string, unknown>).__icartH as {
+      moneyFmt: (b: unknown, c: number, cart?: unknown) => string;
+      evalProgress: (b: unknown, cart: unknown, pb: unknown) => unknown;
+    };
+    const renderHtml = (sandbox.window as Record<string, unknown>).__icartRenderHtml as (t: unknown, f: boolean, s: unknown) => string;
+    const boot = { shopCurrency: "INR", cartCurrency: "INR", moneyFormat: "₹{{amount}}", locale: "en-IN" };
+    const cart = { currency: "INR", items: [], item_count: 0, total_price: 0 };
+    const pbCfg = {
+      tiers: [
+        { id: "t-ship", title: "Free shipping", rewardType: "FREE_SHIPPING", thresholdType: "SUBTOTAL", thresholdValue: 939787, discountValue: 0 },
+        { id: "t-gift", title: "Free product", rewardType: "FREE_GIFT", thresholdType: "SUBTOTAL", thresholdValue: 1879575, discountValue: 0 },
+      ],
+    };
+    const pbEv = H.evalProgress(boot, cart, pbCfg);
+    const html = renderHtml(
+      {
+        design: { enableSubtotalLine: true },
+        widgets: [
+          { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Cart", showItemCount: true } },
+          { id: "w-pb", widgetType: "PROGRESS_BAR", enabled: true, position: 1, config: pbCfg },
+          { id: "w-items", widgetType: "CART_ITEMS", enabled: true, position: 2, config: { emptyCartText: "Your cart is currently empty.", emptyCartCta: "Continue shopping" } },
+          { id: "w-up", widgetType: "PRODUCT_UPSELL", enabled: false, position: 3, config: { emptyHeaderText: "Add your favourite items to your cart.", shopNowText: "Shop Now" } },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: false },
+    );
+
+    expect(html).toContain('class="ic-hd-cnt is-pill">0</span>');
+    expect(html).toContain('class="ic-emp-art"');
+    expect(html).toContain(">Your cart is empty</h4>");
+    expect(html).toContain(">Add your favourite items to your cart.</p>");
+    expect(html).toContain(">Shop Now</span>");
+    expect(html).toContain("CART PERKS</div>");
+    expect(html).toContain('class="ic-perk"');
+    expect(html).toContain("Free shipping");
+    expect(html).toContain("Free product");
+    expect(html).toContain("₹9,397.87+");
+    expect(html).toContain("₹18,795.75+");
+  });
+
+  it("renders populated Figma drawer design (cards, discount accordion, You May Also Like, subtotal footer) while preserving progress bar", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const widgetsCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-widgets.js"), "utf8");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-US" } },
+      navigator: { language: "en-US" },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    vm.runInNewContext(widgetsCode, sandbox);
+
+    const H = (sandbox.window as Record<string, unknown>).__icartH as {
+      moneyFmt: (b: unknown, c: number, cart?: unknown) => string;
+      evalProgress: (b: unknown, cart: unknown, pb: unknown) => unknown;
+    };
+    const renderHtml = (sandbox.window as Record<string, unknown>).__icartRenderHtml as (t: unknown, f: boolean, s: unknown) => string;
+    const boot = { shopCurrency: "USD", cartCurrency: "USD", moneyFormat: "${{amount}}", locale: "en-US" };
+    const cart = {
+      currency: "USD",
+      item_count: 2,
+      total_price: 9574,
+      original_total_price: 9574,
+      items: [
+        { key: "k1", product_id: 1, variant_id: 11, product_title: "Everyday Sneakers", variant_title: "Cloud White / UK 8", price: 6915, original_line_price: 6915, final_line_price: 6915, quantity: 1 },
+        { key: "k2", product_id: 2, variant_id: 22, product_title: "Transit Crossbody", variant_title: "Slate Blue / One Size", price: 2659, original_line_price: 2659, final_line_price: 2659, quantity: 1 },
+      ],
+    };
+    const pbCfg = {
+      tiers: [
+        { id: "t1", title: "Free Shipping", rewardType: "FREE_SHIPPING", thresholdType: "SUBTOTAL", thresholdValue: 10000, discountValue: 0 },
+        { id: "t2", title: "Free Gift", rewardType: "FREE_GIFT", thresholdType: "SUBTOTAL", thresholdValue: 20000, discountValue: 0 },
+      ],
+    };
+    const pbEv = H.evalProgress(boot, cart, pbCfg);
+    const html = renderHtml(
+      {
+        design: { enableSubtotalLine: true },
+        widgets: [
+          { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Cart", showItemCount: true } },
+          { id: "w-pb", widgetType: "PROGRESS_BAR", enabled: true, position: 1, config: pbCfg },
+          { id: "w-items", widgetType: "CART_ITEMS", enabled: true, position: 2, config: {} },
+          {
+            id: "w-up",
+            widgetType: "PRODUCT_UPSELL",
+            enabled: true,
+            position: 3,
+            config: {
+              heading: "Complete the look",
+              layout: "carousel",
+              products: [
+                { shopifyProductId: "gid://shopify/Product/10", title: "Ribbed Crew Socks", priceCents: 637, variants: [{ id: "gid://shopify/ProductVariant/101", title: "Default Title", priceCents: 637, availableForSale: true }] },
+                { shopifyProductId: "gid://shopify/Product/11", title: "Everyday Cap", priceCents: 957, variants: [{ id: "gid://shopify/ProductVariant/102", title: "Default Title", priceCents: 957, availableForSale: true }] },
+              ],
+            },
+          },
+          { id: "w-disc", widgetType: "DISCOUNT_BOX", enabled: true, position: 4, config: { applyButtonText: "Apply" } },
+          { id: "w-co", widgetType: "CHECKOUT_BUTTON", enabled: true, position: 5, config: {} },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+
+    expect(html).toContain('class="ic-hd-cnt is-pill">2</span>');
+    expect(html).toContain('class="ic-pb"');
+    expect(html).toContain("<span>IN YOUR CART</span>");
+    expect(html).toContain(">2 items</span>");
+    expect(html).toContain('class="ic-up is-open"');
+    expect(html).toContain(">You May Also Like</h4>");
+    expect(html).toContain("Ribbed Crew Socks");
+    expect(html).toContain("Everyday Cap");
+    expect(html).toContain("<span>Add a discount code</span>");
+    expect(html).toContain('class="ic-st-lbl">Subtotal</span>');
+    expect(html).toContain("Shipping and taxes calculated at checkout.");
+    expect(html).toContain(">$95.74</span>");
+    expect(html).toContain(">Checkout</span>");
+    expect(html).toContain(">Continue Shopping</span>");
   });
 });

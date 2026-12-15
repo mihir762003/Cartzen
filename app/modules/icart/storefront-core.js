@@ -5,7 +5,7 @@
   }
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", terms: false, sel: {}, cmp: {}, hnd: {}, tick: null, upIdx: 0, upTicks: 0, upOpen: false, lastUserIntentAt: 0, perfObs: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: false, terms: false, sel: {}, cmp: {}, hnd: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: true, lastUserIntentAt: 0, unloading: false, perfObs: false };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
@@ -41,6 +41,10 @@
       root.id = "icart-root";
       root.className = "icart-root";
       root.setAttribute("aria-hidden", S.open ? "false" : "true");
+      if (!S.open) {
+        root.hidden = true;
+        root.style.display = "none";
+      }
       document.body.appendChild(root);
     }
     if (!document.getElementById("icart-sticky-bubble")) {
@@ -159,6 +163,19 @@
     if (on || S.open) closeThemeDrawers();
   }
 
+  const forceCloseRoot = () => {
+    S.open = false;
+    window.clearTimeout(S.closeTimer);
+    document.documentElement.classList.remove("icart-drawer-open");
+    const root = document.getElementById("icart-root");
+    if (root) {
+      root.classList.remove("is-open", "is-closing");
+      root.setAttribute("aria-hidden", "true");
+      root.hidden = true;
+      root.style.display = "none";
+    }
+  };
+
   function renderAll() {
     if (!S.boot?.config || !window.__icartRenderHtml || !H()) return;
     const h = H(), ov = overlayTmpl(S.boot.config), fl = S.boot.config.fullCart || ov;
@@ -167,7 +184,7 @@
     const buildCtx = (tmpl) => {
       const cart = S.cart || { items: [], item_count: 0, total_price: 0 };
       const pbW = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
+      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
     };
     const root = ensureMount(Boolean(ov));
     if (root && ov) {
@@ -176,16 +193,45 @@
       let drw = root.querySelector(".icart-drawer");
       if (!drw) {
         root.className = "icart-root";
+        if (!S.open) {
+          root.hidden = true;
+          root.style.display = "none";
+        }
         root.innerHTML = '<div class="icart-backdrop" data-icart-close="true"></div><div class="icart-drawer" role="dialog" aria-label="Shopping Cart"></div>';
         drw = root.querySelector(".icart-drawer");
       }
-      drw.className = `icart-drawer${ov.cartMode === "POPUP_CART" ? " is-popup" : ""}${d.mMode === "compact" ? " is-mcompact" : ""}${S.busy > 0 ? " is-loading" : ""}`;
+      drw.className = `icart-drawer${ov.cartMode === "POPUP_CART" ? " is-popup" : ""}${d.mMode === "compact" ? " is-mcompact" : ""}${S.busy > 0 ? " is-loading" : ""}${!ctx.cart?.items?.length ? " is-empty" : ""}`;
       drw.setAttribute("style", h.vars(d));
       drw.innerHTML = window.__icartRenderHtml(ov, false, ctx);
       root.setAttribute("aria-hidden", S.open ? "false" : "true");
       document.documentElement.classList.toggle("icart-drawer-open", S.open);
-      if (S.open && !wasOpen) { void drw.offsetWidth; window.requestAnimationFrame(() => { if (S.open) root.classList.add("is-open"); }); }
-      else root.classList.toggle("is-open", S.open);
+      if (S.open) {
+        window.clearTimeout(S.closeTimer);
+        root.hidden = false;
+        root.style.display = "block";
+        root.classList.remove("is-closing");
+        if (!wasOpen) {
+          void drw.offsetWidth;
+          window.requestAnimationFrame(() => { if (S.open) root.classList.add("is-open"); });
+        } else {
+          root.classList.add("is-open");
+        }
+      } else if (wasOpen) {
+        root.classList.remove("is-open");
+        root.classList.add("is-closing");
+        window.clearTimeout(S.closeTimer);
+        S.closeTimer = window.setTimeout(() => {
+          if (!S.open) {
+            root.classList.remove("is-closing");
+            root.hidden = true;
+            root.style.display = "none";
+          }
+        }, 380);
+      } else {
+        root.classList.remove("is-open", "is-closing");
+        root.hidden = true;
+        root.style.display = "none";
+      }
       if (S.open) window.__icartParty?.(ctx.pbEv, drw);
     }
     if (ov) h.renderBubble(ov, S.cart, S.open);
@@ -193,7 +239,7 @@
     for (const m of document.querySelectorAll('[data-icart-full-cart="true"]')) {
       if (fl) {
         const ctx = buildCtx(fl);
-        m.innerHTML = `<div class="icart-full-surface${S.busy > 0 ? " is-loading" : ""}" style="${h.vars(h.designOf(fl))}">${window.__icartRenderHtml(fl, true, ctx)}</div>`;
+        m.innerHTML = `<div class="icart-full-surface${S.busy > 0 ? " is-loading" : ""}${!ctx.cart?.items?.length ? " is-empty" : ""}" style="${h.vars(h.designOf(fl))}">${window.__icartRenderHtml(fl, true, ctx)}</div>`;
         window.__icartParty?.(ctx.pbEv, m.querySelector(".icart-full-surface"));
       }
     }
@@ -217,7 +263,7 @@
     for (const vp of document.querySelectorAll("[data-icart-slider]")) {
       const cnt = Number(vp.getAttribute("data-icart-slider") || 0), trk = vp.querySelector(".ic-up-trk");
       if (cnt < 2 || !trk) continue;
-      const step = window.innerWidth <= 420 ? 100 : 45, wrap = next >= cnt && S.upIdx === cnt - 1;
+      const step = window.innerWidth <= 350 ? 100 : 50, wrap = next >= cnt && S.upIdx === cnt - 1;
       S.upIdx = ((next % cnt) + cnt) % cnt;
       S.upTicks = 0;
       trk.style.transition = "transform .35s ease";
@@ -231,12 +277,26 @@
     window.addEventListener("click", (ev) => {
       const path = ev.composedPath?.() || [], t = path.find((n) => n instanceof Element) || ev.target;
       if (!(t instanceof Element)) return;
-      if (!t.closest("#icart-root")) S.lastUserIntentAt = Date.now();
+      if (t.closest('button[name="add"],form[action*="/cart/add"] [type="submit"],[data-add-to-cart],[data-icart-add-variant],#icart-sticky-bubble') || t.closest(CART_TRIGGERS)) {
+        S.lastUserIntentAt = Date.now();
+      }
       if (t.closest("[data-icart-close]")) {
         ev.preventDefault(); S.open = false;
         document.documentElement.classList.remove("icart-drawer-open");
         const root = document.getElementById("icart-root");
-        if (root) { root.classList.remove("is-open"); root.setAttribute("aria-hidden", "true"); }
+        if (root) {
+          root.classList.remove("is-open");
+          root.classList.add("is-closing");
+          root.setAttribute("aria-hidden", "true");
+          window.clearTimeout(S.closeTimer);
+          S.closeTimer = window.setTimeout(() => {
+            if (!S.open) {
+              root.classList.remove("is-closing");
+              root.hidden = true;
+              root.style.display = "none";
+            }
+          }, 380);
+        }
         const ov = overlayTmpl(S.boot?.config);
         if (ov) H()?.renderBubble(ov, S.cart, false);
         return;
@@ -244,6 +304,8 @@
       if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); S.open = true; closeThemeDrawers(); renderAll(); void refresh(true); return; }
       const acc = t.closest("[data-icart-up-toggle]");
       if (acc) { ev.preventDefault(); S.upOpen = !S.upOpen; S.upTicks = 0; const box = acc.closest(".ic-up"); if (box) { box.classList.toggle("is-open", S.upOpen); acc.setAttribute("aria-expanded", String(S.upOpen)); } return; }
+      const dAcc = t.closest("[data-icart-disc-toggle]");
+      if (dAcc) { ev.preventDefault(); S.discOpen = !S.discOpen; const dBox = dAcc.closest(".icart-w-discount"); if (dBox) { dBox.classList.toggle("is-open", S.discOpen); dAcc.setAttribute("aria-expanded", String(S.discOpen)); if (S.discOpen) dBox.querySelector("[data-icart-discount-input]")?.focus(); } return; }
       const dt = t.closest("[data-icart-slide-to]");
       if (dt) { ev.preventDefault(); return moveSlider(Number(dt.getAttribute("data-icart-slide-to") || 0)); }
       const q = t.closest("[data-icart-qty]");
@@ -325,6 +387,7 @@
     });
 
     const onCartNetworkChange = (url) => {
+      if (S.unloading) return;
       if (!S.boot) reinit();
       if (!S.boot) return;
       const isAdd = url.includes("/cart/add");
@@ -347,6 +410,7 @@
     window.__icartOnNetEnd = () => setBusy(-1);
     window.__icartOnNet = onCartNetworkChange;
     window.__icartOnBlockedDrawer = () => {
+      if (S.unloading || document.visibilityState === "hidden") return;
       if (!S.boot) reinit();
       if (!isActive() || S.open) return;
       if (Date.now() - S.lastUserIntentAt > 2500) return;
@@ -428,15 +492,25 @@
       document.addEventListener(evName, onThemeCartEvent);
     }
 
+    const onPageHide = () => {
+      S.unloading = true;
+      S.refreshing = null;
+      S.pendingRefresh = false;
+      forceCloseRoot();
+    };
     const onNavRestore = (ev) => {
-      if (ev?.persisted) {
-        S.open = false;
-        document.documentElement.classList.remove("icart-drawer-open");
+      S.unloading = false;
+      if (ev?.persisted || ev?.type === "pageshow" || ev?.type === "popstate") {
+        S.refreshing = null;
+        S.pendingRefresh = false;
+        forceCloseRoot();
       }
       if (!reinit()) {
         syncActiveClass(null);
       }
     };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
     window.addEventListener("pageshow", onNavRestore);
     window.addEventListener("popstate", onNavRestore);
     window.addEventListener("pagereveal", onNavRestore);

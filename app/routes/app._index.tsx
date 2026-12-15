@@ -14,11 +14,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { CartzenLogo } from "../components/shared/CartzenLogo";
-import {
-  CART_MODE_LABELS,
-  formatMoneyCents,
-  type CartModeValue,
-} from "../modules/icart/shared";
+import { formatMoneyCents } from "../modules/icart/shared";
 import {
   ensureUnifiedDiscountSynced,
   syncICartToStorefront,
@@ -60,11 +56,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = String(formData.get("intent") ?? "");
 
   if (intent === "quick-create") {
-    const mode = String(formData.get("cartMode") ?? "SLIDE_DRAWER") as CartModeValue;
-    const label = CART_MODE_LABELS[mode] ?? "Slide Cart Drawer";
     const created = await scope.cartTemplates.create({
-      name: `Main ${label}`,
-      cartMode: mode,
+      name: "Main Slide Cart Drawer",
+      cartMode: "SLIDE_DRAWER",
       status: "ACTIVE",
       isDefault: true,
     });

@@ -20,6 +20,7 @@ import type { PreviewWidget } from "./CartLivePreview";
 import { ColorSwatchField } from "./ColorSwatchField";
 import { EditorIcon } from "./EditorIcons";
 import { PaymentIconBadge } from "./PaymentIconBadge";
+import { TierGiftPickerModal } from "./TierGiftPickerModal";
 
 export type EditorModuleKey =
   | "design"
@@ -524,13 +525,47 @@ export function WidgetInspectorPanel({
                   {activeTier.rewardType === "FREE_GIFT" ? (
                     <div className="icart-field">
                       <span>Gift Product</span>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "9px 12px" }}>
-                        <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#1f2937" }}>
-                          {activeTier.giftTitle || "No gift product chosen"}
-                        </span>
-                        <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(activeTierIdx)}>
-                          + Add product
-                        </button>
+                      <div className="icart-gift-selected-card">
+                        <div className="icart-gift-selected-info">
+                          {activeTier.giftImageUrl ? (
+                            <img
+                              src={activeTier.giftImageUrl}
+                              alt={activeTier.giftTitle || "Selected gift"}
+                              className="icart-picker-thumb"
+                            />
+                          ) : null}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#111827", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {activeTier.giftTitle || "No gift product chosen"}
+                            </div>
+                            {activeTier.giftVariantId ? (
+                              <div style={{ fontSize: "11px", color: "#6b7280" }}>
+                                Complimentary reward item
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                          {activeTier.giftVariantId ? (
+                            <button
+                              type="button"
+                              className="icart-icon-btn"
+                              onClick={() =>
+                                updateTier(activeTierIdx, {
+                                  giftProductId: null,
+                                  giftVariantId: null,
+                                  giftTitle: null,
+                                  giftImageUrl: null,
+                                })
+                              }
+                            >
+                              Remove
+                            </button>
+                          ) : null}
+                          <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(activeTierIdx)}>
+                            {activeTier.giftVariantId ? "Change product" : "+ Add product"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : null}
@@ -1062,11 +1097,11 @@ export function WidgetInspectorPanel({
           </label>
           <label className="icart-field">
             Empty Cart Message
-            <input type="text" name="emptyCartText" defaultValue={ci.emptyCartText ?? "Your cart is currently empty."} className="icart-input" />
+            <input type="text" name="emptyCartText" defaultValue={ci.emptyCartText ?? "Your cart is empty"} className="icart-input" />
           </label>
           <label className="icart-field">
             Empty Cart CTA Button
-            <input type="text" name="emptyCartCta" defaultValue={ci.emptyCartCta ?? "Continue shopping"} className="icart-input" />
+            <input type="text" name="emptyCartCta" defaultValue={ci.emptyCartCta ?? "Shop Now"} className="icart-input" />
           </label>
         </>
       );
@@ -1206,70 +1241,21 @@ export function WidgetInspectorPanel({
       ) : null}
 
       {giftPickerTierIdx !== null ? (
-        <div className="icart-modal-backdrop">
-          <div className="icart-modal">
-            <div className="icart-drawer-head" style={{ borderBottom: "1px solid #e5e7eb" }}>
-              <div className="icart-drawer-head-row">
-                <strong>Choose Free Gift Product</strong>
-                <button type="button" className="icart-icon-btn" onClick={() => setGiftPickerTierIdx(null)}>Close</button>
-              </div>
-              <input type="search" className="icart-input" placeholder="Search gift product..." value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} />
-            </div>
-            <div className="icart-modal-body">
-              {filteredCatalog.map((prod) => {
-                const pickedTier = tiers[giftPickerTierIdx];
-                return (
-                  <div key={prod.shopifyProductId} style={{ border: "1px solid #e5e7eb", borderRadius: "9px", padding: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                    <strong style={{ fontSize: "13px" }}>{prod.title}</strong>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                      {prod.variants.length > 0 ? (
-                        prod.variants.map((v) => {
-                          const isSelected = pickedTier?.giftVariantId === v.id;
-                          return (
-                            <button
-                              key={v.id}
-                              type="button"
-                              className="icart-icon-btn"
-                              style={isSelected ? { borderColor: "#008060", background: "#ecfdf5", color: "#065f46", fontWeight: 600 } : undefined}
-                              disabled={v.availableForSale === false}
-                              onClick={() => {
-                                updateTier(giftPickerTierIdx, {
-                                  giftProductId: prod.shopifyProductId,
-                                  giftVariantId: v.id,
-                                  giftTitle: v.title && v.title !== "Default Title" ? `${prod.title} (${v.title})` : prod.title,
-                                  giftImageUrl: v.imageUrl ?? prod.imageUrl,
-                                });
-                                setGiftPickerTierIdx(null);
-                              }}
-                            >
-                              {isSelected ? "✓ " : ""}Gift: {v.title} ({formatMoneyCents(v.priceCents, currencyCode)}){v.availableForSale === false ? " · Sold out" : ""}
-                            </button>
-                          );
-                        })
-                      ) : (
-                        <button
-                          type="button"
-                          className="icart-icon-btn"
-                          onClick={() => {
-                            updateTier(giftPickerTierIdx, {
-                              giftProductId: prod.shopifyProductId,
-                              giftVariantId: prod.shopifyProductId,
-                              giftTitle: prod.title,
-                              giftImageUrl: prod.imageUrl,
-                            });
-                            setGiftPickerTierIdx(null);
-                          }}
-                        >
-                          Gift: {prod.title} ({formatMoneyCents(prod.priceCents, currencyCode)})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        <TierGiftPickerModal
+          products={storeProducts}
+          currencyCode={currencyCode}
+          initialSelection={{
+            giftProductId: tiers[giftPickerTierIdx]?.giftProductId ?? null,
+            giftVariantId: tiers[giftPickerTierIdx]?.giftVariantId ?? null,
+            giftTitle: tiers[giftPickerTierIdx]?.giftTitle ?? null,
+            giftImageUrl: tiers[giftPickerTierIdx]?.giftImageUrl ?? null,
+          }}
+          onClose={() => setGiftPickerTierIdx(null)}
+          onSave={(selection) => {
+            updateTier(giftPickerTierIdx, selection);
+            setGiftPickerTierIdx(null);
+          }}
+        />
       ) : null}
     </div>
   );

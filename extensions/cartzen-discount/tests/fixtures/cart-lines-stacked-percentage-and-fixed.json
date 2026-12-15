@@ -1,0 +1,77 @@
+{
+  "payload": {
+    "export": "cart-lines-discounts-generate-run",
+    "target": "cart.lines.discounts.generate.run",
+    "input": {
+      "presentmentCurrencyRate": "1.0",
+      "discount": {
+        "discountClasses": ["PRODUCT", "ORDER"],
+        "metafield": {
+          "jsonValue": {
+            "gifts": [],
+            "orderDiscounts": [
+              {
+                "id": "tier-pct",
+                "title": "10% Off",
+                "thresholdType": "SUBTOTAL",
+                "thresholdCents": 10000,
+                "valueType": "PERCENTAGE",
+                "value": 10
+              },
+              {
+                "id": "tier-fixed",
+                "title": "$15 Off",
+                "thresholdType": "SUBTOTAL",
+                "thresholdCents": 15000,
+                "valueType": "FIXED_AMOUNT",
+                "value": 1500
+              }
+            ],
+            "freeShippings": []
+          }
+        }
+      },
+      "cart": {
+        "lines": [
+          {
+            "id": "gid://shopify/CartLine/1",
+            "quantity": 2,
+            "attribute": null,
+            "cost": { "subtotalAmount": { "amount": "200.00" } },
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "id": "gid://shopify/ProductVariant/101",
+              "product": { "id": "gid://shopify/Product/1001" }
+            }
+          }
+        ]
+      }
+    },
+    "output": {
+      "operations": [
+        {
+          "orderDiscountsAdd": {
+            "candidates": [
+              {
+                "message": "10% Off + $15 Off",
+                "targets": [
+                  {
+                    "orderSubtotal": {
+                      "excludedCartLineIds": []
+                    }
+                  }
+                ],
+                "value": {
+                  "fixedAmount": {
+                    "amount": "35.00"
+                  }
+                }
+              }
+            ],
+            "selectionStrategy": "FIRST"
+          }
+        }
+      ]
+    }
+  }
+}

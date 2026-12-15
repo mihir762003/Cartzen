@@ -17,6 +17,12 @@ export interface SimCartLine {
   imageUrl?: string | null;
 }
 
+export interface DiscountBreakdownItem {
+  id: string;
+  title: string;
+  amountCents: number;
+}
+
 export interface ProgressBarEvaluation {
   tiers: ProgressTierSpec[];
   unlockedTiers: ProgressTierSpec[];
@@ -26,6 +32,7 @@ export interface ProgressBarEvaluation {
   progressPercent: number;
   statusMessage: string;
   discountCents: number;
+  discountBreakdown: DiscountBreakdownItem[];
   freeGiftVariantIdsToEnsure: string[];
   freeGiftVariantIdsToRemove: string[];
 }
@@ -51,6 +58,7 @@ export function evaluateProgressBar(
       progressPercent: 100,
       statusMessage: "",
       discountCents: 0,
+      discountBreakdown: [],
       freeGiftVariantIdsToEnsure: [],
       freeGiftVariantIdsToRemove: [],
     };
@@ -63,10 +71,12 @@ export function evaluateProgressBar(
 
   const unlockedTiers: ProgressTierSpec[] = [];
   let nextTier: ProgressTierSpec | null = null;
+  let firstLockedIdx = -1;
   const freeGiftVariantIdsToEnsure: string[] = [];
   const freeGiftVariantIdsToRemove: string[] = [];
 
-  for (const tier of tiers) {
+  for (let i = 0; i < tiers.length; i += 1) {
+    const tier = tiers[i];
     const val = tier.thresholdType === "QUANTITY" ? itemCount : subtotalCents;
     const target = thresholdOf(tier);
     if (val >= target) {
@@ -79,7 +89,10 @@ export function evaluateProgressBar(
         freeGiftVariantIdsToEnsure.push(tier.giftVariantId);
       }
     } else {
-      if (!nextTier) nextTier = tier;
+      if (!nextTier) {
+        nextTier = tier;
+        firstLockedIdx = i;
+      }
       if (
         tier.rewardType === "FREE_GIFT" &&
         config.autoAddFreeGift !== false &&
@@ -94,23 +107,63 @@ export function evaluateProgressBar(
   const metricForLast =
     lastTier.thresholdType === "QUANTITY" ? itemCount : subtotalCents;
   const maxThresh = Math.max(1, thresholdOf(lastTier));
-  const progressPercent = Math.min(
-    100,
-    Math.round((metricForLast / maxThresh) * 100),
-  );
+  const nodeCount = tiers.length;
+  let progressPercent = 100;
+  if (firstLockedIdx !== -1) {
+    const currTier = tiers[firstLockedIdx];
+    const currMetric =
+      currTier.thresholdType === "QUANTITY" ? itemCount : subtotalCents;
+    const currTarget = thresholdOf(currTier);
+    const prevPos =
+      firstLockedIdx === 0 ? 0 : ((firstLockedIdx - 1 + 0.5) / nodeCount) * 100;
+    const currPos = ((firstLockedIdx + 0.5) / nodeCount) * 100;
+    let ratio = 0;
+    if (firstLockedIdx === 0) {
+      ratio =
+        currTarget > 0
+          ? Math.max(0, Math.min(1, currMetric / currTarget))
+          : 0;
+    } else {
+      const prevTier = tiers[firstLockedIdx - 1];
+      if (prevTier.thresholdType === currTier.thresholdType) {
+        const prevTarget = thresholdOf(prevTier);
+        const span = currTarget - prevTarget;
+        ratio =
+          span > 0
+            ? Math.max(0, Math.min(1, (currMetric - prevTarget) / span))
+            : 0;
+      } else {
+        ratio =
+          currTarget > 0
+            ? Math.max(0, Math.min(1, currMetric / currTarget))
+            : 0;
+      }
+    }
+    progressPercent =
+      Math.round((prevPos + ratio * (currPos - prevPos)) * 100) / 100;
+  }
 
   let discountCents = 0;
+  const discountBreakdown: DiscountBreakdownItem[] = [];
   for (const tier of unlockedTiers) {
+    let raw = 0;
     if (tier.rewardType === "PERCENTAGE" && tier.discountValue > 0) {
-      discountCents = Math.max(
-        discountCents,
-        Math.round((subtotalCents * Math.min(95, tier.discountValue)) / 100),
-      );
+      raw = Math.round((subtotalCents * Math.min(95, tier.discountValue)) / 100);
     } else if (tier.rewardType === "FIXED_AMOUNT" && tier.discountValue > 0) {
-      discountCents = Math.max(
-        discountCents,
-        Math.min(subtotalCents, Math.round(tier.discountValue * fx)),
-      );
+      raw = Math.round(tier.discountValue * fx);
+    }
+    const amt = Math.max(0, Math.min(subtotalCents - discountCents, raw));
+    if (amt > 0) {
+      discountCents += amt;
+      discountBreakdown.push({
+        id: tier.id,
+        title:
+          tier.title ||
+          (tier.rewardType === "PERCENTAGE"
+            ? `${tier.discountValue}% Off`
+            : "Discount"),
+        amountCents: amt,
+      });
     }
   }
 
@@ -147,6 +200,7 @@ export function evaluateProgressBar(
     progressPercent,
     statusMessage,
     discountCents,
+    discountBreakdown,
     freeGiftVariantIdsToEnsure,
     freeGiftVariantIdsToRemove,
   };

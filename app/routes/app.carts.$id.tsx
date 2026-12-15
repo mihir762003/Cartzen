@@ -20,12 +20,9 @@ import {
 import { ProFeatureGate } from "../components/shared/ProFeatureGate";
 import { getShopEntitlements } from "../modules/entitlements/entitlements.server";
 import {
-  CART_MODES,
-  CART_MODE_LABELS,
   CART_STATUSES,
   DEFAULT_CART_DESIGN,
   parseCartDesign,
-  type CartModeValue,
   type CartUpsellProductSpec,
   type CartWidgetTypeValue,
 } from "../modules/icart/shared";
@@ -124,7 +121,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (!parsed.ok) return { error: Object.values(parsed.errors)[0] ?? "Invalid template input." };
     await scope.cartTemplates.update(templateId, {
       name: parsed.data.name,
-      cartMode: parsed.data.cartMode,
+      cartMode: "SLIDE_DRAWER",
       status: parsed.data.status,
       isDefault: parsed.data.status === "ACTIVE",
     });
@@ -271,7 +268,11 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   }
 
   if (intent === "publish-sync") {
-    await scope.cartTemplates.update(templateId, { status: "ACTIVE", isDefault: true });
+    await scope.cartTemplates.update(templateId, {
+      cartMode: "SLIDE_DRAWER",
+      status: "ACTIVE",
+      isDefault: true,
+    });
     const sync = await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
     return {
       ok: sync.ok,
@@ -320,7 +321,7 @@ const SIDEBAR_GROUPS: Array<{ title?: string; items: SidebarItem[] }> = [
     ],
   },
   {
-    items: [{ key: "settings", label: "Settings", subtitle: "Configure template name, display mode, status, and custom CSS." }],
+    items: [{ key: "settings", label: "Settings", subtitle: "Configure template name, status, and custom CSS." }],
   },
 ];
 
@@ -405,12 +406,7 @@ export default function VisualCartEditorPage() {
   const activeSidebarItem =
     SIDEBAR_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeModule) ?? SIDEBAR_GROUPS[0].items[0];
 
-  const modeShortLabel =
-    template.cartMode === "FULL_CART"
-      ? "Full Cart"
-      : template.cartMode === "POPUP_CART"
-        ? "Popup"
-        : "Drawer";
+  const modeShortLabel = "Drawer";
   const hasActiveForm =
     activeModule === "design" || activeModule === "settings" || Boolean(activeWidget);
 
@@ -488,15 +484,13 @@ export default function VisualCartEditorPage() {
                         </button>
                       </Form>
                     )}
-                    {template.cartMode !== "FULL_CART" ? (
-                      <Form method="post" onSubmit={() => setActionsOpen(false)}>
-                        <input type="hidden" name="intent" value="toggle-sticky" />
-                        <input type="hidden" name="nextSticky" value={design.stickyCartEnabled ? "false" : "true"} />
-                        <button type="submit" className="upcart-actions-item" disabled={isBusy}>
-                          {design.stickyCartEnabled ? "Hide Floating Icon" : "Show Floating Icon"}
-                        </button>
-                      </Form>
-                    ) : null}
+                    <Form method="post" onSubmit={() => setActionsOpen(false)}>
+                      <input type="hidden" name="intent" value="toggle-sticky" />
+                      <input type="hidden" name="nextSticky" value={design.stickyCartEnabled ? "false" : "true"} />
+                      <button type="submit" className="upcart-actions-item" disabled={isBusy}>
+                        {design.stickyCartEnabled ? "Hide Floating Icon" : "Show Floating Icon"}
+                      </button>
+                    </Form>
                     <Form method="post" onSubmit={() => setActionsOpen(false)}>
                       <input type="hidden" name="intent" value="reset-green-design" />
                       <button type="submit" className="upcart-actions-item" disabled={isBusy}>
@@ -687,17 +681,14 @@ export default function VisualCartEditorPage() {
                   <div className="upcart-card">
                     <Form id="icart-active-form" method="post" className="icart-field-stack">
                       <input type="hidden" name="intent" value="update-template" />
+                      <input type="hidden" name="cartMode" value="SLIDE_DRAWER" />
                       <label className="icart-field">Cart Name<input type="text" name="name" defaultValue={template.name} className="icart-input" /></label>
-                      <label className="icart-field">
-                        Cart Mode
-                        <select name="cartMode" defaultValue={template.cartMode} className="icart-select">
-                          {CART_MODES.map((m) => <option key={m} value={m}>{CART_MODE_LABELS[m]}</option>)}
-                        </select>
-                      </label>
                       <label className="icart-field">
                         Status
                         <select name="status" defaultValue={template.status} className="icart-select">
-                          {CART_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                          {CART_STATUSES.map((s) => (
+                            <option key={s} value={s}>{s === "ACTIVE" ? "Active (deactivates other carts)" : "Inactive (Draft)"}</option>
+                          ))}
                         </select>
                       </label>
                     </Form>
@@ -749,7 +740,7 @@ export default function VisualCartEditorPage() {
             {/* RIGHT: Live Customer-Facing Cart Drawer Preview */}
             <CartLivePreview
               templateName={template.name}
-              cartMode={template.cartMode as CartModeValue}
+              cartMode="SLIDE_DRAWER"
               designRaw={template.designJson}
               widgets={previewWidgets}
               storeProducts={storeProducts}

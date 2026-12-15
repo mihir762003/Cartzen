@@ -301,12 +301,29 @@ export async function syncICartToStorefront(
 
   const { config: fnConfig, discountClasses } =
     buildFunctionConfigFromTiers(activeTiers);
-  const combinesWith = {
+  const baseCombinesWith = {
     productDiscounts:
       fnConfig.gifts.length > 0 || Boolean(shopMeta.discountCombinations?.productDiscounts),
     orderDiscounts: Boolean(shopMeta.discountCombinations?.orderDiscounts),
-    shippingDiscounts: Boolean(shopMeta.discountCombinations?.shippingDiscounts ?? true),
+    shippingDiscounts:
+      discountClasses.length === 1 && discountClasses[0] === "SHIPPING"
+        ? false
+        : Boolean(shopMeta.discountCombinations?.shippingDiscounts ?? true),
   };
+  const combinesCandidates = [
+    baseCombinesWith,
+    { ...baseCombinesWith, shippingDiscounts: false },
+    { productDiscounts: baseCombinesWith.productDiscounts, orderDiscounts: false, shippingDiscounts: false },
+    { productDiscounts: false, orderDiscounts: false, shippingDiscounts: false },
+  ].filter(
+    (c, idx, arr) =>
+      arr.findIndex(
+        (x) =>
+          x.productDiscounts === c.productDiscounts &&
+          x.orderDiscounts === c.orderDiscounts &&
+          x.shippingDiscounts === c.shippingDiscounts,
+      ) === idx,
+  );
 
   // Locate any existing unified app discount ID from DB or Shopify Admin, and sweep legacy "iCart ..." discounts
   let existingAppDiscountId: string | null = null;
@@ -350,100 +367,132 @@ export async function syncICartToStorefront(
   if (primaryTemplate && discountClasses.length > 0) {
     try {
       let activeDiscountId: string | null = null;
+      let lastSyncErr: string | null = null;
 
       if (existingAppDiscountId) {
-        const updateRes = await admin.graphql(
-          `#graphql
-          mutation ICartUpdateAppDiscount(
-            $id: ID!
-            $automaticAppDiscount: DiscountAutomaticAppInput!
-          ) {
-            discountAutomaticAppUpdate(
-              id: $id
-              automaticAppDiscount: $automaticAppDiscount
+        let missingExistingNode = false;
+        for (const candidateCombines of combinesCandidates) {
+          const updateRes = await admin.graphql(
+            `#graphql
+            mutation ICartUpdateAppDiscount(
+              $id: ID!
+              $automaticAppDiscount: DiscountAutomaticAppInput!
             ) {
-              automaticAppDiscount {
-                discountId
+              discountAutomaticAppUpdate(
+                id: $id
+                automaticAppDiscount: $automaticAppDiscount
+              ) {
+                automaticAppDiscount {
+                  discountId
+                }
+                userErrors {
+                  code
+                  field
+                  message
+                }
               }
-              userErrors {
-                field
-                message
-              }
-            }
-          }`,
-          {
-            variables: {
-              id: existingAppDiscountId,
-              automaticAppDiscount: {
-                title: CARTZEN_APP_DISCOUNT_TITLE,
-                discountClasses,
-                combinesWith,
+            }`,
+            {
+              variables: {
+                id: existingAppDiscountId,
+                automaticAppDiscount: {
+                  title: CARTZEN_APP_DISCOUNT_TITLE,
+                  discountClasses,
+                  combinesWith: candidateCombines,
+                },
               },
             },
-          },
-        );
-        const updateBody = (await updateRes.json()) as {
-          data?: {
-            discountAutomaticAppUpdate?: {
-              automaticAppDiscount?: { discountId: string } | null;
-              userErrors?: Array<{ message: string }>;
+          );
+          const updateBody = (await updateRes.json()) as {
+            data?: {
+              discountAutomaticAppUpdate?: {
+                automaticAppDiscount?: { discountId: string } | null;
+                userErrors?: Array<{ code?: string; message: string }>;
+              };
             };
           };
-        };
-        activeDiscountId =
-          updateBody.data?.discountAutomaticAppUpdate?.automaticAppDiscount
-            ?.discountId ?? null;
+          activeDiscountId =
+            updateBody.data?.discountAutomaticAppUpdate?.automaticAppDiscount
+              ?.discountId ?? null;
+          if (activeDiscountId) break;
+
+          const errObj = updateBody.data?.discountAutomaticAppUpdate?.userErrors?.[0];
+          lastSyncErr = errObj?.message ?? null;
+          const isCombinesErr =
+            errObj?.code === "INVALID_COMBINES_WITH_FOR_DISCOUNT_CLASS" ||
+            Boolean(errObj?.message?.includes("combines_with"));
+          if (isCombinesErr) continue;
+
+          if (!errObj || /not found|does not exist/i.test(errObj.message)) {
+            missingExistingNode = true;
+          }
+          break;
+        }
+        if (!activeDiscountId && !missingExistingNode && lastSyncErr) {
+          warnings.push(lastSyncErr);
+        }
       }
 
-      if (!activeDiscountId) {
-        const createRes = await admin.graphql(
-          `#graphql
-          mutation ICartCreateAppDiscount(
-            $automaticAppDiscount: DiscountAutomaticAppInput!
-          ) {
-            discountAutomaticAppCreate(
-              automaticAppDiscount: $automaticAppDiscount
+      if (!activeDiscountId && (!existingAppDiscountId || !lastSyncErr || /not found|does not exist/i.test(lastSyncErr))) {
+        for (const candidateCombines of combinesCandidates) {
+          const createRes = await admin.graphql(
+            `#graphql
+            mutation ICartCreateAppDiscount(
+              $automaticAppDiscount: DiscountAutomaticAppInput!
             ) {
-              automaticAppDiscount {
-                discountId
+              discountAutomaticAppCreate(
+                automaticAppDiscount: $automaticAppDiscount
+              ) {
+                automaticAppDiscount {
+                  discountId
+                }
+                userErrors {
+                  code
+                  field
+                  message
+                }
               }
-              userErrors {
-                field
-                message
-              }
-            }
-          }`,
-          {
-            variables: {
-              automaticAppDiscount: {
-                title: CARTZEN_APP_DISCOUNT_TITLE,
-                functionHandle: CARTZEN_FUNCTION_HANDLE,
-                startsAt: new Date(Date.now() - 60_000).toISOString(),
-                discountClasses,
-                combinesWith,
+            }`,
+            {
+              variables: {
+                automaticAppDiscount: {
+                  title: CARTZEN_APP_DISCOUNT_TITLE,
+                  functionHandle: CARTZEN_FUNCTION_HANDLE,
+                  startsAt: new Date(Date.now() - 60_000).toISOString(),
+                  discountClasses,
+                  combinesWith: candidateCombines,
+                },
               },
             },
-          },
-        );
-        const createBody = (await createRes.json()) as {
-          data?: {
-            discountAutomaticAppCreate?: {
-              automaticAppDiscount?: { discountId: string } | null;
-              userErrors?: Array<{ message: string }>;
+          );
+          const createBody = (await createRes.json()) as {
+            data?: {
+              discountAutomaticAppCreate?: {
+                automaticAppDiscount?: { discountId: string } | null;
+                userErrors?: Array<{ code?: string; message: string }>;
+              };
             };
           };
-        };
-        activeDiscountId =
-          createBody.data?.discountAutomaticAppCreate?.automaticAppDiscount
-            ?.discountId ?? null;
-        const err =
-          createBody.data?.discountAutomaticAppCreate?.userErrors?.[0]?.message;
-        if (!activeDiscountId && err) {
-          warnings.push(
-            err.includes("not found")
-              ? `${err} Restart 'npm run dev' (or run 'npm run deploy') so Shopify registers the cartzen-discount function extension, then refresh.`
-              : err,
-          );
+          activeDiscountId =
+            createBody.data?.discountAutomaticAppCreate?.automaticAppDiscount
+              ?.discountId ?? null;
+          if (activeDiscountId) break;
+
+          const errObj = createBody.data?.discountAutomaticAppCreate?.userErrors?.[0];
+          const err = errObj?.message ?? null;
+          const isCombinesErr =
+            errObj?.code === "INVALID_COMBINES_WITH_FOR_DISCOUNT_CLASS" ||
+            Boolean(err?.includes("combines_with"));
+          if (isCombinesErr) continue;
+
+          if (err) {
+            warnings.push(
+              err.includes("not found")
+                ? `${err} Restart 'npm run dev' (or run 'npm run deploy') so Shopify registers the cartzen-discount function extension, then refresh.`
+                : err,
+            );
+          }
+          break;
         }
       }
 
@@ -509,7 +558,7 @@ export async function syncICartToStorefront(
     return {
       id: tmpl.id,
       name: tmpl.name,
-      cartMode: tmpl.cartMode as CartModeValue,
+      cartMode: "SLIDE_DRAWER",
       design: parseCartDesign(tmpl.designJson),
       ...(allowCustomCss && tmpl.customCss ? { customCss: tmpl.customCss } : {}),
       widgets: tmpl.widgets
@@ -525,16 +574,14 @@ export async function syncICartToStorefront(
     };
   };
 
+  const primaryDrawerTemplate =
+    activeTemplates.find((t) => t.cartMode === "SLIDE_DRAWER") ??
+    activeTemplates[0];
+
   const payload: StorefrontCartPayload = {
-    slideDrawer: compileTemplate(
-      activeTemplates.find((t) => t.cartMode === "SLIDE_DRAWER"),
-    ),
-    popupCart: compileTemplate(
-      activeTemplates.find((t) => t.cartMode === "POPUP_CART"),
-    ),
-    fullCart: compileTemplate(
-      activeTemplates.find((t) => t.cartMode === "FULL_CART"),
-    ),
+    slideDrawer: compileTemplate(primaryDrawerTemplate),
+    popupCart: null,
+    fullCart: null,
     customCss: [globalCssState.effectiveCss, shopMeta.stickyCustomCss]
       .filter(Boolean)
       .join("\n"),
@@ -611,7 +658,7 @@ export async function setTemplatesStickyEnabled(
 ) {
   for (const id of templateIds) {
     const tmpl = await scope.cartTemplates.find(id);
-    if (!tmpl || tmpl.cartMode === "FULL_CART") continue;
+    if (!tmpl) continue;
     const design = parseCartDesign(tmpl.designJson);
     await scope.cartTemplates.update(id, {
       designJson: { ...design, stickyCartEnabled: enabled } as unknown as Record<string, unknown>,

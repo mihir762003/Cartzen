@@ -27,7 +27,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     scope.customCss.get(),
     scope.cartTemplates.list(),
   ]);
-  const overlayTemplates = templates.filter((t) => t.cartMode !== "FULL_CART");
+  const overlayTemplates = templates;
   const stickyCartEnabled = overlayTemplates.some(
     (t) => parseCartDesign(t.designJson).stickyCartEnabled,
   );
@@ -80,11 +80,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "toggle-sticky") {
     const nextSticky = String(formData.get("nextSticky") ?? "") === "true";
     const templates = await scope.cartTemplates.list();
-    const overlayIds = templates
-      .filter((t) => t.cartMode !== "FULL_CART")
-      .map((t) => t.id);
+    const overlayIds = templates.map((t) => t.id);
     if (overlayIds.length === 0) {
-      return { error: "Create a Slide Cart Drawer or Popup Cart first." };
+      return { error: "Create a Slide Cart Drawer first." };
     }
     const sync = await setTemplatesStickyEnabled(
       admin,
@@ -317,7 +315,7 @@ export default function SettingsPage() {
                   </Form>
                 ) : (
                   <p className="cfg-card-desc">
-                    Create a Slide Cart Drawer or Popup Cart in{" "}
+                    Create a Slide Cart Drawer in{" "}
                     <s-link href="/app/carts">Cart Editor</s-link> to configure the floating icon.
                   </p>
                 )}
@@ -335,7 +333,7 @@ export default function SettingsPage() {
                   <Form method="post" className="icart-field-stack">
                     <input type="hidden" name="intent" value="save-custom-css" />
                     <label className="icart-field">
-                      Scoped CSS rules (applied when Cartzen Drawer or Full Cart renders)
+                      Scoped CSS rules (applied when Cartzen Cart Drawer renders)
                       <textarea
                         name="customCss"
                         rows={7}

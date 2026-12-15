@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import {
-  CART_MODES,
   CART_STATUSES,
   CART_WIDGET_TYPES,
   DEFAULT_CART_DESIGN,
@@ -45,10 +44,7 @@ export function parseCartTemplateInput(formData: FormData): ValidationResult<{
       errors: { name: "Cart template name is required (max 100 chars)." },
     };
   }
-  const cartModeRaw = str(formData, "cartMode") as CartModeValue;
-  const cartMode: CartModeValue = CART_MODES.includes(cartModeRaw)
-    ? cartModeRaw
-    : "SLIDE_DRAWER";
+  const cartMode: CartModeValue = "SLIDE_DRAWER";
 
   const statusRaw = str(formData, "status") as CartStatusValue;
   const status: CartStatusValue = CART_STATUSES.includes(statusRaw)
@@ -299,8 +295,8 @@ export function parseWidgetUpdateInput(
           allowVariantChange: formData.get("allowVariantChange") === "on",
           showSubtotalSavings: formData.get("showSubtotalSavings") === "on",
           emptyCartText:
-            str(formData, "emptyCartText") || "Your cart is currently empty.",
-          emptyCartCta: str(formData, "emptyCartCta") || "Continue shopping",
+            str(formData, "emptyCartText") || "Your cart is empty",
+          emptyCartCta: str(formData, "emptyCartCta") || "Shop Now",
         },
       },
     };
@@ -333,7 +329,7 @@ export function parseWidgetUpdateInput(
         title,
         enabled,
         configJson: {
-          heading: str(formData, "heading") || "Frequently Bought Together",
+          heading: str(formData, "heading") || "You May Also Like",
           layout:
             layout === "carousel" || layout === "grid" ? layout : "list",
           autoplaySlider: hasUpsellAutoplayField
@@ -492,9 +488,9 @@ export function parseWidgetUpdateInput(
       title,
       enabled,
       configJson: {
-        checkoutText: str(formData, "checkoutText") || "Proceed to Checkout",
+        checkoutText: str(formData, "checkoutText") || "Checkout",
         continueShoppingText:
-          str(formData, "continueShoppingText") || "Continue shopping",
+          str(formData, "continueShoppingText") || "Continue Shopping",
         showViewCartLink: formData.get("showViewCartLink") === "on",
         showEstimatedSavings: formData.get("showEstimatedSavings") === "on",
       },

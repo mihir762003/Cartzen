@@ -420,12 +420,12 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
         showCompareAtPrice: true,
         allowVariantChange: true,
         showSubtotalSavings: true,
-        emptyCartText: "Your cart is currently empty.",
-        emptyCartCta: "Continue shopping",
+        emptyCartText: "Your cart is empty",
+        emptyCartCta: "Shop Now",
       } satisfies CartItemsWidgetConfig;
     case "PRODUCT_UPSELL":
       return {
-        heading: "Complete the look",
+        heading: "You May Also Like",
         layout: "carousel",
         autoplaySlider: true,
         autoplayIntervalSec: 3,
@@ -464,8 +464,8 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
       } satisfies TrustBadgesWidgetConfig;
     case "CHECKOUT_BUTTON":
       return {
-        checkoutText: "Proceed to Checkout",
-        continueShoppingText: "Continue shopping",
+        checkoutText: "Checkout",
+        continueShoppingText: "Continue Shopping",
         showViewCartLink: false,
         showEstimatedSavings: true,
       } satisfies CheckoutButtonWidgetConfig;

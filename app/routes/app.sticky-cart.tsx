@@ -24,8 +24,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     scope.icartMeta.get(),
   ]);
   const overlay =
-    templates.find((t) => t.status === "ACTIVE" && t.cartMode !== "FULL_CART") ??
-    templates.find((t) => t.cartMode !== "FULL_CART") ??
+    templates.find((t) => t.status === "ACTIVE") ??
+    templates[0] ??
     null;
 
   return {
@@ -55,7 +55,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
     const templates = await scope.cartTemplates.list();
     for (const t of templates) {
-      if (t.cartMode === "FULL_CART") continue;
       const cur = parseCartDesign(t.designJson);
       await scope.cartTemplates.update(t.id, {
         designJson: {

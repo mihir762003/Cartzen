@@ -15,12 +15,10 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import {
-  CART_MODES,
   CART_MODE_LABELS,
   CART_STATUSES,
   formatMoneyCents,
   parseCartDesign,
-  type CartModeValue,
 } from "../modules/icart/shared";
 import {
   deleteICartAutomaticDiscounts,
@@ -51,7 +49,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (!parsed.ok) return { error: Object.values(parsed.errors)[0] ?? "Invalid cart input." };
     const created = await scope.cartTemplates.create({
       name: parsed.data.name,
-      cartMode: parsed.data.cartMode,
+      cartMode: "SLIDE_DRAWER",
       status: parsed.data.status,
       isDefault: parsed.data.status === "ACTIVE",
     });
@@ -68,7 +66,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const sync = await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
     return {
       ok: true,
-      message: `${existing.name} is now ${nextStatus === "ACTIVE" ? "Live" : "Draft"}.${sync.warning ? ` (${sync.warning})` : ""}`,
+      message: `${existing.name} is now ${nextStatus === "ACTIVE" ? "Active (other configurations set to Inactive)" : "Inactive"}.${sync.warning ? ` (${sync.warning})` : ""}`,
     };
   }
 
@@ -140,16 +138,14 @@ export default function CartTemplatesListPage() {
                   <s-table-cell>
                     <strong>{t.name}</strong>
                     <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                      {CART_MODE_LABELS[t.cartMode as CartModeValue] ?? t.cartMode} ·{" "}
-                      {t.cartMode !== "FULL_CART"
-                        ? d.stickyCartEnabled
-                          ? "Floating Icon: On"
-                          : "Floating Icon: Off"
-                        : "Section"}
+                      {CART_MODE_LABELS.SLIDE_DRAWER} ·{" "}
+                      {d.stickyCartEnabled
+                        ? "Floating Icon: On"
+                        : "Floating Icon: Off"}
                     </div>
                   </s-table-cell>
                   {isLive ? (
-                    <s-table-cell><span className="cfg-pill cfg-pill-success">Live</span></s-table-cell>
+                    <s-table-cell><span className="cfg-pill cfg-pill-success">Active</span></s-table-cell>
                   ) : null}
                   <s-table-cell>{isLive ? summary.cartOpens : "—"}</s-table-cell>
                   <s-table-cell>{isLive ? cvr : "—"}</s-table-cell>
@@ -204,7 +200,7 @@ export default function CartTemplatesListPage() {
                         <input type="hidden" name="intent" value="toggle-status" />
                         <input type="hidden" name="id" value={t.id} />
                         <s-button type="submit" variant={isLive ? "secondary" : "primary"} disabled={isBusy}>
-                          {isLive ? "Unpublish" : "Publish"}
+                          {isLive ? "Deactivate" : "Activate"}
                         </s-button>
                       </Form>
                       {!isLive ? (
@@ -256,20 +252,17 @@ export default function CartTemplatesListPage() {
             <h3 className="cfg-card-title">Create New Cart</h3>
             <Form method="post" className="icart-form-bar">
               <input type="hidden" name="intent" value="create" />
+              <input type="hidden" name="cartMode" value="SLIDE_DRAWER" />
               <label className="icart-field">
                 Cart Name
                 <input type="text" name="name" required placeholder="e.g. Main Slide Drawer" className="icart-input" />
               </label>
               <label className="icart-field">
-                Cart Mode
-                <select name="cartMode" defaultValue="SLIDE_DRAWER" className="icart-select">
-                  {CART_MODES.map((m) => <option key={m} value={m}>{CART_MODE_LABELS[m]}</option>)}
-                </select>
-              </label>
-              <label className="icart-field">
                 Status
                 <select name="status" defaultValue="DRAFT" className="icart-select">
-                  {CART_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {CART_STATUSES.map((s) => (
+                    <option key={s} value={s}>{s === "ACTIVE" ? "Active (deactivates current active cart)" : "Inactive (Draft)"}</option>
+                  ))}
                 </select>
               </label>
               <s-button type="submit" variant="primary" disabled={isBusy}>+ Create Cart</s-button>
@@ -279,13 +272,16 @@ export default function CartTemplatesListPage() {
 
         <div className="upcart-section-head">
           <span className="upcart-dot-live" />
-          <strong>Live carts</strong>
+          <strong>Active configuration</strong>
+          <span style={{ fontSize: "12px", color: "#6b7280", fontWeight: 400 }}>
+            Only one cart configuration can be active at a time.
+          </span>
         </div>
         {renderCartsTable(liveCarts, true)}
 
         <div className="upcart-section-head" style={{ marginTop: "6px" }}>
           <span>📝</span>
-          <strong>Draft carts</strong>
+          <strong>Inactive configurations</strong>
         </div>
         {renderCartsTable(draftCarts, false)}
       </div>
