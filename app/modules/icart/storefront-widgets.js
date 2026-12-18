@@ -3,11 +3,21 @@
     const H = window.__icartH;
     if (!H) return "";
     const { esc, gid, ICO, btn, rHeader, rTrust, rPay2 } = H;
-    const { cart, cartLoading, pbEv, code, discOpen, terms, sel, cmp, money, timerStr, fx, trig, upIdx, upOpen, recs, showUpsells } = ctx;
+    const { cart, cartLoading, pbEv, code, discOpen, terms, sel, cmp, money, timerStr, fx, trig, upIdx, upOpen, recs, showUpsells, addonErr } = ctx;
     const widgets = (tmpl.widgets || []).filter((w) => w.enabled !== false).sort((a, b) => (a.position || 0) - (b.position || 0));
     const dsn = tmpl.design || {}, adW = widgets.find((w) => w.widgetType === "CHECKOUT_ADDONS"), adCfg = adW?.config || {};
     const subOn = cart.attributes?._icart_subscribe === "yes";
-    const addonOn = cart.attributes?._icart_addon === "yes";
+    const adVid = adCfg.productAddonVariantId ? gid(adCfg.productAddonVariantId) : "";
+    const isAddonItem = (it) => (H.isAddon ? H.isAddon(it, adVid) : Boolean(it?.properties?._icart_addon === "true" || it?.properties?._icart_addon === true || (adVid && String(it.variant_id) === adVid)));
+    let addonLineSum = 0, addonLineQty = 0;
+    for (const it of cart.items || []) {
+      if (!isAddonItem(it)) continue;
+      addonLineQty += Number(it.quantity || 0);
+      addonLineSum += Number(it.final_line_price ?? (Number(it.price || 0) * Number(it.quantity || 1)));
+    }
+    const visItems = (cart.items || []).filter((it) => !isAddonItem(it));
+    const isEmptyCart = !visItems.length;
+    const addonOn = addonLineQty > 0 || (cart.attributes?._icart_addon === "yes" && !isEmptyCart);
     const termsBlocked = Boolean(adW && adCfg.enableTermsCheckbox && !terms);
     const hasFreeShip = Boolean(pbEv?.unlocked?.some((u) => u.rewardType === "FREE_SHIPPING"));
     const isGiftItem = (it) => it?.properties?._icart_gift === "true" || it?.properties?._icart_gift === true;
@@ -26,18 +36,26 @@
     const paidShopifyDisc = Math.max(0, shopifyTotalDisc - giftAppliedDisc);
     const extraDisc = paidShopifyDisc > 0 ? 0 : (pbEv ? pbEv.disc : 0);
     const disc = paidShopifyDisc + extraDisc;
-    const subTotal = Math.max(0, cartTotal - extraDisc - giftFinalSum);
+    const addonExtraCents = addonLineSum === 0 && addonOn && adCfg.enableProductAddon && !isEmptyCart
+      ? Math.round(Number(adCfg.productAddonPriceCents ?? 499) * (fx || 1))
+      : 0;
+    const addonDisplayCents = addonLineSum > 0 ? addonLineSum : addonExtraCents;
+    const subTotal = Math.max(0, cartTotal - extraDisc - giftFinalSum + addonExtraCents);
     const preTotal = Math.max(0, subTotal + disc);
     const tmW = widgets.find((w) => w.widgetType === "COUNTDOWN_TIMER"), tmCfg = tmW?.config || {};
     const renderTimer = () => {
       if (!tmW) return "";
-      const tpl = tmCfg.messageTemplate || "Your products are reserved for {TIMER} minutes!";
+      const tpl = tmCfg.messageTemplate || "Your cart is reserved for {{time}}";
       const hCls = tmCfg.height === "slim" ? "is-slim" : tmCfg.height === "thick" ? "is-thick" : "";
-      const sty = `background:${esc(tmCfg.bgColor || "#ecfdf5")};border-color:${esc(tmCfg.borderColor || "#a7f3d0")};font-size:${Number(tmCfg.fontSizePx || 12)}px`;
-      return `<div class="ic-tm ${hCls}" style="${sty}" data-icart-timer-mins="${esc(tmCfg.minutes ?? 10)}" data-icart-timer-tpl="${esc(tpl)}">${esc(tpl.replace(/\{\{time\}\}|\{TIMER\}/g, timerStr(tmCfg.minutes)))}</div>`;
+      const sty = `${tmCfg.bgColor ? `background:${esc(tmCfg.bgColor)};` : ""}${tmCfg.borderColor ? `border-color:${esc(tmCfg.borderColor)};` : ""}font-size:${Number(tmCfg.fontSizePx || 12.5)}px`;
+      const parts = tpl.split(/\{\{time\}\}|\{TIMER\}/);
+      const leadTxt = (parts.length > 1 ? parts[0] : tpl).trim() || "Your cart is reserved for";
+      const pct = H.timerPct ? H.timerPct(tmCfg.minutes) : 85;
+      return `<div class="ic-tm ${hCls}" style="${sty}"><div class="ic-tm-row"><div class="ic-tm-l"><span class="ic-tm-ic" aria-hidden="true">${ICO.clk}</span><span class="ic-tm-txt">${esc(leadTxt)}</span></div><span class="ic-tm-pill" data-icart-timer-mins="${esc(tmCfg.minutes ?? 10)}" data-icart-timer-tpl="{TIMER}">${esc(timerStr(tmCfg.minutes))}</span></div><div class="ic-tm-trk" aria-hidden="true"><div class="ic-tm-bar" data-icart-timer-bar="${esc(tmCfg.minutes ?? 10)}" style="width:${pct}%"></div></div></div>`;
     };
 
-    const isEmptyCart = !cart.items?.length;
+    const rawItemCnt = Number(cart.item_count || (cart.items || []).reduce((s, i) => s + Number(i.quantity || 1), 0));
+    const hdrItemCnt = adCfg.includeAddonsInCount ? rawItemCnt : Math.max(0, rawItemCnt - addonLineQty);
     const ciW = widgets.find((w) => w.widgetType === "CART_ITEMS"), ciCfg = ciW?.config || {};
     const empBanOn = ciCfg.showEmptyCartBanner !== false;
     const empBanTxt = ciCfg.emptyCartBannerText || (pbEv?.tiers?.length ? "FREE SHIPPING & GIFTS UNLOCK AS YOU SHOP!" : "");
@@ -46,7 +64,7 @@
       try {
         const c = w.config || {};
         if (w.widgetType === "HEADER") {
-          hd += rHeader(c, isFull, cart.item_count || 0, isEmptyCart && empBanOn ? empBanTxt : "");
+          hd += rHeader(c, isFull, hdrItemCnt, isEmptyCart && empBanOn ? empBanTxt : "");
         } else if (w.widgetType === "PROGRESS_BAR" && pbEv && (!isEmptyCart || c.showOnEmptyCart)) {
           const ts = pbEv.tiers || [], allOk = ts.length > 0 && pbEv.unlocked.length >= ts.length;
           const barClr = c.barColor || "#144227", trkClr = c.trackColor || "#e6e9e7";
@@ -109,9 +127,10 @@
               }).join("")}</div></div>`;
             }
           } else {
-            const qCnt = Number(cart.item_count || (cart.items || []).reduce((s, i) => s + Number(i.quantity || 1), 0));
+            const qCnt = adCfg.includeAddonsInCount ? rawItemCnt : visItems.reduce((s, i) => s + Number(i.quantity || 1), 0);
             bd += `<div class="ic-items-hd"><span>IN YOUR CART</span><span class="ic-items-cnt">${qCnt} ${qCnt === 1 ? "item" : "items"}</span></div>`;
-            bd += `<div class="ic-items">${cart.items.map((it, idx) => {
+            bd += `<div class="ic-items">${visItems.map((it) => {
+              const idx = (cart.items || []).indexOf(it);
               const gift = Boolean(it.properties?._icart_gift), orig = Number(it.original_line_price || 0), fin = Number(it.final_line_price || 0);
               const cmpUnit = Number(cmp?.[String(it.variant_id)] || 0), cmpLine = Math.max(orig, cmpUnit > 0 ? cmpUnit * Number(it.quantity || 1) : 0);
               const img = it.image ? `<img class="ic-img" src="${esc(it.image)}" alt="${esc(it.product_title)}" />` : '<div class="ic-img"></div>';
@@ -160,8 +179,10 @@
           if (isEmptyCart) continue;
           const subTxt = (c.subscriptionLabel || "Upgrade to {{selling_plan_group_name}}").replace(/\{\{selling_plan_group_name\}\}/g, `Subscribe & Save ${c.subscriptionDiscountPct || 20}%`);
           const adPrice = money(Math.round(Number(c.productAddonPriceCents ?? 499) * (fx || 1)));
-          const adRow = c.enableProductAddon ? `<label class="ic-tog"><span>${esc(c.productAddonTitle || "Priority Handling")} (${esc(adPrice)})</span><input type="checkbox" data-icart-addon="1"${addonOn ? " checked" : ""} /></label>` : "";
-          bd += `${c.enableSubscriptionUpgrade || c.enableProductAddon || c.enableTermsCheckbox ? `<div class="ic-ad">${c.enableSubscriptionUpgrade ? `<label class="ic-tog"><span>${esc(subTxt)}</span><input type="checkbox" data-icart-sub="1"${subOn ? " checked" : ""}${subOn && c.preventDowngrades ? " disabled" : ""} /></label>` : ""}${adRow}${c.enableTermsCheckbox ? `<label class="ic-trm"><input type="checkbox" data-icart-terms="1"${terms ? " checked" : ""} /><span>${esc(c.termsLabel || "I agree to the Terms & Privacy Policy")}</span></label>` : ""}</div>` : ""}`;
+          const sw = (inp) => `<span class="ic-sw-wrap">${inp}<span class="ic-sw" aria-hidden="true"><span class="ic-sw-knob"></span></span></span>`;
+          const adRow = c.enableProductAddon ? `<label class="ic-tog"><span class="ic-tog-ic" aria-hidden="true">${ICO.bolt}</span><span class="ic-tog-body"><span class="ic-tog-top"><span class="ic-tog-t">${esc(c.productAddonTitle || "Priority Handling")}</span><span class="ic-tog-p">+${esc(adPrice)}</span></span><span class="ic-tog-sub">Expedited dispatch &amp; insured care</span></span>${sw(`<input type="checkbox" class="ic-sw-inp" data-icart-addon="1"${addonOn ? " checked" : ""} />`)}</label>` : "";
+          const subRow = c.enableSubscriptionUpgrade ? `<label class="ic-tog"><span class="ic-tog-ic" aria-hidden="true">${ICO.sp || ICO.bolt}</span><span class="ic-tog-body"><span class="ic-tog-top"><span class="ic-tog-t">${esc(subTxt)}</span><span class="ic-tog-p">Save ${esc(c.subscriptionDiscountPct || 20)}%</span></span><span class="ic-tog-sub">Flexible recurring delivery</span></span>${sw(`<input type="checkbox" class="ic-sw-inp" data-icart-sub="1"${subOn ? " checked" : ""}${subOn && c.preventDowngrades ? " disabled" : ""} />`)}</label>` : "";
+          bd += `${c.enableSubscriptionUpgrade || c.enableProductAddon || c.enableTermsCheckbox ? `<div class="ic-ad">${subRow}${adRow}${addonErr ? `<div class="ic-ad-err" role="alert">${esc(addonErr)}</div>` : ""}${c.enableTermsCheckbox ? `<label class="ic-trm"><input type="checkbox" data-icart-terms="1"${terms ? " checked" : ""} /><span>${esc(c.termsLabel || "I agree to the Terms & Privacy Policy")}</span></label>` : ""}</div>` : ""}`;
         } else if (w.widgetType === "DISCOUNT_BOX") {
           if (isEmptyCart) continue;
           const isDOpen = Boolean(discOpen || code);
@@ -169,13 +190,14 @@
         } else if (w.widgetType === "TRUST_BADGES") {
           if (isEmptyCart) continue;
           const gws = Array.isArray(c.paymentGateways) && c.paymentGateways.length ? c.paymentGateways : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"];
-          const payHtml = c.showPaymentIcons === false ? "" : `<div class="ic-pp">${gws.map((g) => {
-            const k = String(g || "").toLowerCase(), S = (wd, b) => `<svg width="${wd}" viewBox="0 0 ${wd} 18">${b}</svg>`;
-            const svg = window.__icartPay?.(k) || rPay2?.(k) || (k.includes("paypal") ? S(46, '<path fill="#003087" d="M5.4 3.2h3.4c1.6 0 2.6.8 2.3 2.4-.3 1.9-1.6 2.8-3.4 2.8H6.5L5.7 13H3.6z"/><path fill="#009CDE" d="M7.6 5.6h3c1.4 0 2.2.7 2 2.1-.3 1.6-1.4 2.4-2.9 2.4H8.6L7.9 14H6z"/><text x="14.5" y="12.5" fill="#003087" font-size="8.5" font-style="italic">Pay<tspan fill="#009CDE">Pal</tspan></text>') : S(34, `<text x="3" y="12.8" fill="#1A1F71" font-size="9" font-style="italic">${esc(String(g).slice(0, 4).toUpperCase())}</text>`));
-            return `<span class="ic-pi${k.includes("shop") ? " is-sp" : ""}" aria-label="${esc(g)}">${svg}</span>`;
-          }).join("")}</div>`;
+          const payHtml = c.showPaymentIcons === false ? "" : `<div class="ic-exp-card"><div class="ic-exp-hd">EXPRESS CHECKOUT</div><div class="ic-pp${gws.length <= 4 ? ` is-cols-${gws.length}` : ""}">${gws.map((g) => {
+            const k = String(g || "").toLowerCase(), S = (wd, b) => `<svg width="${wd}" height="20" viewBox="0 0 ${wd} 22" aria-hidden="true">${b}</svg>`;
+            const svg = window.__icartPay?.(k) || rPay2?.(k) || (k.includes("paypal") ? S(64, '<path fill="#003087" d="M6.8 4.2h4.1c1.9 0 3.1 1 2.7 2.9-.4 2.2-1.9 3.3-4.1 3.3H8.1l-.9 5.5H4.7L6.8 4.2Z"/><path fill="#009CDE" d="M9.4 7h3.6c1.7 0 2.7.9 2.4 2.6-.3 1.9-1.7 2.9-3.5 2.9h-1.3l-.8 4.6H7.6L9.4 7Z"/><text x="19.5" y="15.1" fill="#003087" font-size="10.8" font-weight="800" font-style="italic">Pay<tspan fill="#009CDE">Pal</tspan></text>') : S(48, `<text x="5" y="15.2" fill="#1A1F71" font-size="11" font-weight="900" font-style="italic">${esc(String(g).slice(0, 4).toUpperCase())}</text>`));
+            const cls = k.includes("apple") ? " is-ap" : k.includes("shop") ? " is-sp" : (k.includes("amex") || k.includes("american")) ? " is-ax" : "";
+            return `<span class="ic-pi${cls}" aria-label="${esc(g)}" title="${esc(g)}">${svg}</span>`;
+          }).join("")}</div></div>`;
           const tbHtml = `${rTrust(c)}${payHtml}`;
-          if (c.position === "bottom") tbBot += tbHtml;
+          if (c.position === "bottom") tbBot += `<div class="ic-tb-bot">${tbHtml}</div>`;
           else tbTop += tbHtml;
         } else if (w.widgetType === "CHECKOUT_BUTTON") {
           if (isEmptyCart) continue;
@@ -191,13 +213,13 @@
           const contTxt = !rawCont || /^continue shopping$/i.test(rawCont.trim()) ? "Continue Shopping" : rawCont;
           const rawCo = c.checkoutText || "";
           const coTxt = !rawCo || /^proceed to checkout$/i.test(rawCo.trim()) ? "Checkout" : rawCo;
-          const rowsBlock = `${discRowsHtml}${hasFreeShip ? `<div class="ic-sr"><span>Shipping</span><span class="ic-free">Free</span></div>` : ""}`;
+          const rowsBlock = `${discRowsHtml}${hasFreeShip ? `<div class="ic-sr"><span>Shipping</span><span class="ic-free">Free</span></div>` : ""}${addonOn && addonDisplayCents > 0 ? `<div class="ic-sr"><span>${esc(adCfg.productAddonTitle || "Priority Handling")}</span><span class="ic-addon-amt">+${money(addonDisplayCents)}</span></div>` : ""}`;
           const showCont = !isFull && c.showContinueShopping !== false;
           ft += `<div class="ic-co">${rowsBlock ? `<div class="ic-co-rows">${rowsBlock}</div>` : ""}${dsn.enableSubtotalLine !== false ? `<div class="ic-st-wrap${rowsBlock ? " has-top-bdr" : ""}"><div class="ic-st-row"><span class="ic-st-lbl">Subtotal</span><div class="ic-st-val">${preTotal > subTotal && dsn.showCmp !== false ? `<span class="ic-cmp">${money(preTotal)}</span>` : ""}<span>${money(subTotal)}</span></div></div><div class="ic-st-sub">Shipping and taxes calculated at checkout.</div></div>` : ""}<div class="ic-co-btns">${btn("ic-btn", `data-icart-checkout="1"${termsBlocked ? " disabled" : ""}`, `${ICO.lk}<span>${esc(coTxt)}</span>`)}${showCont ? btn("ic-cbtn", 'data-icart-close="1"', `${ICO.arrL || "<span>&larr;</span>"}<span>${esc(contTxt)}</span>`) : ""}</div></div>`;
         }
       } catch (e) { window.__icartErr = e; }
     }
-    return `${hd}<div class="ic-ldr" aria-hidden="true"><span class="ic-ldr-bar"></span></div><div class="icart-scroll-body">${bd}</div>${tbTop}${ft}${tbBot}`;
+    return `${hd}<div class="ic-ldr" aria-hidden="true"><span class="ic-ldr-bar"></span></div><div class="icart-scroll-body">${bd}${tbTop}</div>${ft}${tbBot}`;
   };
 
   window.__icartCmp = (st, fetchFn, onDone) => {

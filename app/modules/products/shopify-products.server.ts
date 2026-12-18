@@ -481,3 +481,319 @@ export async function fetchShopCurrency(admin: AdminGraphqlClient): Promise<{
     return { currencyCode: "USD", moneyFormat: "${{amount}}" };
   }
 }
+
+export async function ensureAddonProductVariant(
+  admin: AdminGraphqlClient,
+  input: {
+    title: string;
+    priceCents: number;
+    existingVariantId?: string | null;
+  },
+): Promise<{
+  variantId: string | null;
+  productId: string | null;
+  published: boolean;
+  warning?: string;
+}> {
+  const cleanTitle = input.title.trim() || "Priority Handling";
+  const priceStr = (Math.max(0, Math.round(input.priceCents)) / 100).toFixed(2);
+
+  try {
+    let productId: string | null = null;
+    let variantId: string | null = null;
+    let currentTitle = "";
+    let currentStatus = "";
+    let currentPrice = "";
+    let isManagedAddon = false;
+
+    if (input.existingVariantId) {
+      const lookupRes = await admin.graphql(
+        `#graphql
+        query FindAddonVariant($id: ID!) {
+          productVariant(id: $id) {
+            id
+            price
+            product {
+              id
+              title
+              status
+              tags
+              publishedOnCurrentPublication
+            }
+          }
+        }`,
+        { variables: { id: input.existingVariantId } },
+      );
+      const lookupJson = (await lookupRes.json()) as {
+        data?: {
+          productVariant?: {
+            id?: string;
+            price?: string;
+            product?: {
+              id?: string;
+              title?: string;
+              status?: string;
+              tags?: string[];
+              publishedOnCurrentPublication?: boolean;
+            };
+          } | null;
+        };
+      };
+      const pv = lookupJson.data?.productVariant;
+      if (pv?.id && pv.product?.id) {
+        variantId = pv.id;
+        productId = pv.product.id;
+        currentTitle = pv.product.title ?? "";
+        currentStatus = pv.product.status ?? "";
+        currentPrice = pv.price ?? "";
+        isManagedAddon = (pv.product.tags ?? []).includes("cartzen-addon");
+        if (!isManagedAddon && currentStatus === "ACTIVE") {
+          // Merchant explicitly linked one of their own store variants — keep it intact.
+          return {
+            variantId,
+            productId,
+            published: pv.product.publishedOnCurrentPublication !== false,
+          };
+        }
+      }
+    }
+
+    if (!variantId) {
+      const tagRes = await admin.graphql(
+        `#graphql
+        query FindManagedAddonProduct($query: String!) {
+          products(first: 1, query: $query) {
+            nodes {
+              id
+              title
+              status
+              variants(first: 1) {
+                nodes {
+                  id
+                  price
+                }
+              }
+            }
+          }
+        }`,
+        { variables: { query: "tag:cartzen-addon" } },
+      );
+      const tagJson = (await tagRes.json()) as {
+        data?: {
+          products?: {
+            nodes?: Array<{
+              id: string;
+              title: string;
+              status: string;
+              variants?: { nodes?: Array<{ id: string; price: string }> };
+            }>;
+          };
+        };
+      };
+      const existing = tagJson.data?.products?.nodes?.[0];
+      const firstVar = existing?.variants?.nodes?.[0];
+      if (existing?.id && firstVar?.id) {
+        productId = existing.id;
+        variantId = firstVar.id;
+        currentTitle = existing.title;
+        currentStatus = existing.status;
+        currentPrice = firstVar.price;
+        isManagedAddon = true;
+      }
+    }
+
+    if (!variantId || !productId) {
+      const createRes = await admin.graphql(
+        `#graphql
+        mutation CreateCartzenAddonProduct($product: ProductCreateInput!) {
+          productCreate(product: $product) {
+            product {
+              id
+              title
+              status
+              variants(first: 1) {
+                nodes {
+                  id
+                  price
+                }
+              }
+            }
+            userErrors {
+              field
+              message
+            }
+          }
+        }`,
+        {
+          variables: {
+            product: {
+              title: cleanTitle,
+              status: "ACTIVE",
+              productType: "Cartzen Add-on",
+              tags: ["cartzen-addon"],
+            },
+          },
+        },
+      );
+      const createJson = (await createRes.json()) as {
+        data?: {
+          productCreate?: {
+            product?: {
+              id?: string;
+              title?: string;
+              variants?: { nodes?: Array<{ id: string; price: string }> };
+            } | null;
+            userErrors?: Array<{ message: string }>;
+          };
+        };
+        errors?: Array<{ message: string }>;
+      };
+      const created = createJson.data?.productCreate?.product;
+      const createdVar = created?.variants?.nodes?.[0];
+      if (!created?.id || !createdVar?.id) {
+        const msg =
+          createJson.data?.productCreate?.userErrors?.[0]?.message ||
+          createJson.errors?.[0]?.message ||
+          "Could not create Shopify add-on product.";
+        return { variantId: null, productId: null, published: false, warning: msg };
+      }
+      productId = created.id;
+      variantId = createdVar.id;
+      currentTitle = created.title ?? "";
+      currentStatus = "ACTIVE";
+      currentPrice = createdVar.price ?? "";
+      isManagedAddon = true;
+    }
+
+    if (isManagedAddon && (currentTitle !== cleanTitle || currentStatus !== "ACTIVE")) {
+      await admin.graphql(
+        `#graphql
+        mutation UpdateCartzenAddonProduct($product: ProductUpdateInput!) {
+          productUpdate(product: $product) {
+            product { id }
+            userErrors { message }
+          }
+        }`,
+        {
+          variables: {
+            product: { id: productId, title: cleanTitle, status: "ACTIVE" },
+          },
+        },
+      );
+    }
+
+    if (moneyStrToCents(currentPrice) !== Math.round(input.priceCents) || isManagedAddon) {
+      const bulkRes = await admin.graphql(
+        `#graphql
+        mutation UpdateCartzenAddonVariant($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+          productVariantsBulkUpdate(productId: $productId, variants: $variants) {
+            productVariants { id price }
+            userErrors { message }
+          }
+        }`,
+        {
+          variables: {
+            productId,
+            variants: [
+              {
+                id: variantId,
+                price: priceStr,
+                inventoryPolicy: "CONTINUE",
+                inventoryItem: { tracked: false, requiresShipping: false },
+              },
+            ],
+          },
+        },
+      );
+      const bulkJson = (await bulkRes.json()) as {
+        data?: {
+          productVariantsBulkUpdate?: {
+            userErrors?: Array<{ message: string }>;
+          };
+        };
+        errors?: Array<{ message: string }>;
+      };
+      if (bulkJson.errors?.length || bulkJson.data?.productVariantsBulkUpdate?.userErrors?.length) {
+        await admin.graphql(
+          `#graphql
+          mutation UpdateCartzenAddonVariantFallback($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+            productVariantsBulkUpdate(productId: $productId, variants: $variants) {
+              productVariants { id }
+            }
+          }`,
+          {
+            variables: {
+              productId,
+              variants: [{ id: variantId, price: priceStr, inventoryPolicy: "CONTINUE" }],
+            },
+          },
+        );
+      }
+    }
+
+    let published = false;
+    try {
+      const pubListRes = await admin.graphql(
+        `#graphql
+        query AddonOnlineStorePub {
+          publications(first: 15) {
+            nodes {
+              id
+              name
+            }
+          }
+        }`,
+      );
+      const pubListJson = (await pubListRes.json()) as {
+        data?: { publications?: { nodes?: Array<{ id: string; name: string }> } };
+        errors?: Array<{ message: string }>;
+      };
+      const pubs = pubListJson.data?.publications?.nodes ?? [];
+      const targetPubs = pubs.filter((p) => /online\s*store/i.test(p.name));
+      const chosenPubs = targetPubs.length ? targetPubs : pubs.slice(0, 1);
+      if (chosenPubs.length > 0) {
+        const pubRes = await admin.graphql(
+          `#graphql
+          mutation PublishCartzenAddon($id: ID!, $input: [PublicationInput!]!) {
+            publishablePublish(id: $id, input: $input) {
+              userErrors { message }
+            }
+          }`,
+          {
+            variables: {
+              id: productId,
+              input: chosenPubs.map((p) => ({ publicationId: p.id })),
+            },
+          },
+        );
+        const pubJson = (await pubRes.json()) as {
+          data?: { publishablePublish?: { userErrors?: Array<{ message: string }> } };
+          errors?: Array<{ message: string }>;
+        };
+        if (!pubJson.errors?.length && !pubJson.data?.publishablePublish?.userErrors?.length) {
+          published = true;
+        }
+      }
+    } catch {
+      published = false;
+    }
+
+    return {
+      variantId,
+      productId,
+      published,
+      ...(!published && isManagedAddon
+        ? {
+            warning: `Created "${cleanTitle}" ($${priceStr}) in Shopify. Make sure its Online Store sales channel is enabled in Shopify Admin -> Products (or pick an already-published product under Linked Add-on Product).`,
+          }
+        : {}),
+    };
+  } catch (err) {
+    return {
+      variantId: input.existingVariantId ?? null,
+      productId: null,
+      published: false,
+      warning: err instanceof Error ? err.message : "Could not sync add-on product.",
+    };
+  }
+}

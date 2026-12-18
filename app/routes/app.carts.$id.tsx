@@ -427,57 +427,57 @@ export default function VisualCartEditorPage() {
   const activeSidebarItem =
     SIDEBAR_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeModule) ?? SIDEBAR_GROUPS[0].items[0];
 
-  const modeShortLabel = "Drawer";
+  const hasBanners = Boolean(
+    (actionData && "message" in actionData && actionData.message) ||
+      (actionData && "error" in actionData && actionData.error) ||
+      productsError ||
+      (syncWarning && !(actionData && "warning" in actionData && actionData.warning)),
+  );
   const hasActiveForm =
     activeModule === "design" || activeModule === "settings" || Boolean(activeWidget);
 
   return (
-    <s-page inlineSize="large" heading={`Cart Editor · ${template.name}`}>
-      <div className="cfg-stack" style={{ paddingTop: "8px" }}>
-        {actionData && "message" in actionData && actionData.message ? (
-          <s-banner tone={"warning" in actionData && actionData.warning ? "warning" : "success"} heading={actionData.message} />
-        ) : null}
-        {actionData && "error" in actionData && actionData.error ? (
-          <s-banner tone="critical" heading={actionData.error} />
-        ) : null}
-        {productsError ? <s-banner tone="warning" heading={`Catalog notice: ${productsError}`} /> : null}
-        {syncWarning && !(actionData && "warning" in actionData && actionData.warning) ? (
-          <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
-        ) : null}
+    <div className="upcart-editor-page">
+      {hasBanners ? (
+        <div className="upcart-editor-banners">
+          {actionData && "message" in actionData && actionData.message ? (
+            <s-banner tone={"warning" in actionData && actionData.warning ? "warning" : "success"} heading={actionData.message} />
+          ) : null}
+          {actionData && "error" in actionData && actionData.error ? (
+            <s-banner tone="critical" heading={actionData.error} />
+          ) : null}
+          {productsError ? <s-banner tone="warning" heading={`Catalog notice: ${productsError}`} /> : null}
+          {syncWarning && !(actionData && "warning" in actionData && actionData.warning) ? (
+            <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
+          ) : null}
+        </div>
+      ) : null}
 
-        <div className="upcart-editor-shell">
-          <div className="upcart-topbar">
-            <div className="upcart-topbar-left">
-              <Link to="/app/carts" className="upcart-back-btn" title="Back to All Carts" aria-label="Back to All Carts">
-                <EditorIcon name="arrowLeft" size={15} />
-              </Link>
-              <div className="upcart-breadcrumb">
-                <span className="upcart-breadcrumb-ico">
-                  <EditorIcon name="cart" size={14} />
-                </span>
-                <strong>Cart Editor</strong>
-                <span className="upcart-breadcrumb-sep">/</span>
-                <span className="upcart-breadcrumb-mode">{modeShortLabel}</span>
-              </div>
-              <span className={`upcart-live-pill ${template.status === "ACTIVE" ? "" : "is-draft"}`}>
-                <span className="upcart-live-pill-dot" />
-                <span>{template.status === "ACTIVE" ? "Live" : "Draft"}</span>
-              </span>
-            </div>
+      <div className="upcart-editor-shell">
+        <div className="upcart-topbar">
+          <div className="upcart-topbar-left">
+            <Link to="/app/carts" className="upcart-back-btn" title="Back to All Carts" aria-label="Back to All Carts">
+              <EditorIcon name="arrowLeft" size={15} />
+            </Link>
+            <select
+              className="upcart-top-select"
+              aria-label="Switch cart template"
+              value={template.id}
+              onChange={(e) => navigate(`/app/carts/${e.target.value}`)}
+            >
+              {allTemplates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.status === "ACTIVE" ? "Live" : "Draft"})
+                </option>
+              ))}
+            </select>
+            <span className={`upcart-live-pill ${template.status === "ACTIVE" ? "" : "is-draft"}`}>
+              <span className="upcart-live-pill-dot" />
+              <span>{template.status === "ACTIVE" ? "Live" : "Draft"}</span>
+            </span>
+          </div>
 
-            <div className="upcart-topbar-right">
-              <select
-                className="upcart-top-select"
-                aria-label="Switch cart template"
-                value={template.id}
-                onChange={(e) => navigate(`/app/carts/${e.target.value}`)}
-              >
-                {allTemplates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.status === "ACTIVE" ? "Live" : "Draft"})
-                  </option>
-                ))}
-              </select>
+          <div className="upcart-topbar-right">
 
               <div className="upcart-actions-wrap">
                 <button
@@ -841,7 +841,6 @@ export default function VisualCartEditorPage() {
           </div>
         </div>
       </div>
-    </s-page>
   );
 }
 

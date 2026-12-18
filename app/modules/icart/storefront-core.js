@@ -5,7 +5,7 @@
   }
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: false, terms: false, sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: true, lastUserIntentAt: 0, unloading: false, perfObs: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: false, terms: false, addonErr: "", sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: true, lastUserIntentAt: 0, unloading: false, perfObs: false };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
@@ -59,6 +59,59 @@
     }
     return root;
   };
+
+  const addonMeta = (tmpl) => {
+    const adW = tmpl?.widgets?.find((w) => w.widgetType === "CHECKOUT_ADDONS" && w.enabled !== false);
+    const adCfg = adW?.config || {};
+    return { adW, adCfg, adVid: adCfg.productAddonVariantId ? gid(adCfg.productAddonVariantId) : "" };
+  };
+  const isAddonIt = (it, adVid) =>
+    H()?.isAddon
+      ? H().isAddon(it, adVid)
+      : Boolean(it?.properties?._icart_addon === "true" || it?.properties?._icart_addon === true || (adVid && String(it.variant_id) === String(adVid)));
+
+  async function syncAddon(cart, tmpl) {
+    if (!cart || S.syncing || !S.boot) return false;
+    const { adW, adCfg, adVid } = addonMeta(tmpl);
+    const items = cart.items || [];
+    const addonItems = items.filter((it) => isAddonIt(it, adVid));
+    const paidItems = items.filter(
+      (it) => !(it?.properties?._icart_gift === "true" || it?.properties?._icart_gift === true || isAddonIt(it, adVid)),
+    );
+    const wantOn = Boolean(paidItems.length > 0 && adW && adCfg.enableProductAddon && cart.attributes?._icart_addon === "yes");
+    S.syncing = true;
+    try {
+      if (!wantOn) {
+        if (!addonItems.length && cart.attributes?._icart_addon !== "yes") return false;
+        const upd = { attributes: { _icart_addon: "no" } };
+        if (addonItems.length) {
+          upd.updates = {};
+          for (const it of addonItems) upd.updates[String(it.key || it.variant_id)] = 0;
+        }
+        await api(S.boot.cartUpdateUrl || "/cart/update", upd);
+        return true;
+      }
+      if (!adVid) return false;
+      if (addonItems.length === 0) {
+        const props = { _icart_addon: "true" };
+        if (adCfg.includeAddonTracking !== false) props.Service = adCfg.productAddonTitle || "Priority Handling";
+        const r = await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(adVid) || adVid, quantity: 1, properties: props }] });
+        if (!r?.ok) {
+          S.addonErr = "Add-on product is unavailable for checkout. Ensure it is active and published in Shopify.";
+          await api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: "no" } });
+        }
+        return true;
+      }
+      if (addonItems.length > 1 || Number(addonItems[0]?.quantity || 0) > 1) {
+        const upd = { updates: { [String(addonItems[0].key || addonItems[0].variant_id)]: 1 } };
+        for (let i = 1; i < addonItems.length; i++) upd.updates[String(addonItems[i].key || addonItems[i].variant_id)] = 0;
+        await api(S.boot.cartUpdateUrl || "/cart/update", upd);
+        return true;
+      }
+      return false;
+    } catch (e) { logErr(e); return false; }
+    finally { S.syncing = false; }
+  }
 
   async function syncGifts(cart, ev) {
     if (!ev || S.syncing || !S.boot) return false;
@@ -191,6 +244,10 @@
           const r2 = await fetchCart();
           if (r2.ok && seq === S.refreshSeq) S.cart = await r2.json();
         }
+        if (await syncAddon(S.cart, tmpl)) {
+          const r3 = await fetchCart();
+          if (r3.ok && seq === S.refreshSeq) S.cart = await r3.json();
+        }
       }
       const adW = tmpl?.widgets?.find((w) => w.widgetType === "CHECKOUT_ADDONS" && w.enabled !== false);
       const pVid = adW?.config?.protectionVariantId ? gid(adW.config.protectionVariantId) : "";
@@ -275,7 +332,7 @@
     const buildCtx = (tmpl) => {
       const cart = S.cart || { items: [], item_count: 0, total_price: 0 };
       const pbW = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen, recs: getRecProducts(cart), showUpsells: S.boot?.showUpsells !== false };
+      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, addonErr: S.addonErr, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen, recs: getRecProducts(cart), showUpsells: S.boot?.showUpsells !== false };
     };
     const root = ensureMount(Boolean(ov));
     if (root && ov) {
@@ -447,7 +504,32 @@
       const db = t.closest("[data-icart-discount-apply]");
       if (db) { ev.preventDefault(); S.code = db.closest(".icart-w-discount")?.querySelector("[data-icart-discount-input]")?.value.trim() || ""; return renderAll(); }
       if (t.closest("[data-icart-discount-clear]")) { ev.preventDefault(); S.code = ""; return renderAll(); }
-      if (t.closest("[data-icart-checkout]")) { ev.preventDefault(); window.location.href = S.code.trim() ? `/checkout?discount=${encodeURIComponent(S.code.trim())}` : "/checkout"; return; }
+      if (t.closest("[data-icart-checkout]")) {
+        ev.preventDefault();
+        void (async () => {
+          setBusy(1);
+          try {
+            await S.mutQ;
+            const tmpl = overlayTmpl(S.boot?.config) || S.boot?.config?.fullCart;
+            const { adW, adCfg, adVid } = addonMeta(tmpl);
+            if (adW && adCfg.enableProductAddon && S.cart?.attributes?._icart_addon === "yes" && adVid) {
+              const hasIt = (S.cart?.items || []).some((it) => isAddonIt(it, adVid));
+              if (!hasIt) {
+                const props = { _icart_addon: "true" };
+                if (adCfg.includeAddonTracking !== false) props.Service = adCfg.productAddonTitle || "Priority Handling";
+                await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(adVid) || adVid, quantity: 1, properties: props }] });
+              }
+            }
+          } catch (e) { logErr(e); }
+          finally {
+            setBusy(-1);
+            const rootRaw = window.Shopify?.routes?.root || "/";
+            const rootUrl = rootRaw.endsWith("/") ? rootRaw : `${rootRaw}/`;
+            window.location.href = S.code.trim() ? `${rootUrl}checkout?discount=${encodeURIComponent(S.code.trim())}` : `${rootUrl}checkout`;
+          }
+        })();
+        return;
+      }
       if (!S.boot) reinit();
       if (isActive() && !t.closest('#icart-root,.icart-full-cart-mount,form[action*="/cart/add"],[name="add"]')) {
         const cartPath = (S.boot?.cartUrl || "/cart").replace(/\/$/, "");
@@ -478,7 +560,32 @@
       } else if (t.matches("[data-icart-terms]")) { S.terms = Boolean(t.checked); renderAll(); }
       else if (t.matches("[data-icart-note]")) void api(S.boot.cartUpdateUrl || "/cart/update", { note: t.value });
       else if (t.matches("[data-icart-sub]")) void enqueue(() => api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_subscribe: t.checked ? "yes" : "no" } }).then(() => refresh(true)));
-      else if (t.matches("[data-icart-addon]")) void enqueue(() => api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: t.checked ? "yes" : "no" } }).then(() => refresh(true)));
+      else if (t.matches("[data-icart-addon]")) {
+        const wantOn = Boolean(t.checked);
+        S.addonErr = "";
+        void enqueue(async () => {
+          const tmpl = overlayTmpl(S.boot.config) || S.boot.config?.fullCart;
+          const { adW, adCfg, adVid } = addonMeta(tmpl);
+          const curItems = S.cart?.items || [];
+          const addonItems = curItems.filter((it) => isAddonIt(it, adVid));
+          const upd = { attributes: { _icart_addon: wantOn ? "yes" : "no" } };
+          if (!wantOn && addonItems.length) {
+            upd.updates = {};
+            for (const it of addonItems) upd.updates[String(it.key || it.variant_id)] = 0;
+          }
+          await api(S.boot.cartUpdateUrl || "/cart/update", upd);
+          if (wantOn && adW && adCfg.enableProductAddon && adVid && !addonItems.length) {
+            const props = { _icart_addon: "true" };
+            if (adCfg.includeAddonTracking !== false) props.Service = adCfg.productAddonTitle || "Priority Handling";
+            const addRes = await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(adVid) || adVid, quantity: 1, properties: props }] });
+            if (!addRes?.ok) {
+              S.addonErr = "Add-on item could not be added for checkout. Ensure it is active and published in Shopify.";
+              await api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: "no" } });
+            }
+          }
+          await refresh(true);
+        });
+      }
     });
 
     const onCartNetworkChange = (url) => {
@@ -638,6 +745,9 @@
         for (const el of document.querySelectorAll("[data-icart-timer-mins]")) {
           const tpl = el.getAttribute("data-icart-timer-tpl") || "Your products are reserved for {TIMER} minutes!";
           el.textContent = tpl.replace(/\{\{time\}\}|\{TIMER\}/g, H().timerFmt(el.getAttribute("data-icart-timer-mins")));
+        }
+        for (const bar of document.querySelectorAll("[data-icart-timer-bar]")) {
+          if (H().timerPct) bar.style.width = `${H().timerPct(bar.getAttribute("data-icart-timer-bar"))}%`;
         }
         const vp = document.querySelector("[data-icart-slider]");
         if (vp && S.open && S.upOpen) {

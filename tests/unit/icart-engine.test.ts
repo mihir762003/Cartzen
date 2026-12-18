@@ -1875,4 +1875,127 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     const minCss = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-storefront.css"), "utf8");
     expect(minCss).toContain(".icart-drawer.is-mbottom:not(.is-popup)");
   });
+
+  it("renders redesigned timer, priority handling switch, 3-column trust card, and EXPRESS CHECKOUT real payment cards", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const widgetsCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-widgets.js"), "utf8");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-US" } },
+      navigator: { language: "en-US" },
+      sessionStorage: { getItem: () => null, setItem: () => {} },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    vm.runInNewContext(widgetsCode, sandbox);
+
+    const H = (sandbox.window as Record<string, unknown>).__icartH as {
+      moneyFmt: (b: unknown, c: number, cart?: unknown) => string;
+      evalProgress: (b: unknown, cart: unknown, pb: unknown) => unknown;
+    };
+    const renderHtml = (sandbox.window as Record<string, unknown>).__icartRenderHtml as (t: unknown, f: boolean, s: unknown) => string;
+    const boot = { shopCurrency: "USD", cartCurrency: "USD", moneyFormat: "${{amount}}", locale: "en-US" };
+    const cart = {
+      currency: "USD",
+      item_count: 1,
+      total_price: 3000,
+      original_total_price: 3000,
+      items: [{ id: 1, quantity: 1, price: 3000, original_line_price: 3000, final_line_price: 3000, title: "Black Leather Bag" }],
+    };
+    const pbEv = H.evalProgress(boot, cart, { tiers: [{ id: "t1", title: "Free Shipping", rewardType: "FREE_SHIPPING", thresholdType: "SUBTOTAL", thresholdValue: 5000, discountValue: 0 }] });
+
+    const html = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Shopping Cart", showItemCount: true } },
+          { id: "w-tm", widgetType: "COUNTDOWN_TIMER", enabled: true, position: 1, config: { minutes: 9, messageTemplate: "Your cart is reserved for {{time}}" } },
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 2, config: {} },
+          { id: "w-ad", widgetType: "CHECKOUT_ADDONS", enabled: true, position: 3, config: { enableProductAddon: true, productAddonTitle: "Priority Handling", productAddonPriceCents: 499 } },
+          { id: "w-tb", widgetType: "TRUST_BADGES", enabled: true, position: 4, config: { showTrustBar: true, showPaymentIcons: true, paymentGateways: ["Apple Pay", "Google Pay", "Shop Pay", "Visa"] } },
+          { id: "w-co", widgetType: "CHECKOUT_BUTTON", enabled: true, position: 5, config: { checkoutText: "Checkout" } },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+
+    expect(html).toContain("Your cart is reserved for");
+    expect(html).toContain('class="ic-tm-pill"');
+    expect(html).toContain("08:59");
+    expect(html).toContain('class="ic-tm-bar"');
+    expect(html).toContain("Priority Handling");
+    expect(html).toContain("+$4.99");
+    expect(html).toContain("Expedited dispatch &amp; insured care");
+    expect(html).toContain('class="ic-sw-inp" data-icart-addon="1"');
+    expect(html).toContain('class="ic-tb-card"');
+    expect(html).toContain("Free Shipping");
+    expect(html).toContain("Orders $50+");
+    expect(html).toContain("Easy Returns");
+    expect(html).toContain("30-day window");
+    expect(html).toContain("Best Price");
+    expect(html).toContain("Guaranteed");
+    expect(html).toContain("EXPRESS CHECKOUT");
+    expect(html).toContain('aria-label="Apple Pay"');
+    expect(html).toContain('aria-label="Google Pay"');
+    expect(html).toContain('aria-label="Shop Pay"');
+    expect(html).toContain('aria-label="Visa"');
+    expect(html).toContain("VISA");
+
+    // Priority Handling toggled ON without real variant yet (optimistic/fallback): updates Subtotal to $34.99 and excludes from items list
+    const addonCart = {
+      ...cart,
+      attributes: { _icart_addon: "yes" },
+    };
+    const addonHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Shopping Cart", showItemCount: true } },
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-ad", widgetType: "CHECKOUT_ADDONS", enabled: true, position: 2, config: { enableProductAddon: true, productAddonTitle: "Priority Handling", productAddonPriceCents: 499 } },
+          { id: "w-co", widgetType: "CHECKOUT_BUTTON", enabled: true, position: 3, config: { checkoutText: "Checkout" } },
+        ],
+      },
+      false,
+      { cart: addonCart, cartLoading: false, pbEv, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, addonCart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+    expect(addonHtml).toContain("+$4.99");
+    expect(addonHtml).toContain("$34.99");
+    expect(addonHtml).toContain("1 item");
+
+    // Priority Handling as real synced Shopify line item: no double-counting ($34.99), hidden from .ic-items cards, keeps header count at 1
+    const realAddonCart = {
+      currency: "USD",
+      item_count: 2,
+      total_price: 3499,
+      original_total_price: 3499,
+      attributes: { _icart_addon: "yes" },
+      items: [
+        { id: 1, key: "k1", variant_id: 1, quantity: 1, price: 3000, original_line_price: 3000, final_line_price: 3000, product_title: "Black Leather Bag", title: "Black Leather Bag" },
+        { id: 99, key: "k99", variant_id: 99901, quantity: 1, price: 499, original_line_price: 499, final_line_price: 499, product_title: "Priority Handling", title: "Priority Handling", properties: { _icart_addon: "true" } },
+      ],
+    };
+    const realAddonHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Shopping Cart", showItemCount: true } },
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-ad", widgetType: "CHECKOUT_ADDONS", enabled: true, position: 2, config: { enableProductAddon: true, productAddonTitle: "Priority Handling", productAddonPriceCents: 499, productAddonVariantId: "gid://shopify/ProductVariant/99901" } },
+          { id: "w-co", widgetType: "CHECKOUT_BUTTON", enabled: true, position: 3, config: { checkoutText: "Checkout" } },
+        ],
+      },
+      false,
+      { cart: realAddonCart, cartLoading: false, pbEv, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, realAddonCart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+    expect(realAddonHtml).toContain('<span class="ic-hd-cnt is-pill">1</span>');
+    expect(realAddonHtml).toContain('<span class="ic-items-cnt">1 item</span>');
+    expect(realAddonHtml).toContain("$34.99");
+    expect(realAddonHtml).not.toContain('data-icart-key="k99"');
+  });
 });

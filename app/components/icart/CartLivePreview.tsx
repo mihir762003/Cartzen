@@ -300,26 +300,73 @@ export function CartLivePreview({
   const timerCfg = (timerW?.configJson ?? {}) as Partial<CountdownTimerWidgetConfig>;
   const renderAnnouncement = () => {
     if (!timerW) return null;
-    const tpl = timerCfg.messageTemplate || "Your products are reserved for {TIMER} minutes!";
-    const msg = tpl.replace(/\{\{time\}\}|\{TIMER\}/g, `${String(timerCfg.minutes ?? 10).padStart(2, "0")}:00`);
+    const tpl = timerCfg.messageTemplate || "Your cart is reserved for {{time}}";
+    const parts = tpl.split(/\{\{time\}\}|\{TIMER\}/);
+    const leadTxt = (parts.length > 1 ? parts[0] : tpl).trim() || "Your cart is reserved for";
+    const timeStr = `${String(timerCfg.minutes ?? 10).padStart(2, "0")}:00`;
     return (
       <div
         role="presentation"
         onClick={() => onSelectWidget?.(timerW.id)}
         style={{
-          margin: "10px 16px 0",
-          padding: timerCfg.height === "slim" ? "5px 10px" : timerCfg.height === "thick" ? "11px 14px" : "8px 12px",
-          borderRadius: "8px",
-          background: timerCfg.bgColor || "#CDF0F0",
-          border: `1px solid ${timerCfg.borderColor || "#C5F6FD"}`,
-          textAlign: "center",
-          fontSize: `${timerCfg.fontSizePx ?? 12}px`,
+          margin: "16px 16px 0",
+          padding: timerCfg.height === "slim" ? "7px 10px" : timerCfg.height === "thick" ? "13px 14px" : "10px 12px",
+          borderRadius: "14px",
+          background: timerCfg.bgColor || `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`,
+          border: `1px solid ${timerCfg.borderColor || `color-mix(in srgb, ${design.accentColor} 20%, ${design.borderColor})`}`,
+          display: "flex",
+          flexDirection: "column",
+          gap: timerCfg.height === "slim" ? "6px" : timerCfg.height === "thick" ? "10px" : "8px",
+          fontSize: `${timerCfg.fontSizePx ?? 12.5}px`,
           fontWeight: 600,
-          color: design.headingColor,
+          color: design.accentColor,
           cursor: "pointer",
         }}
       >
-        {msg}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0, flex: 1 }}>
+            <span
+              style={{
+                width: "26px",
+                height: "26px",
+                borderRadius: "9999px",
+                background: design.accentColor,
+                color: design.buttonTextColor || "#ffffff",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+              aria-hidden="true"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+              </svg>
+            </span>
+            <span style={{ lineHeight: 1.3 }}>{leadTxt}</span>
+          </div>
+          <span
+            style={{
+              background: design.cardColor || "#ffffff",
+              border: `1px solid ${design.borderColor}`,
+              borderRadius: "8px",
+              padding: "3px 8px",
+              fontSize: "12px",
+              fontWeight: 700,
+              lineHeight: "16px",
+              color: design.headingColor,
+              fontVariantNumeric: "tabular-nums",
+              boxShadow: "0 1px 2px rgba(0, 0, 0, 0.04)",
+              flexShrink: 0,
+            }}
+          >
+            {timeStr}
+          </span>
+        </div>
+        <div style={{ width: "100%", height: "3px", borderRadius: "999px", background: `color-mix(in srgb, ${design.accentColor} 18%, #ffffff)`, overflow: "hidden" }} aria-hidden="true">
+          <div style={{ height: "100%", width: "85%", borderRadius: "999px", background: design.accentColor }} />
+        </div>
       </div>
     );
   };
@@ -333,42 +380,101 @@ export function CartLivePreview({
     const showPay = cfg.showPaymentIcons !== false;
     if (!showBar && !showPay) return null;
 
+    const trustCells = [
+      {
+        title: "Free Shipping",
+        sub: "Orders $50+",
+        icon: (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M1 3h15v13H1zM16 8h4l3 3v5h-7V8z" />
+            <circle cx="5.5" cy="18.5" r="2.5" />
+            <circle cx="18.5" cy="18.5" r="2.5" />
+          </svg>
+        ),
+      },
+      {
+        title: "Easy Returns",
+        sub: "30-day window",
+        icon: (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+            <path d="M21 3v5h-5" />
+            <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+            <path d="M8 16H3v5" />
+          </svg>
+        ),
+      },
+      {
+        title: "Best Price",
+        sub: "Guaranteed",
+        icon: (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+        ),
+      },
+    ];
+
     return (
-      <div key={w.id} role="presentation" onClick={() => onSelectWidget?.(w.id)} style={{ cursor: "pointer" }}>
+      <div key={w.id} role="presentation" onClick={() => onSelectWidget?.(w.id)} style={{ cursor: "pointer", display: "flex", flexDirection: "column", gap: "12px" }}>
         {showBar ? (
-          cfg.badgeImageUrl ? (
-            <div style={{ padding: "6px 16px", textAlign: "center" }}>
-              <img src={cfg.badgeImageUrl} alt="Trust badges" style={{ maxHeight: "40px", maxWidth: "100%" }} />
-            </div>
-          ) : cfg.presetStyle === "payment_pills" ? (
-            <div style={{ padding: "8px 16px 6px", textAlign: "center", fontSize: "11px", color: "#4b5563", display: "flex", alignItems: "center", justifyContent: "center", gap: "5px" }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={design.accentColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              </svg>
-              <span>{cfg.badgesText || "30-Day Money Back Guarantee"}</span>
-            </div>
-          ) : (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", borderTop: `1px solid ${design.borderColor}`, background: "#ffffff" }}>
-              {[
-                { label: "Free Shipping", d: "M1 3h15v13H1zM16 8h4l3 3v5h-7V8zM5.5 18.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18.5 18.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" },
-                { label: "Easy Returns", d: "M1 4v6h6M3.51 15a9 9 0 1 0 2.13-9.36L1 10" },
-                { label: "Best Price", d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" },
-              ].map((b, i) => (
-                <div key={b.label} style={{ padding: "8px 6px", fontSize: "10px", fontWeight: 600, color: "#475569", borderRight: i < 2 ? `1px solid ${design.borderColor}` : "none", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: "3px" }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d={b.d} />
-                  </svg>
-                  <span>{b.label}</span>
-                </div>
-              ))}
-            </div>
-          )
+          <div style={{ background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, overflow: "hidden" }}>
+            {cfg.badgeImageUrl ? (
+              <div style={{ padding: "10px 16px", textAlign: "center" }}>
+                <img src={cfg.badgeImageUrl} alt="Trust badges" style={{ maxHeight: "40px", maxWidth: "100%" }} />
+              </div>
+            ) : cfg.presetStyle === "payment_pills" ? (
+              <div style={{ padding: "10px 16px", textAlign: "center", fontSize: "11.5px", fontWeight: 500, color: design.textColor, display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={design.accentColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+                <span>{cfg.badgesText || "30-Day Money Back Guarantee"}</span>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+                {trustCells.map((b, i) => (
+                  <div key={b.title} style={{ padding: "12px 6px", borderRight: i < 2 ? `1px solid ${design.borderColor}` : "none", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: "2px" }}>
+                    <span
+                      style={{
+                        width: "28px",
+                        height: "28px",
+                        borderRadius: "9999px",
+                        background: `color-mix(in srgb, ${design.accentColor} 12%, #ffffff)`,
+                        color: design.accentColor,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        marginBottom: "4px",
+                      }}
+                    >
+                      {b.icon}
+                    </span>
+                    <span style={{ fontSize: "11.5px", fontWeight: 600, lineHeight: "15px", color: design.headingColor }}>{b.title}</span>
+                    <span style={{ fontSize: "10.5px", fontWeight: 400, lineHeight: "14px", color: design.textColor }}>{b.sub}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         ) : null}
         {showPay ? (
-          <div style={{ padding: "6px 14px 8px", display: "flex", justifyContent: "center", gap: "6px", flexWrap: "wrap", borderTop: showBar ? "1px solid #eef2f6" : "none" }}>
-            {gws.map((g) => (
-              <PaymentIconBadge key={g} name={g} />
-            ))}
+          <div style={{ background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, padding: "12px", display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div style={{ textAlign: "center", fontSize: "10.5px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: design.textColor, lineHeight: "14px" }}>
+              EXPRESS CHECKOUT
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: gws.length <= 4 ? `repeat(${gws.length}, minmax(0, 1fr))` : "repeat(auto-fit, minmax(64px, 1fr))",
+                gap: "8px",
+              }}
+            >
+              {gws.map((g) => (
+                <PaymentIconBadge key={g} name={g} variant="card" />
+              ))}
+            </div>
           </div>
         ) : null}
       </div>
@@ -1039,23 +1145,93 @@ export function CartLivePreview({
           if (widget.widgetType === "CHECKOUT_ADDONS") {
             if (!hasActiveLines) return null;
             const cfg = widget.configJson as unknown as CheckoutAddonsWidgetConfig;
+            if (!cfg.enableSubscriptionUpgrade && !cfg.enableProductAddon && !cfg.enableTermsCheckbox) return null;
+            const renderSwitch = (checked: boolean, disabled: boolean, onChange: (val: boolean) => void) => (
+              <span style={{ position: "relative", display: "inline-flex", alignItems: "center", flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={(e) => onChange(e.target.checked)}
+                  style={{ position: "absolute", inset: 0, opacity: 0, margin: 0, cursor: disabled ? "not-allowed" : "pointer", zIndex: 2 }}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "40px",
+                    height: "22px",
+                    borderRadius: "9999px",
+                    background: checked ? design.accentColor : "#dfe4de",
+                    padding: "2px",
+                    boxSizing: "border-box",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    transition: "background 0.2s ease",
+                    opacity: disabled ? 0.55 : 1,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: "18px",
+                      height: "18px",
+                      borderRadius: "9999px",
+                      background: "#ffffff",
+                      boxShadow: "0 1px 3px rgba(0, 0, 0, 0.18)",
+                      transform: checked ? "translateX(18px)" : "translateX(0)",
+                      transition: "transform 0.2s ease",
+                    }}
+                  />
+                </span>
+              </span>
+            );
+            const boltIcon = (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+              </svg>
+            );
             return (
-              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, padding: "10px 12px 0", display: "flex", flexDirection: "column", gap: "6px", cursor: "pointer" }}>
-                <div role="presentation" onClick={(e) => e.stopPropagation()} style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, margin: "16px 16px 0", display: "flex", flexDirection: "column", gap: "8px", cursor: "pointer" }}>
+                <div role="presentation" onClick={(e) => e.stopPropagation()} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   {cfg.enableSubscriptionUpgrade ? (
-                    <label className="icart-check" style={{ justifyContent: "space-between", background: "#fff", border: "1px solid #eef2f6", padding: "9px 12px", borderRadius: "10px", fontSize: "12px" }}>
-                      <span>{(cfg.subscriptionLabel || "Upgrade to {{selling_plan_group_name}}").replace(/\{\{selling_plan_group_name\}\}/g, `Subscribe & Save ${cfg.subscriptionDiscountPct ?? 20}%`)}</span>
-                      <input type="checkbox" checked={subscribeOn} disabled={Boolean(subscribeOn && cfg.preventDowngrades)} onChange={(e) => setSubscribeOn(e.target.checked)} />
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", background: design.cardColor || "#ffffff", border: `1px solid ${design.borderColor}`, padding: "12px 14px", borderRadius: "16px", cursor: "pointer" }}>
+                      <span style={{ width: "36px", height: "36px", borderRadius: "10px", background: `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
+                        {boltIcon}
+                      </span>
+                      <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <span style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: design.headingColor }}>
+                            {(cfg.subscriptionLabel || "Upgrade to {{selling_plan_group_name}}").replace(/\{\{selling_plan_group_name\}\}/g, `Subscribe & Save ${cfg.subscriptionDiscountPct ?? 20}%`)}
+                          </span>
+                          <span style={{ display: "inline-flex", alignItems: "center", padding: "1px 7px", borderRadius: "9999px", background: `color-mix(in srgb, ${design.accentColor} 12%, #ffffff)`, color: design.accentColor, fontSize: "11.5px", fontWeight: 600, lineHeight: "16px" }}>
+                            Save {cfg.subscriptionDiscountPct ?? 20}%
+                          </span>
+                        </span>
+                        <span style={{ fontSize: "11.5px", lineHeight: "15px", color: design.textColor }}>Flexible recurring delivery</span>
+                      </span>
+                      {renderSwitch(subscribeOn, Boolean(subscribeOn && cfg.preventDowngrades), setSubscribeOn)}
                     </label>
                   ) : null}
                   {cfg.enableProductAddon && hasActiveLines ? (
-                    <label className="icart-check" style={{ justifyContent: "space-between", background: "#fff", border: "1px solid #eef2f6", padding: "9px 12px", borderRadius: "10px", fontSize: "12px" }}>
-                      <span>{cfg.productAddonTitle || "Priority Handling"} ({formatMoneyCents(cfg.productAddonPriceCents ?? 499, currencyCode)})</span>
-                      <input type="checkbox" checked={addonOn} onChange={(e) => setAddonOn(e.target.checked)} />
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", background: design.cardColor || "#ffffff", border: `1px solid ${design.borderColor}`, padding: "12px 14px", borderRadius: "16px", cursor: "pointer" }}>
+                      <span style={{ width: "36px", height: "36px", borderRadius: "10px", background: `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
+                        {boltIcon}
+                      </span>
+                      <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <span style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: design.headingColor }}>
+                            {cfg.productAddonTitle || "Priority Handling"}
+                          </span>
+                          <span style={{ display: "inline-flex", alignItems: "center", padding: "1px 7px", borderRadius: "9999px", background: `color-mix(in srgb, ${design.accentColor} 12%, #ffffff)`, color: design.accentColor, fontSize: "11.5px", fontWeight: 600, lineHeight: "16px" }}>
+                            +{formatMoneyCents(cfg.productAddonPriceCents ?? 499, currencyCode)}
+                          </span>
+                        </span>
+                        <span style={{ fontSize: "11.5px", lineHeight: "15px", color: design.textColor }}>Expedited dispatch &amp; insured care</span>
+                      </span>
+                      {renderSwitch(addonOn, false, setAddonOn)}
                     </label>
                   ) : null}
                   {cfg.enableTermsCheckbox ? (
-                    <label className="icart-check" style={{ fontSize: "11.5px" }}>
+                    <label className="icart-check" style={{ fontSize: "11.5px", padding: "10px 12px", borderRadius: "12px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff" }}>
                       <input type="checkbox" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} />
                       <span>{cfg.termsLabel || "I agree to terms & conditions"}</span>
                     </label>
@@ -1122,12 +1298,21 @@ export function CartLivePreview({
             const cfg = widget.configJson as unknown as CheckoutButtonWidgetConfig;
             const preTotalCents = estimatedTotalCents + totalSavingsCents;
             const hasSummaryRows = Boolean(
-              progressEval?.discountBreakdown?.length || appliedCode || tierDiscountCents > 0 || hasFreeShipping,
+              progressEval?.discountBreakdown?.length ||
+                appliedCode ||
+                tierDiscountCents > 0 ||
+                hasFreeShipping ||
+                productAddonCents > 0,
             );
             const headingFont = activeFontStack;
             return (
-              <div key={widget.id} style={{ marginTop: "16px", background: design.cardColor || "#ffffff", borderTop: `1px solid ${design.borderColor}`, boxShadow: "0 -1px 4px rgba(0, 0, 0, 0.04)" }}>
-                {topTrust.map(renderTrustBlock)}
+              <div key={widget.id}>
+                {topTrust.length ? (
+                  <div style={{ margin: "16px 16px 0", display: "flex", flexDirection: "column", gap: "12px" }}>
+                    {topTrust.map(renderTrustBlock)}
+                  </div>
+                ) : null}
+                <div style={{ marginTop: "16px", background: design.cardColor || "#ffffff", borderTop: `1px solid ${design.borderColor}`, boxShadow: "0 -1px 4px rgba(0, 0, 0, 0.04)" }}>
                 <div role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, padding: "17px 16px 24px", display: "flex", flexDirection: "column", gap: "8px", cursor: "pointer" }}>
                   {hasSummaryRows ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -1185,6 +1370,12 @@ export function CartLivePreview({
                           <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 600, letterSpacing: "0.2px" }}>Free</span>
                         </div>
                       ) : null}
+                      {productAddonCents > 0 ? (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
+                          <span>{addonsCfg.productAddonTitle || "Priority Handling"}</span>
+                          <span style={{ color: design.headingColor, fontWeight: 600 }}>+{formatMoneyCents(productAddonCents, currencyCode)}</span>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                   {design.enableSubtotalLine !== false ? (
@@ -1228,7 +1419,12 @@ export function CartLivePreview({
                     ) : null}
                   </div>
                 </div>
-                {bottomTrust.map(renderTrustBlock)}
+                {bottomTrust.length ? (
+                  <div style={{ padding: "0 16px 14px", display: "flex", flexDirection: "column", gap: "10px" }}>
+                    {bottomTrust.map(renderTrustBlock)}
+                  </div>
+                ) : null}
+              </div>
               </div>
             );
           }

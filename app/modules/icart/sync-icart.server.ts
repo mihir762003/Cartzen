@@ -1,5 +1,6 @@
 import { hasFeature, type PlanTierValue } from "../entitlements/shared";
 import {
+  ensureAddonProductVariant,
   syncOwnerJsonMetafields,
   type AdminGraphqlClient,
 } from "../products/shopify-products.server";
@@ -8,6 +9,7 @@ import {
   parseCartDesign,
   type CartDesignConfig,
   type CartModeValue,
+  type CheckoutAddonsWidgetConfig,
   type ProgressBarWidgetConfig,
   type ProgressTierSpec,
   type StoreTriggeredDiscount,
@@ -548,6 +550,22 @@ export async function syncICartToStorefront(
   }
 
   for (const tmpl of activeTemplates) {
+    for (const w of tmpl.widgets) {
+      if (!w.enabled || w.widgetType !== "CHECKOUT_ADDONS") continue;
+      const cfg = (w.configJson ?? {}) as Partial<CheckoutAddonsWidgetConfig>;
+      if (!cfg.enableProductAddon) continue;
+      const addonSync = await ensureAddonProductVariant(admin, {
+        title: cfg.productAddonTitle || "Priority Handling",
+        priceCents: Number(cfg.productAddonPriceCents ?? 499),
+        existingVariantId: cfg.productAddonVariantId ?? null,
+      });
+      if (addonSync.variantId && addonSync.variantId !== cfg.productAddonVariantId) {
+        const nextCfg = { ...cfg, productAddonVariantId: addonSync.variantId };
+        w.configJson = nextCfg as typeof w.configJson;
+        await scope.cartWidgets.update(w.id, { configJson: nextCfg });
+      }
+      if (addonSync.warning) warnings.push(addonSync.warning);
+    }
     await scope.cartTemplates.update(tmpl.id, { lastSyncedAt: new Date() });
   }
 
@@ -632,9 +650,16 @@ export async function ensureUnifiedDiscountSynced(
       }
     }
     for (const w of tmpl.widgets) {
-      if (!w.enabled || w.widgetType !== "PROGRESS_BAR") continue;
-      const cfg = (w.configJson ?? {}) as Partial<ProgressBarWidgetConfig>;
-      if (Array.isArray(cfg.tiers)) activeTiers.push(...cfg.tiers);
+      if (!w.enabled) continue;
+      if (w.widgetType === "PROGRESS_BAR") {
+        const cfg = (w.configJson ?? {}) as Partial<ProgressBarWidgetConfig>;
+        if (Array.isArray(cfg.tiers)) activeTiers.push(...cfg.tiers);
+      } else if (w.widgetType === "CHECKOUT_ADDONS") {
+        const cfg = (w.configJson ?? {}) as Partial<CheckoutAddonsWidgetConfig>;
+        if (cfg.enableProductAddon && !cfg.productAddonVariantId) {
+          needsSync = true;
+        }
+      }
     }
   }
 

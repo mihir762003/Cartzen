@@ -75,16 +75,23 @@
     }
   };
 
-  const timerFmt = (mins) => {
+  const timerRem = (mins) => {
     const key = "icart_timer_end", now = Date.now(), m = Math.max(0, Number(mins ?? 10));
-    if (!m) return "00:00";
+    if (!m) return { diff: 0, total: 1 };
     let end = Number(window.sessionStorage.getItem(key) || "0");
     if (!end || end < now) {
       end = now + m * 60000;
       try { window.sessionStorage.setItem(key, String(end)); } catch (e) { window.__icartErr = e; }
     }
-    const diff = Math.max(0, Math.floor((end - now) / 1000));
+    return { diff: Math.max(0, Math.floor((end - now) / 1000)), total: Math.max(1, Math.round(m * 60)) };
+  };
+  const timerFmt = (mins) => {
+    const { diff } = timerRem(mins);
     return `${String(Math.floor(diff / 60)).padStart(2, "0")}:${String(diff % 60).padStart(2, "0")}`;
+  };
+  const timerPct = (mins) => {
+    const { diff, total } = timerRem(mins);
+    return Math.max(0, Math.min(100, Math.round((diff / total) * 100)));
   };
 
   const applyCss = (cfg, t) => {
@@ -127,7 +134,7 @@
       const q = Number(it.quantity || 0);
       const lineFin = Number(it.final_line_price ?? (Number(it.price || 0) * q));
       const lineOrig = Number(it.original_line_price ?? (Number(it.price || 0) * q));
-      if (!(it.properties?._icart_gift === "true" || it.properties?._icart_gift === true)) {
+      if (!(it.properties?._icart_gift === "true" || it.properties?._icart_gift === true || it.properties?._icart_addon === "true" || it.properties?._icart_addon === true)) {
         paidSub += lineFin;
         origPaidSub += lineOrig;
         qty += q;
@@ -236,6 +243,10 @@
     bg20: fsvg(20, 20, "M5 20C4.45 20 3.97917 19.8042 3.5875 19.4125C3.19583 19.0208 3 18.55 3 18V7C3 6.45 3.19583 5.97917 3.5875 5.5875C3.97917 5.19583 4.45 5 5 5H6.5C6.5 3.75 6.9375 2.6875 7.8125 1.8125C8.6875 0.9375 9.75 0.5 11 0.5C12.25 0.5 13.3125 0.9375 14.1875 1.8125C15.0625 2.6875 15.5 3.75 15.5 5H17C17.55 5 18.0208 5.19583 18.4125 5.5875C18.8042 5.97917 19 6.45 19 7V18C19 18.55 18.8042 19.0208 18.4125 19.4125C18.0208 19.8042 17.55 20 17 20H5ZM5 18H17V7H15.5V9H13.5V7H8.5V9H6.5V7H5V18ZM8.5 5H13.5C13.5 4.3 13.2583 3.70833 12.775 3.225C12.2917 2.74167 11.7 2.5 11 2.5C10.3 2.5 9.70833 2.74167 9.225 3.225C8.74167 3.70833 8.5 4.3 8.5 5Z"),
     arrL: fsvg(13, 13, "M4.65953 7.21772L7.52447 10.0827L6.5 11.0936L1.90642 6.5L6.5 1.90642L7.52447 2.91735L4.65953 5.78228H11.0936V7.21772H4.65953Z"),
     ret: svg('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>', 14),
+    ret2: svg('<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/>', 14),
+    shOk: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>', 14),
+    clk: svg('<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>', 14),
+    bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>',
     sv: svg('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>'),
     empCart: svg('<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>', 20),
     empGift: svg('<path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>', 20),
@@ -263,23 +274,27 @@
   };
   const rTrust = (c) => {
     if (c.showTrustBar === false) return "";
-    if (c.badgeImageUrl) return `<div class="ic-tr"><img class="ic-tb-img" src="${esc(c.badgeImageUrl)}" alt="Trust badges" /></div>`;
-    if (c.presetStyle === "payment_pills") return `<div class="ic-tr"><div class="ic-trl">${ICO.sh}<span>${esc(c.badgesText || "30-Day Returns Guarantee")}</span></div></div>`;
-    return `<div class="ic-tb-grid"><div class="ic-tb-cell">${ICO.truck}<span>Free Shipping</span></div><div class="ic-tb-cell">${ICO.ret}<span>Easy Returns</span></div><div class="ic-tb-cell">${ICO.sh}<span>Best Price</span></div></div>`;
+    if (c.badgeImageUrl) return `<div class="ic-tb-card"><div class="ic-tr"><img class="ic-tb-img" src="${esc(c.badgeImageUrl)}" alt="Trust badges" /></div></div>`;
+    if (c.presetStyle === "payment_pills") return `<div class="ic-tb-card"><div class="ic-tr"><div class="ic-trl">${ICO.shOk}<span>${esc(c.badgesText || "30-Day Returns Guarantee")}</span></div></div></div>`;
+    const cell = (ic, ttl, sub) => `<div class="ic-tb-cell"><span class="ic-tb-ic">${ic}</span><span class="ic-tb-t">${ttl}</span><span class="ic-tb-s">${sub}</span></div>`;
+    return `<div class="ic-tb-card"><div class="ic-tb-grid">${cell(ICO.truck15, "Free Shipping", "Orders $50+")}${cell(ICO.ret2, "Easy Returns", "30-day window")}${cell(ICO.shOk, "Best Price", "Guaranteed")}</div></div>`;
   };
 
   const rPay2 = (k) => {
-    const S = (w, b) => `<svg width="${w}" viewBox="0 0 ${w} 18">${b}</svg>`;
-    if (k.includes("shop")) return S(44, '<text x="2" y="12.5" fill="#fff" font-size="9">shop</text><rect x="25.5" y="3.5" width="17" height="11" rx="2.5" fill="#fff"/><text x="27.5" y="11.5" fill="#5A31F4" font-size="7.2">Pay</text>');
-    if (k.includes("amazon")) return S(46, '<text x="2" y="10.5" fill="#232F3E" font-size="8.2">amazon</text><path fill="none" stroke="#F90" stroke-width="1.6" stroke-linecap="round" d="M4 13.5q9 3.5 18 0m-2-1 2.2.8-.9 2"/><text x="32" y="11" fill="#F90" font-size="7.5">pay</text>');
+    const S = (w, b) => `<svg width="${w}" height="20" viewBox="0 0 ${w} 22" aria-hidden="true">${b}</svg>`;
+    if (k.includes("shop")) return S(64, '<text x="4" y="14.8" fill="#fff" font-size="11.5" font-weight="800" letter-spacing="-0.3">shop</text><rect x="34.5" y="4.2" width="24" height="13.5" rx="3.2" fill="#fff"/><text x="37.8" y="13.8" fill="#5A31F4" font-size="9.2" font-weight="800">Pay</text>');
+    if (k.includes("amazon")) return S(62, '<text x="4" y="12.5" fill="#232F3E" font-size="10" font-weight="800">amazon</text><path fill="none" stroke="#FF9900" stroke-width="1.9" stroke-linecap="round" d="M7 16q11 4.2 22 0m-2.3-1.1 2.5.9-1 2.3"/><text x="42" y="13" fill="#FF9900" font-size="9.2" font-weight="800">pay</text>');
+    if (k.includes("visa")) return S(56, '<polygon fill="#F7B600" points="7,6 13.5,6 11,9.2"/><text x="12" y="15.8" fill="#1A1F71" font-size="12.5" font-weight="900" font-style="italic" letter-spacing="0.4">VISA</text>');
+    if (k.includes("master")) return S(48, '<circle cx="18.5" cy="11" r="7.5" fill="#EB001B"/><circle cx="29.5" cy="11" r="7.5" fill="#F79E1B" fill-opacity=".92"/><path fill="#FF5F00" d="M24 5.2a7.5 7.5 0 0 0 0 11.6 7.5 7.5 0 0 0 0-11.6Z"/>');
+    if (k.includes("amex") || k.includes("american")) return S(54, '<text x="7" y="15" fill="#fff" font-size="10.5" font-weight="900" letter-spacing="0.6">AMEX</text>');
     return "";
   };
 
   const payIco3 = (k) => {
-    const S = (w, b) => `<svg width="${w}" viewBox="0 0 ${w} 18">${b}</svg>`, P = (c, d) => `<path fill="${c}" d="${d}"/>`;
-    if (k.includes("apple")) return S(40, P("#111", "M8.8 4.4c.5-.6.9-1.5.8-2.4-.8 0-1.7.5-2.3 1.2-.5.6-.9 1.5-.8 2.4.9.1 1.8-.5 2.3-1.2Zm1.9 5.9c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.9-1.2-2.3-1.2-.9-.1-1.9.6-2.4.6-.5 0-1.3-.6-2.1-.6-1.1 0-2 .6-2.6 1.6-1.1 1.9-.3 4.8.8 6.4.5.8 1.2 1.6 2 1.6.8 0 1.1-.5 2.1-.5 1 0 1.3.5 2.1.5.9 0 1.4-.8 2-1.6.6-.9.9-1.8.9-1.8 0 0-1.8-.7-1.8-2.6Z") + '<text x="15" y="13" fill="#111" font-size="9.5">Pay</text>');
-    if (k.includes("google") || k.includes("g pay")) return S(40, P("#4285F4", "M13.6 9.2v-1H9.1v2h2.5c-.2.6-.5 1.1-1 1.4v1.2h1.6c1-.9 1.4-2.2 1.4-3.6Z") + P("#34A853", "M9.1 13.7c1.3 0 2.3-.4 3.1-1.1l-1.5-1.2c-.4.3-1 .5-1.6.5-1.2 0-2.3-.8-2.7-2H4.8v1.2c.8 1.5 2.4 2.6 4.3 2.6Z") + P("#FBBC05", "M6.4 9.9a2.7 2.7 0 0 1 0-1.8V6.9H4.8a4.5 4.5 0 0 0 0 4.2z") + P("#EA4335", "M9.1 6.1c.7 0 1.3.2 1.8.7l1.4-1.4A4.5 4.5 0 0 0 4.8 6.9l1.6 1.2c.4-1.2 1.5-2 2.7-2Z") + '<text x="16" y="12.6" fill="#5F6368" font-size="9.2">Pay</text>');
-    if (k.includes("meta")) return S(44, '<path fill="none" stroke="#0064E0" stroke-width="1.8" d="M4 11.8c0-2.7 1.6-5.3 3.4-5.3 1.4 0 2.3 1.3 3.3 3.2 1-1.9 1.9-3.2 3.3-3.2 1.8 0 3.4 2.6 3.4 5.3 0 1.4-.7 2.2-1.7 2.2-1.1 0-2-1-3-2.9l-.6-1-.6 1c-1 1.9-1.9 2.9-3 2.9-1 0-1.7-.8-1.7-2.2Z"/><text x="21" y="12.6" fill="#1C2B33" font-size="9">Pay</text>');
+    const S = (w, b) => `<svg width="${w}" height="20" viewBox="0 0 ${w} 22" aria-hidden="true">${b}</svg>`, P = (c, d) => `<path fill="${c}" d="${d}"/>`;
+    if (k.includes("apple")) return S(60, P("#fff", "M15.4 5.7c.5-.6.9-1.5.8-2.4-.8 0-1.7.5-2.3 1.2-.5.6-.9 1.5-.8 2.4.9.1 1.8-.5 2.3-1.2Zm1.9 5.9c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.9-1.2-2.3-1.2-.9-.1-1.9.6-2.4.6-.5 0-1.3-.6-2.1-.6-1.1 0-2 .6-2.6 1.6-1.1 1.9-.3 4.8.8 6.4.5.8 1.2 1.6 2 1.6.8 0 1.1-.5 2.1-.5 1 0 1.3.5 2.1.5.9 0 1.4-.8 2-1.6.6-.9.9-1.8.9-1.8 0 0-1.8-.7-1.8-2.6Z") + '<text x="23" y="15.2" fill="#fff" font-size="11.5" font-weight="600">Pay</text>');
+    if (k.includes("google") || k.includes("g pay")) return S(58, P("#4285F4", "M18.8 11.2c0-.4 0-.8-.1-1.2h-4.9v2.2h2.8c-.1.7-.5 1.3-1.1 1.7v1.4h1.8c1.1-1 1.5-2.5 1.5-4.1Z") + P("#34A853", "M13.8 16.4c1.5 0 2.7-.5 3.6-1.3l-1.8-1.4c-.5.3-1.1.5-1.8.5-1.4 0-2.6-.9-3-2.2H9v1.4c.9 1.8 2.8 3 4.8 3Z") + P("#FBBC05", "M10.8 12c-.1-.3-.2-.7-.2-1s.1-.7.2-1V8.6H9c-.4.7-.6 1.5-.6 2.4s.2 1.7.6 2.4l1.8-1.4Z") + P("#EA4335", "M13.8 7.8c.8 0 1.5.3 2.1.8l1.6-1.6c-1-.9-2.2-1.4-3.7-1.4-2 0-3.9 1.2-4.8 3l1.8 1.4c.4-1.3 1.6-2.2 3-2.2Z") + '<text x="22" y="15.2" fill="#3C4043" font-size="11.5" font-weight="600">Pay</text>');
+    if (k.includes("meta")) return S(58, '<path fill="none" stroke="#0064E0" stroke-width="2.1" d="M6.5 14.3c0-3.2 1.9-6.3 4-6.3 1.7 0 2.7 1.6 3.9 3.8 1.2-2.2 2.2-3.8 3.9-3.8 2.1 0 4 3.1 4 6.3 0 1.7-.8 2.6-2 2.6-1.3 0-2.4-1.2-3.6-3.4l-.7-1.2-.7 1.2c-1.2 2.2-2.3 3.4-3.6 3.4-1.2 0-2-.9-2-2.6Z"/><text x="27" y="15.2" fill="#1C2B33" font-size="11" font-weight="700">Pay</text>');
     return "";
   };
 
@@ -318,7 +333,9 @@
     window.setTimeout(() => box.remove(), 2400);
   };
 
-  window.__icartH = { esc, gid, fxRate, moneyFmt, timerFmt, applyCss, designOf, vars, evalProgress, renderBubble, ICO, btn, rHeader, rTrust, rPay2 };
+  const isAddon = (it, adVid) => Boolean(it?.properties?._icart_addon === "true" || it?.properties?._icart_addon === true || (adVid && String(it.variant_id) === String(adVid)));
+
+  window.__icartH = { esc, gid, fxRate, moneyFmt, timerFmt, timerPct, applyCss, designOf, vars, evalProgress, renderBubble, ICO, btn, rHeader, rTrust, rPay2, isAddon };
   window.__icartPay = payIco3;
   window.__icartParty = party;
   window.__icartOnWidgetsReady?.();

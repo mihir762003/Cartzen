@@ -986,6 +986,35 @@ export function WidgetInspectorPanel({
               <input type="number" step="0.01" min="0" name="productAddonPriceDollars" defaultValue={((ca.productAddonPriceCents ?? 499) / 100).toFixed(2)} className="icart-input" onChange={(e) => emitLive({ productAddonPriceCents: Math.max(0, Math.round((Number.parseFloat(e.target.value || "0") || 0) * 100)) })} />
             </label>
           </div>
+          <label className="icart-field">
+            Checkout Add-on Product Variant
+            <select
+              name="productAddonVariantId"
+              defaultValue={ca.productAddonVariantId ?? ""}
+              className="icart-select"
+              onChange={(e) => emitLive({ productAddonVariantId: e.target.value || null })}
+            >
+              <option value="">Auto-create &amp; sync in Shopify on Save</option>
+              {ca.productAddonVariantId &&
+              !storeProducts.some((p) => p.variants.some((v) => v.id === ca.productAddonVariantId)) ? (
+                <option value={ca.productAddonVariantId}>
+                  Synced Shopify Variant ({ca.productAddonTitle ?? "Priority Handling"})
+                </option>
+              ) : null}
+              {storeProducts.flatMap((p) =>
+                p.variants.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {p.title}
+                    {v.title && v.title !== "Default Title" ? ` — ${v.title}` : ""} (
+                    {formatMoneyCents(v.priceCents, currencyCode)})
+                  </option>
+                )),
+              )}
+            </select>
+            <span className="icart-muted" style={{ fontSize: "11px" }}>
+              Required for Shopify Checkout to charge this add-on. Auto-created when saved if left unset.
+            </span>
+          </label>
 
           <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
             <strong style={{ fontSize: "12px" }}>Advanced settings</strong>
