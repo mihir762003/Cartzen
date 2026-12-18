@@ -4,6 +4,7 @@ import {
   CART_STATUSES,
   CART_WIDGET_TYPES,
   DEFAULT_CART_DESIGN,
+  normalizeGoogleFontFamily,
   type CartDesignConfig,
   type CartModeValue,
   type CartStatusValue,
@@ -93,6 +94,8 @@ export function parseCartDesignInput(
     desktopWidthRaw === "narrow" || desktopWidthRaw === "wide" ? desktopWidthRaw : "default";
   const mobileWidthRaw = str(formData, "mobileWidthMode");
   const mobileWidthMode = mobileWidthRaw === "compact" ? "compact" : "full";
+  const mobilePosRaw = str(formData, "mobileDrawerPosition");
+  const mobileDrawerPosition = mobilePosRaw === "bottom" ? "bottom" : "drawer";
   const widthFromMode =
     desktopWidthMode === "narrow" ? 380 : desktopWidthMode === "wide" ? 520 : 460;
   const widthRaw = intOr(str(formData, "drawerWidthPx"), widthFromMode);
@@ -118,9 +121,11 @@ export function parseCartDesignInput(
       drawerWidthPx,
       desktopWidthMode,
       mobileWidthMode,
+      mobileDrawerPosition,
       inheritThemeFonts:
         formData.get("inheritThemeFonts") === "on" ||
         str(formData, "inheritThemeFonts") === "true",
+      fontFamily: normalizeGoogleFontFamily(formData.get("fontFamily")),
       showStrikethroughPrices:
         !formData.has("hasGeneralToggles")
           ? true
@@ -234,8 +239,10 @@ export function parseWidgetUpdateInput(
           alignment: aVal === "center" ? "center" : "side",
           headingElement: elVal === "h2" || elVal === "h4" ? elVal : "h3",
           closeButtonLocation: cLoc === "left" ? "left" : "right",
-          closeBgColor: str(formData, "closeBgColor") || "#f3f4f6",
-          closeIconColor: str(formData, "closeIconColor") || "#111827",
+          closeBgColor: str(formData, "closeBgColor") || "#f2f4f2",
+          closeIconColor: str(formData, "closeIconColor") || "#191c1b",
+          headerTitleSizePx: Math.max(12, Math.min(28, intOr(str(formData, "headerTitleSizePx"), 16))),
+          headerTitleColor: str(formData, "headerTitleColor") || "",
         },
       },
     };
@@ -285,6 +292,19 @@ export function parseWidgetUpdateInput(
   }
 
   if (widgetType === "CART_ITEMS") {
+    const iconRaw = str(formData, "emptyCartIcon");
+    const validIcon =
+      iconRaw === "cart" ||
+      iconRaw === "gift" ||
+      iconRaw === "sparkles" ||
+      iconRaw === "heart" ||
+      iconRaw === "package" ||
+      iconRaw === "tag" ||
+      iconRaw === "custom"
+        ? iconRaw
+        : "bag";
+    const ctaActionRaw = str(formData, "emptyCartCtaAction");
+    const hasEmptyFields = formData.has("hasEmptyCartFields");
     return {
       ok: true,
       data: {
@@ -296,7 +316,34 @@ export function parseWidgetUpdateInput(
           showSubtotalSavings: formData.get("showSubtotalSavings") === "on",
           emptyCartText:
             str(formData, "emptyCartText") || "Your cart is empty",
+          emptyCartSubtext:
+            str(formData, "emptyCartSubtext") ||
+            "Add your favourite items to your cart.",
           emptyCartCta: str(formData, "emptyCartCta") || "Shop Now",
+          showEmptyCta: hasEmptyFields ? formData.get("showEmptyCta") === "on" : true,
+          emptyCartCtaAction: ctaActionRaw === "close" ? "close" : "link",
+          emptyCartCtaUrl: str(formData, "emptyCartCtaUrl") || "/collections",
+          emptyCartCtaBgColor: str(formData, "emptyCartCtaBgColor") || "",
+          emptyCartCtaTextColor: str(formData, "emptyCartCtaTextColor") || "",
+          emptyCartIcon: validIcon,
+          emptyCartCustomIconUrl: str(formData, "emptyCartCustomIconUrl") || "",
+          emptyCartIconColor: str(formData, "emptyCartIconColor") || "",
+          emptyCartIconBgColor: str(formData, "emptyCartIconBgColor") || "",
+          emptyCartBadgeBgColor: str(formData, "emptyCartBadgeBgColor") || "#ffffff",
+          showEmptyOrbitalDecor: hasEmptyFields
+            ? formData.get("showEmptyOrbitalDecor") === "on"
+            : true,
+          showEmptyCartBanner: hasEmptyFields
+            ? formData.get("showEmptyCartBanner") === "on"
+            : true,
+          emptyCartBannerText:
+            str(formData, "emptyCartBannerText") ||
+            "FREE SHIPPING & GIFTS UNLOCK AS YOU SHOP!",
+          showEmptyPerks: hasEmptyFields
+            ? formData.get("showEmptyPerks") === "on"
+            : true,
+          emptyPerksHeading:
+            str(formData, "emptyPerksHeading") || "CART PERKS",
         },
       },
     };
@@ -466,10 +513,11 @@ export function parseWidgetUpdateInput(
             "30-Day Money Back Guarantee · SSL Encrypted Checkout",
           showTrustBar: hasTrustBar ? formData.get("showTrustBar") === "on" : true,
           showPaymentIcons: formData.get("showPaymentIcons") === "on",
-          paymentGateways:
-            gatewaysRaw.length > 0
+          paymentGateways: formData.has("hasPaymentGatewaysField")
+            ? gatewaysRaw
+            : gatewaysRaw.length > 0
               ? gatewaysRaw
-              : ["Apple Pay", "G Pay", "Shop Pay", "Visa"],
+              : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"],
           presetStyle:
             presetRaw === "payment_pills" || presetRaw === "custom"
               ? presetRaw
@@ -491,6 +539,9 @@ export function parseWidgetUpdateInput(
         checkoutText: str(formData, "checkoutText") || "Checkout",
         continueShoppingText:
           str(formData, "continueShoppingText") || "Continue Shopping",
+        showContinueShopping: formData.has("hasShowContinueShoppingField")
+          ? formData.get("showContinueShopping") === "on"
+          : true,
         showViewCartLink: formData.get("showViewCartLink") === "on",
         showEstimatedSavings: formData.get("showEstimatedSavings") === "on",
       },

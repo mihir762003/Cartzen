@@ -14,6 +14,7 @@
         "cartChangeUrl": {{ routes.cart_change_url | json }},
         "cartUpdateUrl": {{ routes.cart_update_url | json }},
         "interceptCartIcon": {{ block.settings.intercept_cart_icon | json }},
+        "showUpsells": {{ block.settings.show_upsells | json }},
         "compareAt": {
           {% for item in cart.items %}
             {% assign icart_vid = item.variant_id | default: item.id | append: "" %}
@@ -60,6 +61,12 @@
       "type": "checkbox",
       "id": "intercept_cart_icon",
       "label": "t:icart_embed.settings.intercept_cart_icon",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "show_upsells",
+      "label": "t:icart_embed.settings.show_upsells",
       "default": true
     }
   ]

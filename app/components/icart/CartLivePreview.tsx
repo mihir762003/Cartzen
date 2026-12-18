@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { evaluateProgressBar, filterEligibleUpsells, type SimCartLine } from "../../modules/icart/engine";
+import type { EditorModuleKey } from "./WidgetInspectorPanel";
 import { EditorIcon } from "./EditorIcons";
 import { PaymentIconBadge } from "./PaymentIconBadge";
 import {
+  cartFontStack,
   formatMoneyCents,
   parseCartDesign,
   type CartItemsWidgetConfig,
@@ -37,6 +39,7 @@ interface CartLivePreviewProps {
   storeProducts?: CartUpsellProductSpec[];
   currencyCode?: string;
   selectedWidgetId?: string | null;
+  activeModule?: EditorModuleKey;
   onSelectWidget?: (widgetId: string) => void;
 }
 
@@ -81,10 +84,38 @@ export function CartLivePreview({
   storeProducts = [],
   currencyCode,
   selectedWidgetId,
+  activeModule,
   onSelectWidget,
 }: CartLivePreviewProps) {
   const design = useMemo(() => parseCartDesign(designRaw), [designRaw]);
-  const [showEmpty, setShowEmpty] = useState(false);
+  const activeFontStack = cartFontStack(design.fontFamily, design.inheritThemeFonts);
+  const [emptyToggle, setEmptyToggle] = useState<{ mod: EditorModuleKey | undefined; empty: boolean }>({
+    mod: activeModule,
+    empty: activeModule === "recommendations",
+  });
+  const showEmpty =
+    emptyToggle.mod === activeModule
+      ? emptyToggle.empty
+      : activeModule === "recommendations"
+        ? true
+        : activeModule === "upsells" ||
+            activeModule === "tiered_rewards" ||
+            activeModule === "announcements" ||
+            activeModule === "subscriptions" ||
+            activeModule === "addons" ||
+            activeModule === "discount_codes" ||
+            activeModule === "checkout"
+          ? false
+          : emptyToggle.empty;
+  const setShowEmpty = (next: boolean | ((v: boolean) => boolean)) => {
+    setEmptyToggle((prev) => {
+      const cur = prev.mod === activeModule ? prev.empty : showEmpty;
+      return {
+        mod: activeModule,
+        empty: typeof next === "function" ? next(cur) : next,
+      };
+    });
+  };
   const [simLines, setSimLines] = useState<SimCartLine[]>(() => createInitialSimLines(storeProducts));
   const [addonOn, setAddonOn] = useState(false);
   const [subscribeOn, setSubscribeOn] = useState(false);
@@ -122,14 +153,14 @@ export function CartLivePreview({
   const upsellCfg = (upsellWidget?.configJson ?? {}) as Partial<ProductUpsellWidgetConfig>;
   const upsellRecMode = activeLines.length === 0;
   const upsellEligible = useMemo(() => {
-    if (!upsellWidget) return [];
+    if (!upsellWidget || upsellRecMode) return [];
     const cfg = upsellWidget.configJson as unknown as ProductUpsellWidgetConfig;
-    return upsellRecMode
-      ? (cfg.products ?? [])
-          .filter((p) => p.variants.length === 0 || p.variants.some((v) => v.availableForSale !== false))
-          .slice(0, Math.max(1, cfg.recsMaxItems ?? 3))
-      : filterEligibleUpsells(activeLines, baseSubtotalCents, cfg);
-  }, [upsellWidget, upsellRecMode, activeLines, baseSubtotalCents]);
+    const effectiveCfg: ProductUpsellWidgetConfig =
+      storeProducts.length > 0
+        ? { ...cfg, hideIfInCart: cfg.hideIfInCart !== false, products: storeProducts }
+        : cfg;
+    return filterEligibleUpsells(activeLines, baseSubtotalCents, effectiveCfg);
+  }, [upsellWidget, upsellRecMode, activeLines, baseSubtotalCents, storeProducts]);
   const upsellIsSlider = Boolean(
     upsellWidget && (upsellCfg.layout === "carousel" || (upsellCfg.autoplaySlider !== false && upsellCfg.layout !== "grid")),
   );
@@ -360,29 +391,30 @@ export function CartLivePreview({
     <div className="upcart-preview-col">
       <div className="icart-preview-head">
         <div style={{ minWidth: 0 }}>
-          <strong style={{ fontSize: "13.5px", color: "#111827", display: "block" }}>
+          <strong className="upcart-preview-title">
             Live Cart Preview
           </strong>
-          <div style={{ fontSize: "11.5px", color: "#6b7280", marginTop: "1px" }}>
+          <div className="upcart-preview-meta">
             {modeShort} · {design.drawerWidthPx}px · {showEmpty ? "Empty" : `${displayItemCount} item(s)`}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-          <button type="button" className="icart-icon-btn" onClick={() => setShowEmpty((v) => !v)}>
+        <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+          <button type="button" className="upcart-preview-btn" onClick={() => setShowEmpty((v) => !v)}>
             {showEmpty ? "Items" : "Empty"}
           </button>
-          <button type="button" className="icart-icon-btn" onClick={resetSampleCart}>
+          <button type="button" className="upcart-preview-btn" onClick={resetSampleCart}>
             Reset
           </button>
         </div>
       </div>
 
-      <div className="icart-preview-well" style={{ padding: "12px", background: "#f8fafc" }} title={templateName}>
+      <div className="icart-preview-well" title={templateName}>
         <div
           className={deviceClass}
           style={{
-            background: "#ffffff",
+            background: design.backgroundColor || "#f8faf8",
             color: design.textColor,
+            fontFamily: activeFontStack,
             width: "100%",
             maxWidth: `${Math.min(520, design.desktopWidthMode === "default" && design.drawerWidthPx === 420 ? 460 : design.drawerWidthPx)}px`,
             minHeight: !hasActiveLines ? "540px" : undefined,
@@ -390,52 +422,65 @@ export function CartLivePreview({
         >
         {orderedWidgets.map((widget) => {
           const isSelected = selectedWidgetId === widget.id;
-          const boxOutline = isSelected ? "2px solid #008060" : "none";
+          const boxOutline = isSelected ? "1.5px solid #0a0a0a" : "none";
 
           if (widget.widgetType === "HEADER") {
             const cfg = widget.configJson as unknown as HeaderWidgetConfig;
-            const rawHeading = cfg.heading || "Your Cart";
+            const rawHeading = cfg.heading || "Your Shopping Cart";
             const hasCount = rawHeading.includes("{{cart_quantity}}");
             const baseHeading = hasCount
-              ? rawHeading.replace(/\s*\(?\{\{cart_quantity\}\}\)?/g, "").trim() || "Your Cart"
+              ? rawHeading.replace(/\s*\(?\{\{cart_quantity\}\}\)?/g, "").trim() || "Your Shopping Cart"
               : rawHeading;
             const showCount = hasCount || cfg.showItemCount !== false;
             const closeBtn = (
-              <span style={{ width: "28px", height: "28px", borderRadius: "8px", border: "1px solid #e2e8f0", background: cfg.closeBgColor || "#ffffff", color: cfg.closeIconColor || "#4b5563", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "16px", flexShrink: 0 }}>
-                ×
+              <span style={{ width: "36px", height: "36px", borderRadius: "9999px", border: 0, background: cfg.closeBgColor || "#f2f4f2", color: cfg.closeIconColor || design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                  <path d="M4 12.1576L2.84238 11L6.34238 7.5L2.84238 4L4 2.84238L7.5 6.34238L11 2.84238L12.1576 4L8.65762 7.5L12.1576 11L11 12.1576L7.5 8.65762L4 12.1576Z" fill="currentColor" />
+                </svg>
               </span>
             );
             const Tag = cfg.headingElement === "h2" ? "h2" : cfg.headingElement === "h4" ? "h4" : "h3";
+            const headingFont = activeFontStack;
+            const customSz = cfg.titleMode === "custom" ? `${cfg.headerTitleSizePx || 16}px` : undefined;
+            const customClr = cfg.titleMode === "custom" && cfg.headerTitleColor ? cfg.headerTitleColor : design.headingColor;
+            const cartItemsW = orderedWidgets.find((w) => w.widgetType === "CART_ITEMS");
+            const cartItemsCfg = (cartItemsW?.configJson ?? {}) as Partial<CartItemsWidgetConfig>;
+            const emptyBannerOn = cartItemsCfg.showEmptyCartBanner !== false;
+            const emptyBannerTxt =
+              cartItemsCfg.emptyCartBannerText ||
+              (progressEval?.tiers?.length ? "FREE SHIPPING & GIFTS UNLOCK AS YOU SHOP!" : "");
             const titleEl =
               cfg.titleMode === "logo" && cfg.brandLogoUrl ? (
                 <img src={cfg.brandLogoUrl} alt={baseHeading} style={{ maxHeight: "28px", objectFit: "contain" }} />
               ) : (
-                <Tag style={{ margin: 0, fontSize: cfg.headingElement === "h2" ? "16px" : cfg.headingElement === "h4" ? "14px" : "15px", fontWeight: 700, letterSpacing: "-0.01em", color: design.headingColor, flex: cfg.alignment === "center" ? 1 : undefined, display: "inline-flex", alignItems: "center", justifyContent: cfg.alignment === "center" ? "center" : "flex-start", gap: "8px" }}>
-                  <span style={{ width: "26px", height: "26px", borderRadius: "8px", background: design.accentColor, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
-                      <path d="M3 6h18" />
-                      <path d="M16 10a4 4 0 0 1-8 0" />
+                <Tag style={{ margin: 0, fontFamily: headingFont, fontSize: customSz || (cfg.headingElement === "h2" ? "17px" : cfg.headingElement === "h4" ? "14.5px" : "16px"), fontWeight: 600, lineHeight: "22px", color: customClr, flex: cfg.alignment === "center" ? 1 : undefined, display: "inline-flex", alignItems: "center", justifyContent: cfg.alignment === "center" ? "center" : "flex-start", gap: "8px" }}>
+                  <span style={{ width: "36px", height: "36px", borderRadius: "12px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+                      <path d="M3.85598 14.0503C3.39447 14.0503 3.00305 13.8896 2.68172 13.5683C2.36038 13.2469 2.19971 12.8555 2.19971 12.394V5.2473C2.19971 4.78579 2.36038 4.39436 2.68172 4.07303C3.00305 3.75169 3.39447 3.59102 3.85598 3.59102H4.79686C4.81453 2.85642 5.0853 2.23255 5.60916 1.71942C6.13303 1.20628 6.76279 0.949713 7.49844 0.949713C8.23408 0.949713 8.86436 1.20628 9.38927 1.71942C9.91418 2.23255 10.1855 2.85642 10.2031 3.59102H11.144C11.6055 3.59102 11.9969 3.75169 12.3183 4.07303C12.6396 4.39436 12.8003 4.78579 12.8003 5.2473V12.394C12.8003 12.8555 12.6396 13.2469 12.3183 13.5683C11.9969 13.8896 11.6055 14.0503 11.144 14.0503H3.85598ZM3.85598 12.394H11.144V5.2473H10.2031V6.29416C10.2031 6.52424 10.1226 6.71978 9.96162 6.88078C9.80062 7.04179 9.60507 7.1223 9.375 7.1223C9.14493 7.1223 8.94938 7.04179 8.78838 6.88078C8.62737 6.71978 8.54686 6.52424 8.54686 6.29416V5.2473H6.45314V6.29416C6.45314 6.52424 6.37263 6.71978 6.21162 6.88078C6.05062 7.04179 5.85508 7.1223 5.625 7.1223C5.39492 7.1223 5.19938 7.04179 5.03838 6.88078C4.87737 6.71978 4.79686 6.52424 4.79686 6.29416V5.2473H3.85598V12.394ZM6.46197 3.59102H8.53803C8.52037 3.31793 8.41241 3.08548 8.21415 2.89368C8.01588 2.70188 7.77755 2.60598 7.49914 2.60598C7.22073 2.60598 6.98268 2.70188 6.785 2.89368C6.58731 3.08548 6.47963 3.31793 6.46197 3.59102Z" fill="currentColor" />
                     </svg>
                   </span>
                   <span>{baseHeading}</span>
                   {showCount ? (
-                    <span style={{ minWidth: "22px", height: "22px", padding: "0 7px", borderRadius: "999px", background: `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`, color: design.accentColor, fontSize: "11.5px", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", lineHeight: 1 }}>
+                    <span style={{ minWidth: "24px", height: "24px", padding: "0 8px", borderRadius: "9999px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, fontFamily: activeFontStack, fontSize: "12px", fontWeight: 500, display: "inline-flex", alignItems: "center", justifyContent: "center", lineHeight: "16px" }}>
                       {displayItemCount}
                     </span>
                   ) : null}
                 </Tag>
               );
             return (
-              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, background: cfg.headerBgColor || "#ffffff", cursor: "pointer" }}>
-                <div style={{ padding: cfg.height === "slim" ? "10px 16px" : "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", borderBottom: cfg.bottomBorder === "none" || cfg.announcementText ? "none" : `1px solid ${design.borderColor}` }}>
-                  {cfg.closeButtonLocation === "left" ? closeBtn : cfg.alignment === "center" ? <span style={{ width: "28px" }} /> : null}
+              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, background: cfg.headerBgColor || `color-mix(in srgb, ${design.backgroundColor || "#f8faf8"} 95%, transparent)`, cursor: "pointer" }}>
+                <div style={{ padding: cfg.height === "slim" ? "12px 16px" : "16px 16px 17px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", borderBottom: cfg.bottomBorder === "none" ? "none" : `1px solid ${design.borderColor}` }}>
+                  {cfg.closeButtonLocation === "left" ? closeBtn : cfg.alignment === "center" ? <span style={{ width: "36px" }} /> : null}
                   {titleEl}
-                  {cfg.closeButtonLocation !== "left" ? closeBtn : cfg.alignment === "center" ? <span style={{ width: "28px" }} /> : null}
+                  {cfg.closeButtonLocation !== "left" ? closeBtn : cfg.alignment === "center" ? <span style={{ width: "36px" }} /> : null}
                 </div>
                 {cfg.announcementText ? (
-                  <div style={{ padding: "6px 12px", background: `color-mix(in srgb, ${design.accentColor} 82%, #ffffff)`, color: "#ffffff", fontSize: "10.5px", fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", textAlign: "center" }}>
+                  <div style={{ padding: "8px 16px 9px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, borderBottom: `1px solid ${design.borderColor}`, color: design.accentColor, fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", textAlign: "center" }}>
                     {cfg.announcementText}
+                  </div>
+                ) : activeLines.length === 0 && emptyBannerOn && emptyBannerTxt ? (
+                  <div style={{ padding: "8px 16px 9px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, borderBottom: `1px solid ${design.borderColor}`, color: design.accentColor, fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", textAlign: "center" }}>
+                    {emptyBannerTxt}
                   </div>
                 ) : null}
               </div>
@@ -444,32 +489,33 @@ export function CartLivePreview({
 
           if (widget.widgetType === "PROGRESS_BAR" && progressEval) {
             const cfg = widget.configJson as unknown as ProgressBarWidgetConfig;
-            if (activeLines.length === 0) return null;
-            const barClr = cfg.barColor || "#047857";
-            const trkClr = cfg.trackColor || "#e5e7eb";
+            if (activeLines.length === 0 && !cfg.showOnEmptyCart) return null;
+            const barClr = cfg.barColor || design.accentColor || "#144227";
+            const trkClr = cfg.trackColor || "#e6e9e7";
             const okIc = cfg.completeIconColor || barClr;
-            const noIc = cfg.incompleteIconColor || "#4d4949";
-            const unCnt = progressEval.unlockedTiers.length;
+            const noIc = cfg.incompleteIconColor || "#6b7280";
             return (
               <div
                 key={widget.id}
                 role="presentation"
                 onClick={() => onSelectWidget?.(widget.id)}
-                style={{ outline: boxOutline, margin: "10px 12px 0", padding: "14px 16px", background: "#ffffff", borderRadius: "12px", border: "1px solid #e5e7eb", boxShadow: "0 1px 2px rgba(15,23,42,.03)", cursor: "pointer" }}
+                style={{ outline: boxOutline, margin: "16px 16px 0", padding: "17px", background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, cursor: "pointer" }}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" }}>
-                  <div style={{ fontSize: "12.5px", fontWeight: 600, color: design.headingColor }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-start", gap: "8px", marginBottom: "16px" }}>
+                  <span style={{ width: "15px", height: "15px", color: okIc, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+                      <path d="M5.25135 14.4423L4.00203 12.3186L1.61072 11.7921L1.84713 9.34715L0.236393 7.5L1.84713 5.65285L1.61072 3.20787L4.00203 2.68137L5.25135 0.557725L7.5 1.51697L9.74865 0.557725L10.998 2.68137L13.3893 3.20787L13.1529 5.65285L14.7636 7.5L13.1529 9.34715L13.3893 11.7921L10.998 12.3186L9.74865 14.4423L7.5 13.483L5.25135 14.4423ZM6.84375 9.8159L10.4722 6.1875L9.49117 5.19293L6.84375 7.84035L5.50883 6.51902L4.52785 7.5L6.84375 9.8159Z" fill="currentColor" />
+                    </svg>
+                  </span>
+                  <div style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: design.headingColor }}>
                     {progressEval.statusMessage}
                   </div>
-                  <span style={{ padding: "2px 9px", borderRadius: "999px", background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#059669", fontSize: "11px", fontWeight: 700, flexShrink: 0 }}>
-                    {unCnt} / {progressEval.tiers.length}
-                  </span>
                 </div>
                 <div style={{ position: "relative" }}>
-                  <div style={{ position: "absolute", left: 0, right: 0, top: "12px", height: "6px", borderRadius: "999px", background: trkClr, overflow: "hidden" }}>
-                    <div style={{ height: "100%", width: `${progressEval.progressPercent}%`, background: barClr, borderRadius: "999px", transition: "width 0.25s ease" }} />
+                  <div style={{ position: "absolute", left: 0, right: 0, top: "13px", height: "6px", borderRadius: "9999px", background: trkClr, overflow: "hidden" }}>
+                    <div style={{ height: "100%", width: `${progressEval.progressPercent}%`, background: barClr, borderRadius: "9999px", transition: "width 0.25s ease" }} />
                   </div>
-                  <div style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateColumns: `repeat(${Math.max(1, progressEval.tiers.length)}, minmax(0, 1fr))`, gap: 0 }}>
+                  <div style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateColumns: `repeat(${Math.max(1, progressEval.tiers.length)}, minmax(0, 1fr))`, gap: "8px", paddingTop: "2px" }}>
                     {progressEval.tiers.map((tier) => {
                       const unlocked = progressEval.unlockedTiers.some((u) => u.id === tier.id);
                       const iconName = tier.rewardType === "FREE_GIFT" ? "gift" : tier.rewardType === "FREE_SHIPPING" ? "truck" : "tag";
@@ -480,17 +526,17 @@ export function CartLivePreview({
                       const isAutoMoneyDesc =
                         tier.thresholdType !== "QUANTITY" &&
                         /^Unlock at\s+(?:\$|[^\w\s]|USD|EUR|GBP|INR|CAD|AUD)/i.test(rawDesc);
-                      const descDisplay = !rawDesc ? null : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
+                      const descDisplay = !rawDesc ? formattedThresh : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
                       return (
-                        <div key={tier.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: "0 4px", minWidth: 0 }}>
-                          <span style={{ width: "30px", height: "30px", borderRadius: "999px", border: "2.5px solid #ffffff", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: unlocked ? "0 0 0 1.5px rgba(5,150,105,.28), 0 2px 6px rgba(5,150,105,.2)" : "0 0 0 1px rgba(148,163,184,.35), 0 2px 4px rgba(15,23,42,.1)" }}>
-                            <EditorIcon name={iconName} size={14} />
+                        <div key={tier.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: 0, minWidth: 0 }}>
+                          <span style={{ width: "28px", height: "28px", borderRadius: "9999px", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px #ffffff" }}>
+                            <EditorIcon name={iconName} size={12} />
                           </span>
-                          <span style={{ fontSize: "11.5px", fontWeight: 600, color: design.headingColor, marginTop: "6px", lineHeight: 1.25 }}>
+                          <span style={{ fontSize: "12px", fontWeight: 500, color: design.headingColor, marginTop: "8px", lineHeight: "14px", letterSpacing: "0.3px" }}>
                             {tier.title}
                           </span>
                           {descDisplay ? (
-                            <span style={{ fontSize: "10.5px", fontWeight: 500, color: unlocked ? "#059669" : "#6b7280", marginTop: "2px", lineHeight: 1.2 }}>
+                            <span style={{ fontSize: "12px", fontWeight: 500, color: unlocked ? okIc : design.textColor, lineHeight: "16px" }}>
                               {descDisplay}
                             </span>
                           ) : null}
@@ -515,9 +561,68 @@ export function CartLivePreview({
             const pbTiers = progressEval?.tiers ?? [];
             const rawEmpTitle = cfg.emptyCartText || "";
             const empTitle = !rawEmpTitle || /^your cart is currently empty\.?$/i.test(rawEmpTitle.trim()) ? "Your cart is empty" : rawEmpTitle;
-            const rawEmpCta = (upWidget && recCfg.shopNowText) || cfg.emptyCartCta || "";
+            const rawEmpCta = cfg.emptyCartCta || (upWidget && recCfg.shopNowText) || "";
             const empCta = !rawEmpCta || /^(continue shopping|shop now)$/i.test(rawEmpCta.trim()) ? "Shop Now" : rawEmpCta;
-            const empSub = recCfg.emptyHeaderText || "Add your favourite items to your cart.";
+            const empSub = cfg.emptyCartSubtext || recCfg.emptyHeaderText || "Add your favourite items to your cart.";
+            const empIconClr = cfg.emptyCartIconColor || design.accentColor;
+            const empBoxBg = cfg.emptyCartIconBgColor || `color-mix(in srgb, ${design.accentColor} 10%, ${design.backgroundColor})`;
+            const empBadgeBg = cfg.emptyCartBadgeBgColor || "#ffffff";
+            const empCtaBg = cfg.emptyCartCtaBgColor || design.buttonBgColor;
+            const empCtaText = cfg.emptyCartCtaTextColor || design.buttonTextColor;
+            const showOrbital = cfg.showEmptyOrbitalDecor !== false;
+            const showEmpCta = cfg.showEmptyCta !== false;
+            const showEmpPerks = cfg.showEmptyPerks !== false;
+            const empPerksHeading = cfg.emptyPerksHeading || "CART PERKS";
+            const empIconKey = cfg.emptyCartIcon ?? "bag";
+            const renderEmptyCenterIcon = () => {
+              if (empIconKey === "custom" && cfg.emptyCartCustomIconUrl) {
+                return <img src={cfg.emptyCartCustomIconUrl} alt={empTitle} style={{ width: "26px", height: "26px", objectFit: "contain" }} />;
+              }
+              if (empIconKey === "cart") {
+                return (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" />
+                    <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+                  </svg>
+                );
+              }
+              if (empIconKey === "gift") {
+                return <EditorIcon name="gift" size={20} />;
+              }
+              if (empIconKey === "sparkles") {
+                return (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+                  </svg>
+                );
+              }
+              if (empIconKey === "heart") {
+                return (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                  </svg>
+                );
+              }
+              if (empIconKey === "package") {
+                return (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                    <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
+                  </svg>
+                );
+              }
+              if (empIconKey === "tag") {
+                return <EditorIcon name="tag" size={20} />;
+              }
+              return (
+                <svg width="20" height="20" viewBox="0 0 22 22" fill="none">
+                  <path
+                    d="M5 20C4.45 20 3.97917 19.8042 3.5875 19.4125C3.19583 19.0208 3 18.55 3 18V7C3 6.45 3.19583 5.97917 3.5875 5.5875C3.97917 5.19583 4.45 5 5 5H6.5C6.5 3.75 6.9375 2.6875 7.8125 1.8125C8.6875 0.9375 9.75 0.5 11 0.5C12.25 0.5 13.3125 0.9375 14.1875 1.8125C15.0625 2.6875 15.5 3.75 15.5 5H17C17.55 5 18.0208 5.19583 18.4125 5.5875C18.8042 5.97917 19 6.45 19 7V18C19 18.55 18.8042 19.0208 18.4125 19.4125C18.0208 19.8042 17.55 20 17 20H5ZM5 18H17V7H15.5V9H13.5V7H8.5V9H6.5V7H5V18ZM8.5 5H13.5C13.5 4.3 13.2583 3.70833 12.775 3.225C12.2917 2.74167 11.7 2.5 11 2.5C10.3 2.5 9.70833 2.74167 9.225 3.225C8.74167 3.70833 8.5 4.3 8.5 5Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              );
+            };
             return (
               <div
                 key={widget.id}
@@ -529,82 +634,107 @@ export function CartLivePreview({
                   flex: activeLines.length === 0 ? 1 : undefined,
                   display: activeLines.length === 0 ? "flex" : undefined,
                   flexDirection: activeLines.length === 0 ? "column" : undefined,
-                  background: activeLines.length === 0 ? "#ffffff" : undefined,
+                  background: activeLines.length === 0 ? design.backgroundColor : undefined,
                   cursor: "pointer",
                 }}
               >
                 {activeLines.length === 0 ? (
                   <>
-                    <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "28px 20px", textAlign: "center", background: "#ffffff" }}>
+                    <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px 16px", textAlign: "center", background: design.backgroundColor }}>
                       <div
                         aria-hidden="true"
                         style={{
-                          width: "152px",
-                          height: "152px",
-                          borderRadius: "30px",
-                          background: `color-mix(in srgb, ${design.accentColor} 6%, #ffffff)`,
-                          color: design.accentColor,
+                          position: "relative",
+                          width: showOrbital ? "128px" : "76px",
+                          height: showOrbital ? "128px" : "76px",
+                          borderRadius: showOrbital ? "20px" : "9999px",
+                          background: showOrbital ? empBoxBg : "transparent",
+                          color: empIconClr,
                           display: "inline-flex",
                           alignItems: "center",
                           justifyContent: "center",
                           flexShrink: 0,
                         }}
                       >
-                        <svg viewBox="0 0 152 152" width="152" height="152" fill="none">
-                          <circle cx="76" cy="76" r="57" stroke="currentColor" strokeOpacity="0.11" strokeWidth="1.2" />
-                          <circle cx="76" cy="76" r="43" fill="currentColor" fillOpacity="0.06" />
-                          <circle cx="76" cy="79" r="32" fill="#0f172a" fillOpacity="0.06" />
-                          <circle cx="76" cy="76" r="32" fill="#ffffff" />
-                          <path d="M115 35v8M111 39h8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                          <path d="M37 107.5v7M33.5 111h7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeOpacity="0.8" />
-                          <circle cx="33" cy="59" r="2.2" fill="currentColor" fillOpacity="0.5" />
-                          <circle cx="121" cy="90" r="2.4" fill="currentColor" fillOpacity="0.6" />
-                          <circle cx="102" cy="123" r="1.8" fill="currentColor" fillOpacity="0.45" />
-                          <path
-                            d="M64 71.5C64 70.67 64.67 70 65.5 70H86.5C87.33 70 88 70.67 88 71.5L89.6 85.8C89.8 87.55 88.43 89.1 86.67 89.1H65.33C63.57 89.1 62.2 87.55 62.4 85.8L64 71.5Z"
-                            fill="currentColor"
-                            fillOpacity="0.12"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinejoin="round"
-                          />
-                          <path d="M70.5 70V67.6C70.5 64.56 72.96 62.1 76 62.1C79.04 62.1 81.5 64.56 81.5 67.6V70" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                        </svg>
+                        {showOrbital ? (
+                          <svg viewBox="0 0 128 128" width="128" height="128" fill="none" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+                            <circle cx="64" cy="64" r="51.5" stroke="currentColor" strokeOpacity="0.18" />
+                            <circle cx="64" cy="64" r="39.5" stroke="currentColor" strokeOpacity="0.12" />
+                            <path d="M98 22v8M94 26h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                            <path d="M26 94v8M22 98h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeOpacity="0.7" />
+                            <circle cx="109" cy="59" r="3" fill="currentColor" />
+                            <circle cx="86" cy="110" r="2" fill="currentColor" fillOpacity="0.5" />
+                          </svg>
+                        ) : null}
+                        <span
+                          style={{
+                            position: "relative",
+                            width: "56px",
+                            height: "56px",
+                            borderRadius: "9999px",
+                            background: empBadgeBg,
+                            border: `1px solid ${design.borderColor}`,
+                            boxShadow: "0 1px 1px rgba(0, 0, 0, 0.05)",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            color: empIconClr,
+                          }}
+                        >
+                          {renderEmptyCenterIcon()}
+                        </span>
                       </div>
-                      <h4 style={{ fontSize: "22px", lineHeight: 1.2, fontWeight: 800, letterSpacing: "-0.02em", color: design.headingColor, margin: "22px 0 6px" }}>
+                      <h4 style={{ fontSize: "20px", lineHeight: "26px", fontWeight: 700, letterSpacing: "-0.15px", color: design.headingColor, margin: "24px 0 4px", maxWidth: "320px" }}>
                         {empTitle}
                       </h4>
-                      <p style={{ fontSize: "13.5px", lineHeight: 1.45, color: "#64748b", margin: "0 auto 22px", maxWidth: "280px" }}>
+                      <p style={{ fontSize: "14px", lineHeight: "21px", fontWeight: 400, color: design.textColor, margin: `0 auto ${showEmpCta ? "24px" : "0"}`, maxWidth: "320px" }}>
                         {empSub}
                       </p>
-                      <button
-                        type="button"
-                        style={{ border: 0, borderRadius: "10px", minWidth: "196px", height: "42px", padding: "0 26px", background: design.buttonBgColor, color: design.buttonTextColor, fontSize: "13.5px", fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "10px", boxShadow: `0 6px 16px color-mix(in srgb, ${design.buttonBgColor} 22%, transparent)` }}
-                        onClick={(e) => { e.stopPropagation(); setShowEmpty(false); }}
-                      >
-                        <span>{empCta}</span>
-                        <span aria-hidden="true">→</span>
-                      </button>
+                      {showEmpCta ? (
+                        <button
+                          type="button"
+                          style={{ border: 0, borderRadius: "9999px", padding: "16px 32px", background: empCtaBg, color: empCtaText, fontSize: "14px", lineHeight: "18px", letterSpacing: "0.1px", fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", boxShadow: "0 1px 1px rgba(0, 0, 0, 0.05)" }}
+                          onClick={(e) => { e.stopPropagation(); setShowEmpty(false); }}
+                        >
+                          <span>{empCta}</span>
+                          <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                            <path
+                              d="M9.62362 8.32814H2.19971V6.67186H9.62362L6.31792 3.36617L7.5 2.19971L12.8003 7.5L7.5 12.8003L6.31792 11.6338L9.62362 8.32814Z"
+                              fill="currentColor"
+                            />
+                          </svg>
+                        </button>
+                      ) : null}
                     </div>
-                    {pbTiers.length > 0 ? (
-                      <div style={{ background: "#ffffff", borderTop: "1px solid #eef2f6", padding: "16px 18px 18px" }}>
-                        <div style={{ margin: "0 0 10px", fontSize: "10.5px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#475569", textAlign: "left" }}>
-                          CART PERKS
+                    {showEmpPerks && pbTiers.length > 0 ? (
+                      <div style={{ background: design.backgroundColor, borderTop: `1px solid ${design.borderColor}`, padding: "17px 16px 16px" }}>
+                        <div style={{ margin: "0 0 8px", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", color: design.textColor, textAlign: "left" }}>
+                          {empPerksHeading}
                         </div>
-                        <div style={{ display: "grid", gridTemplateColumns: pbTiers.length === 1 ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: "10px" }}>
+                        <div style={{ display: "grid", gridTemplateColumns: pbTiers.length === 1 ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: "8px" }}>
                           {pbTiers.map((tier) => {
                             const iconName = tier.rewardType === "FREE_GIFT" ? "gift" : tier.rewardType === "FREE_SHIPPING" ? "truck" : "tag";
                             const valStr = tier.thresholdType === "QUANTITY" ? `${tier.thresholdValue}+ item${tier.thresholdValue === 1 ? "" : "s"}` : `${formatMoneyCents(tier.thresholdValue, currencyCode)}+`;
                             return (
-                              <div key={tier.id} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 12px", borderRadius: "12px", background: "#fafcff", border: "1px solid #e6ebf2", boxShadow: "0 1px 2px rgba(15, 23, 42, 0.025)", minWidth: 0, textAlign: "left" }}>
-                                <span style={{ width: "34px", height: "34px", borderRadius: "9px", background: `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                                  <EditorIcon name={iconName} size={16} />
+                              <div key={tier.id} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "9px", borderRadius: "16px", background: design.cardColor, border: `1px solid ${design.borderColor}`, minWidth: 0, textAlign: "left" }}>
+                                <span style={{ width: "36px", height: "36px", borderRadius: "12px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                                  {iconName === "truck" ? (
+                                    <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                                      <path d="M3.82066 12.7738C3.28805 12.7738 2.82767 12.5944 2.43954 12.2357C2.0514 11.8771 1.84556 11.4314 1.82201 10.8988H0.351209V3.88248C0.351209 3.42097 0.511876 3.02955 0.833212 2.70821C1.15455 2.38688 1.54597 2.22621 2.00748 2.22621H10.7575V4.59373H12.5442L14.6488 7.40285V10.8988H13.2486C13.2251 11.4314 13.0193 11.8771 12.6311 12.2357C12.243 12.5944 11.7826 12.7738 11.25 12.7738C10.7174 12.7738 10.257 12.5944 9.86888 12.2357C9.48075 11.8771 9.2749 11.4314 9.25135 10.8988H5.81047C5.78692 11.4255 5.58255 11.8697 5.19736 12.2313C4.81217 12.593 4.35327 12.7738 3.82066 12.7738ZM3.82066 11.3825C3.99774 11.3825 4.14618 11.3226 4.26597 11.2028C4.38576 11.083 4.44566 10.9346 4.44566 10.7575C4.44566 10.5804 4.38576 10.432 4.26597 10.3122C4.14618 10.1924 3.99774 10.1325 3.82066 10.1325C3.64357 10.1325 3.49514 10.1924 3.37534 10.3122C3.25555 10.432 3.19566 10.5804 3.19566 10.7575C3.19566 10.9346 3.25555 11.083 3.37534 11.2028C3.49514 11.3226 3.64357 11.3825 3.82066 11.3825ZM2.00748 9.24252H2.55164C2.72872 9.09624 2.92302 8.97758 3.13452 8.88655C3.34602 8.79552 3.57473 8.75 3.82066 8.75C4.06658 8.75 4.29669 8.79515 4.51099 8.88544C4.72529 8.97574 4.91524 9.09476 5.08084 9.24252H9.10121V3.88248H2.00748V9.24252ZM11.25 11.3825C11.4271 11.3825 11.5755 11.3226 11.6953 11.2028C11.8151 11.083 11.875 10.9346 11.875 10.7575C11.875 10.5804 11.8151 10.432 11.6953 10.3122C11.5755 10.1924 11.4271 10.1325 11.25 10.1325C11.0729 10.1325 10.9245 10.1924 10.8047 10.3122C10.6849 10.432 10.625 10.5804 10.625 10.7575C10.625 10.9346 10.6849 11.083 10.8047 11.2028C10.9245 11.3226 11.0729 11.3825 11.25 11.3825ZM10.7575 8.125H13.1223L11.716 6.25H10.7575V8.125Z" fill="currentColor" />
+                                    </svg>
+                                  ) : iconName === "tag" ? (
+                                    <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                                      <path d="M13.5693 9.18004L9.18004 13.5693C9.01803 13.7296 8.83577 13.8499 8.63326 13.93C8.43074 14.0102 8.22487 14.0503 8.01562 14.0503C7.80638 14.0503 7.60051 14.0102 7.39799 13.93C7.19548 13.8499 7.01322 13.7296 6.85121 13.5693L1.43274 8.15083C1.28282 8.00092 1.16484 7.82578 1.07879 7.62541C0.992739 7.42504 0.949713 7.2143 0.949713 6.99321V2.59715C0.949713 2.14411 1.11102 1.75627 1.43365 1.43365C1.75627 1.11102 2.14411 0.949713 2.59715 0.949713H6.99321C7.21107 0.949713 7.42213 0.992399 7.62638 1.07777C7.83063 1.16314 8.00771 1.28373 8.15762 1.43953L13.5693 6.84917C13.7355 7.01539 13.8576 7.20017 13.9355 7.40352C14.0134 7.60688 14.0523 7.81288 14.0523 8.02152C14.0523 8.23016 14.0134 8.43533 13.9355 8.63702C13.8576 8.83871 13.7355 9.01971 13.5693 9.18004ZM8.01562 12.394L12.3872 8.02242L6.96875 2.60598H2.60598V6.97758L8.01562 12.394ZM4.14978 5.07066C4.405 5.07066 4.62229 4.98133 4.80163 4.80267C4.98098 4.62402 5.07066 4.40708 5.07066 4.15186C5.07066 3.89664 4.98133 3.67935 4.80267 3.50001C4.62402 3.32066 4.40708 3.23098 4.15186 3.23098C3.89664 3.23098 3.67935 3.32031 3.50001 3.49897C3.32066 3.67762 3.23098 3.89456 3.23098 4.14978C3.23098 4.405 3.32031 4.62229 3.49897 4.80163C3.67762 4.98098 3.89456 5.07066 4.14978 5.07066Z" fill="currentColor" />
+                                    </svg>
+                                  ) : (
+                                    <EditorIcon name={iconName} size={15} />
+                                  )}
                                 </span>
                                 <span style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
-                                  <span style={{ fontSize: "12.5px", fontWeight: 700, color: design.headingColor, lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  <span style={{ fontSize: "13px", fontWeight: 600, color: design.headingColor, lineHeight: "18px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                                     {tier.title}
                                   </span>
-                                  <span style={{ fontSize: "11.5px", fontWeight: 500, color: "#64748b", lineHeight: 1.25, marginTop: "2px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  <span style={{ fontSize: "12px", fontWeight: 500, color: design.textColor, lineHeight: "16px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                                     {valStr}
                                   </span>
                                 </span>
@@ -616,10 +746,10 @@ export function CartLivePreview({
                     ) : null}
                   </>
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "2px 2px 0" }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "2px 2px 0", fontSize: "10.5px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#475569" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "6px 4px 0" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "0 4px", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", color: design.textColor }}>
                       <span>IN YOUR CART</span>
-                      <span style={{ fontSize: "11.5px", fontWeight: 500, letterSpacing: 0, textTransform: "none", color: "#64748b" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 500, lineHeight: "16px", letterSpacing: 0, textTransform: "none", color: design.textColor }}>
                         {displayItemCount} {displayItemCount === 1 ? "item" : "items"}
                       </span>
                     </div>
@@ -628,35 +758,37 @@ export function CartLivePreview({
                       const lineOrig = (line.compareAtPriceCents ?? line.priceCents) * line.quantity;
                       const isGift = line.priceCents === 0;
                       return (
-                        <div key={`${line.variantId}-${isGift ? "gift" : "item"}`} style={{ display: "grid", gridTemplateColumns: "64px 1fr", gap: "12px", padding: "12px 14px", background: design.cardColor || "#ffffff", borderRadius: "14px", border: "1px solid #e6ebf2", boxShadow: "0 1px 2px rgba(15, 23, 42, 0.025)" }}>
-                          <div style={{ width: "64px", height: "64px", borderRadius: "11px", background: "#f4f7fb", border: "1px solid #eef2f6", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", fontSize: "10px", fontWeight: 700, color: "#6b7280" }}>
+                        <div key={`${line.variantId}-${isGift ? "gift" : "item"}`} style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: "16px", padding: "17px", background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}` }}>
+                          <div style={{ width: "80px", height: "96px", borderRadius: "12px", background: "#f2f4f2", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", fontSize: "10px", fontWeight: 700, color: "#6b7280" }}>
                             {line.imageUrl ? <img src={line.imageUrl} alt={line.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : "IMG"}
                           </div>
                           <div style={{ minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "8px" }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
                               <div style={{ minWidth: 0 }}>
-                                <strong style={{ fontSize: "13.5px", fontWeight: 700, color: design.headingColor, display: "block", lineHeight: 1.3 }}>{line.title}</strong>
-                                <div style={{ fontSize: "11.5px", color: "#64748b", marginTop: "2px" }}>
-                                  {line.variantTitle || (isGift ? "Complimentary gift" : "")}
-                                </div>
+                                <strong style={{ fontSize: "15px", fontWeight: 600, color: design.headingColor, display: "block", lineHeight: "20px" }}>{line.title}</strong>
+                                {line.variantTitle || isGift ? (
+                                  <span style={{ display: "inline-flex", alignItems: "center", marginTop: "4px", padding: "4px 8px", borderRadius: "9999px", background: "#f2f4f2", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.3px", color: design.textColor }}>
+                                    {line.variantTitle || "Complimentary gift"}
+                                  </span>
+                                ) : null}
                               </div>
                               <div style={{ textAlign: "right", flexShrink: 0 }}>
                                 {isGift ? (
                                   <>
-                                    <div style={{ fontSize: "12.5px", fontWeight: 700, color: design.savingsTextColor ?? "#059669" }}>Free</div>
+                                    <div style={{ fontSize: "12px", fontWeight: 600, color: design.savingsTextColor ?? "#144227" }}>Free</div>
                                     {lineOrig > 0 ? (
-                                      <div style={{ fontSize: "11px", textDecoration: "line-through", color: "#9ca3af" }}>
+                                      <div style={{ fontSize: "12px", textDecoration: "line-through", color: design.textColor }}>
                                         {formatMoneyCents(lineOrig, currencyCode)}
                                       </div>
                                     ) : null}
                                   </>
                                 ) : (
                                   <>
-                                    <div style={{ fontSize: "13.5px", fontWeight: 700, color: design.headingColor }}>
+                                    <div style={{ fontSize: "14px", fontWeight: 600, lineHeight: "18px", color: design.headingColor }}>
                                       {formatMoneyCents(lineFin, currencyCode)}
                                     </div>
                                     {cfg.showCompareAtPrice !== false && design.showStrikethroughPrices !== false && lineOrig > lineFin ? (
-                                      <div style={{ fontSize: "11px", textDecoration: "line-through", color: "#9ca3af" }}>
+                                      <div style={{ fontSize: "12px", textDecoration: "line-through", color: design.textColor }}>
                                         {formatMoneyCents(lineOrig, currencyCode)}
                                       </div>
                                     ) : null}
@@ -664,31 +796,31 @@ export function CartLivePreview({
                                 )}
                               </div>
                             </div>
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "2px" }}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", paddingTop: "4px" }}>
                               {isGift ? (
-                                <span style={{ marginLeft: "auto", padding: "2px 9px", borderRadius: "999px", background: "#dcfce7", color: "#15803d", fontSize: "11px", fontWeight: 600 }}>
+                                <span style={{ marginLeft: "auto", padding: "3px 10px", borderRadius: "9999px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, fontSize: "11px", fontWeight: 600 }}>
                                   Complimentary
                                 </span>
                               ) : (
                                 <>
-                                  <div style={{ display: "inline-flex", alignItems: "center", border: "1px solid #dfe5ef", borderRadius: "9px", height: "30px", background: "#fff" }}>
-                                    <button type="button" onClick={(e) => { e.stopPropagation(); updateLineQty(line.variantId, -1); }} style={{ width: "28px", border: 0, background: "transparent", cursor: "pointer", fontSize: "14px", fontWeight: 600 }}>−</button>
-                                    <span style={{ minWidth: "24px", textAlign: "center", fontSize: "12.5px", fontWeight: 600 }}>{line.quantity}</span>
-                                    <button type="button" onClick={(e) => { e.stopPropagation(); updateLineQty(line.variantId, 1); }} style={{ width: "28px", border: 0, background: "transparent", cursor: "pointer", fontSize: "14px", fontWeight: 600 }}>+</button>
+                                  <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", border: 0, borderRadius: "9999px", padding: "4px", background: "#f2f4f2" }}>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); updateLineQty(line.variantId, -1); }} style={{ width: "28px", height: "28px", border: 0, borderRadius: "9999px", background: "transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", color: design.headingColor }}>
+                                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.91667 7.58333V6.41667H11.0833V7.58333H2.91667Z" fill="currentColor" /></svg>
+                                    </button>
+                                    <span style={{ minWidth: "16px", padding: "0 4px", textAlign: "center", fontSize: "12px", fontWeight: 500, lineHeight: "16px", color: design.headingColor }}>{line.quantity}</span>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); updateLineQty(line.variantId, 1); }} style={{ width: "28px", height: "28px", border: 0, borderRadius: "9999px", background: "transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", color: design.headingColor }}>
+                                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M6.41667 7.58333H2.91667V6.41667H6.41667V2.91667H7.58333V6.41667H11.0833V7.58333H7.58333V11.0833H6.41667V7.58333Z" fill="currentColor" /></svg>
+                                    </button>
                                   </div>
                                   <button
                                     type="button"
                                     title="Remove item"
                                     aria-label={`Remove ${line.title}`}
                                     onClick={(e) => { e.stopPropagation(); updateLineQty(line.variantId, -line.quantity); }}
-                                    style={{ border: 0, background: "transparent", color: "#64748b", width: "28px", height: "28px", borderRadius: "7px", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}
+                                    style={{ border: 0, background: "transparent", color: design.textColor, width: "40px", height: "40px", borderRadius: "9999px", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}
                                   >
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                      <path d="M3 6h18" />
-                                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                                      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
-                                      <line x1="10" y1="11" x2="10" y2="17" />
-                                      <line x1="14" y1="11" x2="14" y2="17" />
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                      <path d="M7 21C6.45 21 5.97917 20.8042 5.5875 20.4125C5.19583 20.0208 5 19.55 5 19V6H4V4H9V3H15V4H20V6H19V19C19 19.55 18.8042 20.0208 18.4125 20.4125C18.0208 20.8042 17.55 21 17 21H7ZM17 6H7V19H17V6ZM9 17H11V8H9V17ZM13 17H15V8H13V17Z" fill="currentColor" />
                                     </svg>
                                   </button>
                                 </>
@@ -713,7 +845,7 @@ export function CartLivePreview({
             const isSlider = upsellIsSlider;
             const safeIdx = eligible.length > 0 ? upsellSlide % eligible.length : 0;
 
-            const renderUpsellCard = (prod: CartUpsellProductSpec) => {
+            const renderUpsellCard = (prod: CartUpsellProductSpec, fullWidth = false) => {
               const availVs = prod.variants.filter((x) => x.availableForSale !== false);
               const selVid = upsellVariantMap[prod.shopifyProductId] && availVs.some((x) => x.id === upsellVariantMap[prod.shopifyProductId])
                 ? upsellVariantMap[prod.shopifyProductId]
@@ -724,76 +856,81 @@ export function CartLivePreview({
               const cmp = v?.compareAtPriceCents ?? prod.compareAtPriceCents;
               const offPct = cmp && cmp > price ? Math.round(((cmp - price) / cmp) * 100) : 0;
               return (
-                <div style={{ display: "flex", flexDirection: "column", gap: "7px", padding: "9px", borderRadius: "11px", border: "1px solid #e6ebf2", background: "#fff", height: "100%", boxSizing: "border-box" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
-                    <div style={{ position: "relative", width: "46px", height: "46px", borderRadius: "8px", background: "#f4f7fb", flexShrink: 0, overflow: "hidden", border: "1px solid #eef2f6", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      {thumb ? (
-                        <img src={thumb} alt={prod.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                      ) : (
-                        <span style={{ color: "#9ca3af", fontSize: "9px", fontWeight: 700 }}>IMG</span>
-                      )}
-                      {offPct > 0 ? (
-                        <span style={{ position: "absolute", top: "2px", left: "2px", background: "#ea580c", color: "#fff", fontSize: "8px", fontWeight: 700, padding: "1px 3px", borderRadius: "3px", lineHeight: 1.1 }}>
-                          {offPct}% OFF
+                <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", padding: "9px", borderRadius: "16px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", width: fullWidth ? "100%" : "240px", maxWidth: "100%", height: "100%", boxSizing: "border-box" }}>
+                  <div style={{ position: "relative", width: "56px", height: "56px", borderRadius: "12px", background: "#f2f4f2", flexShrink: 0, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    {thumb ? (
+                      <img src={thumb} alt={prod.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    ) : (
+                      <span style={{ color: "#9ca3af", fontSize: "9px", fontWeight: 700 }}>IMG</span>
+                    )}
+                    {offPct > 0 ? (
+                      <span style={{ position: "absolute", top: "2px", left: "2px", background: "#ea580c", color: "#fff", fontSize: "8px", fontWeight: 700, padding: "1px 3px", borderRadius: "3px", lineHeight: 1.1 }}>
+                        {offPct}% OFF
+                      </span>
+                    ) : null}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <div style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: design.headingColor, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {prod.title}
+                    </div>
+                    <div style={{ fontSize: "12px", fontWeight: 500, lineHeight: "16px", color: design.textColor, whiteSpace: "nowrap" }}>
+                      {formatMoneyCents(price, currencyCode)}
+                      {cmp && cmp > price ? (
+                        <span style={{ textDecoration: "line-through", fontWeight: 400, color: "#9ca3af", marginLeft: "4px", fontSize: "10px" }}>
+                          {formatMoneyCents(cmp, currencyCode)}
                         </span>
                       ) : null}
                     </div>
-                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "5px" }}>
-                      <div style={{ fontSize: "11.5px", fontWeight: 700, color: design.headingColor, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.25 }}>
-                        {prod.title}
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                        <div style={{ fontSize: "11.5px", fontWeight: 500, color: "#64748b", whiteSpace: "nowrap" }}>
-                          {formatMoneyCents(price, currencyCode)}
-                          {cmp && cmp > price ? (
-                            <span style={{ textDecoration: "line-through", fontWeight: 400, color: "#9ca3af", marginLeft: "4px", fontSize: "10px" }}>
-                              {formatMoneyCents(cmp, currencyCode)}
-                            </span>
-                          ) : null}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handleAddUpsell(prod); }}
-                          style={{ width: "auto", border: 0, borderRadius: "7px", padding: "4px 10px", background: `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`, color: design.accentColor, fontSize: "11px", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      {availVs.length > 1 ? (
+                        <select
+                          className="icart-select"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: "12px",
+                            fontWeight: 400,
+                            height: "28px",
+                            padding: "0 24px 0 9px",
+                            borderRadius: "12px",
+                            border: "1px solid #c1c9c0",
+                            color: design.headingColor,
+                            backgroundColor: "#f2f4f2",
+                            appearance: "none",
+                            WebkitAppearance: "none",
+                            backgroundImage:
+                              "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18' fill='none'%3E%3Cpath d='M5.4 7.2L9 10.8L12.6 7.2' stroke='%236B7280' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")",
+                            backgroundRepeat: "no-repeat",
+                            backgroundPosition: "right 5px center",
+                          }}
+                          value={selVid}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setUpsellVariantMap((m) => ({ ...m, [prod.shopifyProductId]: e.target.value }))}
                         >
-                          {cfg.ctaLabel || "+ Add"}
-                        </button>
-                      </div>
+                          {availVs.map((vr) => <option key={vr.id} value={vr.id}>{vr.title}</option>)}
+                        </select>
+                      ) : availVs.length === 1 && availVs[0].title && availVs[0].title !== "Default Title" ? (
+                        <span style={{ flex: 1, minWidth: 0, height: "28px", padding: "0 9px", borderRadius: "12px", border: "1px solid #c1c9c0", background: "#f2f4f2", color: design.headingColor, fontSize: "12px", display: "inline-flex", alignItems: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box" }}>
+                          {availVs[0].title}
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleAddUpsell(prod); }}
+                        style={{ width: "auto", border: 0, borderRadius: "9999px", padding: "4px 8px", height: "24px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, fontSize: "12px", fontWeight: 600, lineHeight: "16px", letterSpacing: "0.2px", cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                      >
+                        {cfg.ctaLabel || "+ Add"}
+                      </button>
                     </div>
                   </div>
-                  {availVs.length > 1 ? (
-                    <select
-                      className="icart-select"
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: 500,
-                        height: "26px",
-                        padding: "0 24px 0 8px",
-                        borderRadius: "6px",
-                        border: "1px solid #d1d5db",
-                        color: "#374151",
-                        appearance: "none",
-                        WebkitAppearance: "none",
-                        backgroundImage:
-                          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
-                        backgroundRepeat: "no-repeat",
-                        backgroundPosition: "right 7px center",
-                      }}
-                      value={selVid}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setUpsellVariantMap((m) => ({ ...m, [prod.shopifyProductId]: e.target.value }))}
-                    >
-                      {availVs.map((vr) => <option key={vr.id} value={vr.id}>{vr.title}</option>)}
-                    </select>
-                  ) : null}
                 </div>
               );
             };
 
-            const loopItems = isSlider && eligible.length > 1 ? [...eligible, eligible[0]] : eligible;
-            const slideUnitPct = eligible.length <= 1 ? 100 : 50;
+            const loopItems = isSlider && eligible.length > 1 ? [...eligible, eligible[0], eligible[1 % eligible.length]] : eligible;
             const rawUpHeading = recMode ? cfg.recsHeading : cfg.heading;
             const upHeadingText = !rawUpHeading || /^(complete the look|frequently bought together)$/i.test(rawUpHeading.trim()) ? "You May Also Like" : rawUpHeading;
+            const headingFont = activeFontStack;
 
             return (
               <div
@@ -802,79 +939,94 @@ export function CartLivePreview({
                 onClick={() => onSelectWidget?.(widget.id)}
                 onMouseEnter={() => setSliderPaused(true)}
                 onMouseLeave={() => setSliderPaused(false)}
-                style={{ outline: boxOutline, margin: "10px 12px 0", padding: "13px 14px", background: "#fff", borderRadius: "14px", border: "1px solid #e6ebf2", boxShadow: "0 1px 2px rgba(15, 23, 42, 0.025)", cursor: "pointer" }}
+                style={{ outline: boxOutline, margin: "16px 16px 0", padding: 0, background: "transparent", cursor: "pointer" }}
               >
-                <button
-                  type="button"
-                  aria-expanded={upsellOpen}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectWidget?.(widget.id);
-                    setUpsellOpen((v) => !v);
-                  }}
-                  style={{ width: "100%", border: 0, background: "transparent", padding: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", cursor: "pointer", textAlign: "left" }}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                <div style={{ padding: "4px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                  <button
+                    type="button"
+                    aria-expanded={upsellOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectWidget?.(widget.id);
+                      setUpsellOpen((v) => !v);
+                    }}
+                    style={{ flex: 1, minWidth: 0, border: 0, background: "transparent", padding: 0, borderRadius: "12px", display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", textAlign: "left" }}
+                  >
                     <span style={{ color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
-                        <path d="M20 3v4M22 5h-4" />
+                      <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+                        <path d="M11.8927 5.88113L11.0231 3.98574L9.1277 3.125L11.0231 2.26426L11.8927 0.368873L12.7534 2.26426L14.6488 3.125L12.7534 3.98574L11.8927 5.88113ZM11.8927 14.6311L11.0231 12.7357L9.1277 11.875L11.0231 11.0143L11.8927 9.11887L12.7534 11.0143L14.6488 11.875L12.7534 12.7357L11.8927 14.6311ZM5.67799 12.8268L4.00951 9.16848L0.351209 7.5L4.00951 5.83152L5.67799 2.17322L7.34648 5.83152L11.0048 7.5L7.34648 9.16848L5.67799 12.8268ZM5.67799 9.46875L6.30299 8.125L7.64674 7.5L6.30299 6.875L5.67799 5.53125L5.05299 6.875L3.70924 7.5L5.05299 8.125L5.67799 9.46875Z" fill="currentColor" />
                       </svg>
                     </span>
-                    <span style={{ fontSize: "13px", fontWeight: 700, color: design.headingColor }}>
+                    <span style={{ fontFamily: headingFont, fontSize: "16px", fontWeight: 600, lineHeight: "22px", color: design.headingColor }}>
                       {upHeadingText}
                     </span>
-                  </span>
-                  <span style={{ width: "24px", height: "24px", color: "#4b5563", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      style={{ transform: upsellOpen ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.2s ease" }}
-                      aria-hidden="true"
+                  </button>
+                  {isSlider && eligible.length > 1 ? (
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }} onClick={(e) => e.stopPropagation()} role="presentation">
+                      <button
+                        type="button"
+                        aria-label="Previous recommendation"
+                        onClick={() => setUpsellSlide((prev) => (prev - 1 + eligible.length) % eligible.length)}
+                        style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                          <path d="m15 18-6-6 6-6" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next recommendation"
+                        onClick={() => setUpsellSlide((prev) => (prev + 1) % eligible.length)}
+                        style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                          <path d="m9 18 6-6-6-6" />
+                        </svg>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={upsellOpen}
+                      aria-label="Toggle recommendations"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectWidget?.(widget.id);
+                        setUpsellOpen((v) => !v);
+                      }}
+                      style={{ width: "20px", height: "20px", border: 0, background: "transparent", color: design.textColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer", flexShrink: 0 }}
                     >
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
-                  </span>
-                </button>
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 15 15"
+                        fill="none"
+                        style={{ transform: upsellOpen ? "rotate(0deg)" : "rotate(180deg)", transition: "transform 0.2s ease" }}
+                        aria-hidden="true"
+                      >
+                        <path d="M4.625 9.88317L3.46738 8.72554L7.5 4.69292L11.5326 8.72554L10.375 9.88317L7.5 7.00817L4.625 9.88317Z" fill="currentColor" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
                 {upsellOpen ? (
-                  <div style={{ paddingTop: "10px" }}>
+                  <div style={{ paddingTop: "8px" }}>
                     {eligible.length === 0 ? (
                       <div style={{ fontSize: "11.5px", color: "#6b7280", paddingBottom: "4px" }}>Select upsell products to preview here.</div>
                     ) : isSlider ? (
-                      <div>
-                        <div style={{ overflow: "hidden", margin: "0 -4px" }}>
-                          <div style={{ display: "flex", transform: `translateX(-${safeIdx * slideUnitPct}%)`, transition: "transform 0.35s ease" }}>
-                            {loopItems.map((prod, idx) => (
-                              <div key={`${prod.shopifyProductId}-${idx}`} style={{ minWidth: `${slideUnitPct}%`, padding: "0 4px", flexShrink: 0, boxSizing: "border-box" }}>
-                                {renderUpsellCard(prod)}
-                              </div>
-                            ))}
-                          </div>
+                      <div style={{ overflow: "hidden", margin: "0 -16px", padding: "0 16px" }}>
+                        <div style={{ display: "flex", transform: eligible.length <= 1 ? "translateX(0px)" : `translateX(-${safeIdx * 248}px)`, transition: "transform 0.35s ease" }}>
+                          {loopItems.map((prod, idx) => (
+                            <div key={`${prod.shopifyProductId}-${idx}`} style={{ flex: eligible.length <= 1 ? "0 0 100%" : "0 0 248px", minWidth: eligible.length <= 1 ? "100%" : "248px", paddingRight: eligible.length <= 1 ? 0 : "8px", boxSizing: "border-box" }}>
+                              {renderUpsellCard(prod, eligible.length <= 1)}
+                            </div>
+                          ))}
                         </div>
-                        {eligible.length > 1 ? (
-                          <div style={{ display: "flex", justifyContent: "center", gap: "5px", marginTop: "8px" }} onClick={(e) => e.stopPropagation()} role="presentation">
-                            {eligible.map((p, idx) => (
-                              <button
-                                key={p.shopifyProductId}
-                                type="button"
-                                aria-label={`Slide ${idx + 1}`}
-                                onClick={() => setUpsellSlide(idx)}
-                                style={{ width: idx === safeIdx ? "14px" : "6px", height: "6px", borderRadius: "999px", border: 0, padding: 0, cursor: "pointer", background: idx === safeIdx ? design.accentColor : "#d1d5db", transition: "width 0.2s ease, background 0.2s ease" }}
-                              />
-                            ))}
-                          </div>
-                        ) : null}
                       </div>
                     ) : (
                       <div style={cfg.layout === "grid" ? { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" } : { display: "flex", flexDirection: "column", gap: "8px" }}>
                         {eligible.map((prod) => (
-                          <div key={prod.shopifyProductId}>{renderUpsellCard(prod)}</div>
+                          <div key={prod.shopifyProductId}>{renderUpsellCard(prod, true)}</div>
                         ))}
                       </div>
                     )}
@@ -918,7 +1070,7 @@ export function CartLivePreview({
             const cfg = widget.configJson as unknown as DiscountBoxWidgetConfig;
             const isDiscExpanded = Boolean(discOpen || appliedCode);
             return (
-              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, margin: "10px 12px 0", background: "#fff", borderRadius: "14px", border: "1px solid #e6ebf2", boxShadow: "0 1px 2px rgba(15, 23, 42, 0.025)", overflow: "hidden", cursor: "pointer" }}>
+              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, margin: "16px 16px 0", padding: "16px", background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden", cursor: "pointer" }}>
                 <button
                   type="button"
                   aria-expanded={isDiscExpanded}
@@ -927,38 +1079,36 @@ export function CartLivePreview({
                     onSelectWidget?.(widget.id);
                     setDiscOpen((v) => !v);
                   }}
-                  style={{ width: "100%", border: 0, background: "transparent", padding: "12px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", cursor: "pointer", textAlign: "left" }}
+                  style={{ width: "100%", border: 0, borderRadius: "12px", background: "transparent", padding: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", cursor: "pointer", textAlign: "left" }}
                 >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "9px", fontSize: "13px", fontWeight: 700, color: design.headingColor }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "13px", lineHeight: "18px", fontWeight: 600, color: design.headingColor }}>
                     <span style={{ color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      <EditorIcon name="tag" size={15} />
+                      <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                        <path d="M13.5693 9.18004L9.18004 13.5693C9.01803 13.7296 8.83577 13.8499 8.63326 13.93C8.43074 14.0102 8.22487 14.0503 8.01562 14.0503C7.80638 14.0503 7.60051 14.0102 7.39799 13.93C7.19548 13.8499 7.01322 13.7296 6.85121 13.5693L1.43274 8.15083C1.28282 8.00092 1.16484 7.82578 1.07879 7.62541C0.992739 7.42504 0.949713 7.2143 0.949713 6.99321V2.59715C0.949713 2.14411 1.11102 1.75627 1.43365 1.43365C1.75627 1.11102 2.14411 0.949713 2.59715 0.949713H6.99321C7.21107 0.949713 7.42213 0.992399 7.62638 1.07777C7.83063 1.16314 8.00771 1.28373 8.15762 1.43953L13.5693 6.84917C13.7355 7.01539 13.8576 7.20017 13.9355 7.40352C14.0134 7.60688 14.0523 7.81288 14.0523 8.02152C14.0523 8.23016 14.0134 8.43533 13.9355 8.63702C13.8576 8.83871 13.7355 9.01971 13.5693 9.18004ZM8.01562 12.394L12.3872 8.02242L6.96875 2.60598H2.60598V6.97758L8.01562 12.394ZM4.14978 5.07066C4.405 5.07066 4.62229 4.98133 4.80163 4.80267C4.98098 4.62402 5.07066 4.40708 5.07066 4.15186C5.07066 3.89664 4.98133 3.67935 4.80267 3.50001C4.62402 3.32066 4.40708 3.23098 4.15186 3.23098C3.89664 3.23098 3.67935 3.32031 3.50001 3.49897C3.32066 3.67762 3.23098 3.89456 3.23098 4.14978C3.23098 4.405 3.32031 4.62229 3.49897 4.80163C3.67762 4.98098 3.89456 5.07066 4.14978 5.07066Z" fill="currentColor" />
+                      </svg>
                     </span>
                     <span>Add a discount code</span>
                   </span>
                   <svg
                     width="15"
                     height="15"
-                    viewBox="0 0 24 24"
+                    viewBox="0 0 15 15"
                     fill="none"
-                    stroke="#64748b"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    style={{ transform: isDiscExpanded ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.2s ease", flexShrink: 0 }}
+                    style={{ color: design.textColor, transform: isDiscExpanded ? "rotate(0deg)" : "rotate(180deg)", transition: "transform 0.2s ease", flexShrink: 0 }}
                     aria-hidden="true"
                   >
-                    <path d="m6 9 6 6 6-6" />
+                    <path d="M4.625 9.88317L3.46738 8.72554L7.5 4.69292L11.5326 8.72554L10.375 9.88317L7.5 7.00817L4.625 9.88317Z" fill="currentColor" />
                   </svg>
                 </button>
                 {isDiscExpanded ? (
-                  <div role="presentation" style={{ padding: "0 14px 12px" }} onClick={(e) => e.stopPropagation()}>
+                  <div role="presentation" style={{ padding: 0 }} onClick={(e) => e.stopPropagation()}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <input type="text" style={{ flex: 1, borderRadius: "8px", border: "1px solid #e2e8f0", padding: "7px 10px", outline: "none", fontSize: "12.5px", color: design.textColor, background: "#fff" }} value={discountCode} placeholder={cfg.placeholder || "Enter discount code"} onChange={(e) => setDiscountCode(e.target.value)} />
-                      <button type="button" onClick={() => setAppliedCode(discountCode.trim() || null)} style={{ border: 0, borderRadius: "8px", padding: "7px 12px", background: design.accentColor, color: "#fff", fontSize: "12px", fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
+                      <input type="text" style={{ flex: 1, minWidth: 0, borderRadius: "12px", border: "1px solid rgba(193, 201, 192, 0.6)", padding: "9px 16px", outline: "none", fontSize: "12px", lineHeight: "16px", color: design.textColor, background: "#f2f4f2" }} value={discountCode} placeholder={cfg.placeholder || "Enter promo / discount code"} onChange={(e) => setDiscountCode(e.target.value)} />
+                      <button type="button" onClick={() => setAppliedCode(discountCode.trim() || null)} style={{ border: 0, borderRadius: "12px", padding: "9px 16px", background: design.accentColor, color: design.buttonTextColor, fontSize: "12px", lineHeight: "16px", letterSpacing: "0.2px", fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
                         {cfg.applyButtonText || "Apply"}
                       </button>
                     </div>
-                    {appliedCode ? <div style={{ fontSize: "11px", color: "#065f46", marginTop: "6px" }}>Code <strong>{appliedCode}</strong> ready</div> : null}
+                    {appliedCode ? <div style={{ fontSize: "11px", color: design.savingsTextColor ?? design.accentColor, marginTop: "6px" }}>Code <strong>{appliedCode}</strong> ready</div> : null}
                   </div>
                 ) : null}
               </div>
@@ -971,101 +1121,112 @@ export function CartLivePreview({
             if (!hasActiveLines) return null;
             const cfg = widget.configJson as unknown as CheckoutButtonWidgetConfig;
             const preTotalCents = estimatedTotalCents + totalSavingsCents;
+            const hasSummaryRows = Boolean(
+              progressEval?.discountBreakdown?.length || appliedCode || tierDiscountCents > 0 || hasFreeShipping,
+            );
+            const headingFont = activeFontStack;
             return (
-              <div key={widget.id} style={{ marginTop: "12px", background: "#fff", borderTop: "1px solid #e5e7eb" }}>
+              <div key={widget.id} style={{ marginTop: "16px", background: design.cardColor || "#ffffff", borderTop: `1px solid ${design.borderColor}`, boxShadow: "0 -1px 4px rgba(0, 0, 0, 0.04)" }}>
                 {topTrust.map(renderTrustBlock)}
-                <div role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, padding: "12px 16px 14px", display: "flex", flexDirection: "column", gap: "8px", cursor: "pointer" }}>
-                  {progressEval?.discountBreakdown?.length ? (
-                    <>
-                      {progressEval.discountBreakdown.map((item) => (
-                        <div key={item.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", color: "#4b5563" }}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, flex: 1 }}>
-                            <span style={{ color: design.savingsTextColor ?? "#059669", display: "inline-flex", flexShrink: 0 }}>
-                              <EditorIcon name="tag" size={12} />
+                <div role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, padding: "17px 16px 24px", display: "flex", flexDirection: "column", gap: "8px", cursor: "pointer" }}>
+                  {hasSummaryRows ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                      {progressEval?.discountBreakdown?.length ? (
+                        <>
+                          {progressEval.discountBreakdown.map((item) => (
+                            <div key={item.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flex: 1 }}>
+                                <span style={{ color: design.savingsTextColor ?? "#144227", display: "inline-flex", flexShrink: 0 }}>
+                                  <EditorIcon name="tag" size={14} />
+                                </span>
+                                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  {item.title}
+                                </span>
+                              </span>
+                              <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 500, flexShrink: 0 }}>
+                                -{formatMoneyCents(item.amountCents, currencyCode)}
+                              </span>
+                            </div>
+                          ))}
+                          {appliedCode ? (
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flex: 1 }}>
+                                <span style={{ color: design.savingsTextColor ?? "#144227", display: "inline-flex", flexShrink: 0 }}>
+                                  <EditorIcon name="tag" size={14} />
+                                </span>
+                                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  {appliedCode}
+                                </span>
+                              </span>
+                              <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 500, flexShrink: 0 }}>
+                                Code ready
+                              </span>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : appliedCode || tierDiscountCents > 0 ? (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flex: 1 }}>
+                            <span style={{ color: design.savingsTextColor ?? "#144227", display: "inline-flex", flexShrink: 0 }}>
+                              <EditorIcon name="tag" size={14} />
                             </span>
                             <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {item.title}
+                              {appliedCode || "Cart discount"}
                             </span>
                           </span>
-                          <span style={{ color: design.savingsTextColor ?? "#059669", fontWeight: 600, flexShrink: 0 }}>
-                            -{formatMoneyCents(item.amountCents, currencyCode)}
-                          </span>
-                        </div>
-                      ))}
-                      {appliedCode ? (
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", color: "#4b5563" }}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, flex: 1 }}>
-                            <span style={{ color: design.savingsTextColor ?? "#059669", display: "inline-flex", flexShrink: 0 }}>
-                              <EditorIcon name="tag" size={12} />
-                            </span>
-                            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {appliedCode}
-                            </span>
-                          </span>
-                          <span style={{ color: design.savingsTextColor ?? "#059669", fontWeight: 600, flexShrink: 0 }}>
-                            Code ready
+                          <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 500, flexShrink: 0 }}>
+                            -{formatMoneyCents(tierDiscountCents, currencyCode)}
                           </span>
                         </div>
                       ) : null}
-                    </>
-                  ) : appliedCode || tierDiscountCents > 0 ? (
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", color: "#4b5563" }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, flex: 1 }}>
-                        <span style={{ color: design.savingsTextColor ?? "#059669", display: "inline-flex", flexShrink: 0 }}>
-                          <EditorIcon name="tag" size={12} />
-                        </span>
-                        <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {appliedCode || "Cart discount"}
-                        </span>
-                      </span>
-                      <span style={{ color: design.savingsTextColor ?? "#059669", fontWeight: 600, flexShrink: 0 }}>
-                        -{formatMoneyCents(tierDiscountCents, currencyCode)}
-                      </span>
-                    </div>
-                  ) : null}
-                  {hasFreeShipping ? (
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#4b5563" }}>
-                      <span>Shipping</span>
-                      <span style={{ color: design.savingsTextColor ?? "#059669", fontWeight: 600 }}>Free</span>
+                      {hasFreeShipping ? (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
+                          <span>Shipping</span>
+                          <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 600, letterSpacing: "0.2px" }}>Free</span>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                   {design.enableSubtotalLine !== false ? (
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", marginTop: "6px" }}>
-                      <div style={{ minWidth: 0 }}>
-                        <strong style={{ fontSize: "14.5px", fontWeight: 700, color: design.headingColor, display: "block", lineHeight: 1.25 }}>Subtotal</strong>
-                        <div style={{ fontSize: "11.5px", color: "#64748b", marginTop: "3px", lineHeight: 1.3 }}>
-                          Shipping and taxes calculated at checkout.
+                    <div style={{ display: "flex", flexDirection: "column", gap: "4px", borderTop: hasSummaryRows ? `1px solid ${design.borderColor}` : "none", paddingTop: hasSummaryRows ? "9px" : 0 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "12px" }}>
+                        <strong style={{ fontFamily: headingFont, fontSize: "16px", fontWeight: 600, color: design.headingColor, lineHeight: "22px" }}>Subtotal</strong>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: "8px", flexShrink: 0 }}>
+                          {totalSavingsCents > 0 && design.showStrikethroughPrices !== false ? (
+                            <span style={{ fontSize: "12px", fontWeight: 500, textDecoration: "line-through", color: design.textColor, lineHeight: "16px" }}>
+                              {formatMoneyCents(preTotalCents, currencyCode)}
+                            </span>
+                          ) : null}
+                          <strong style={{ fontSize: "20px", fontWeight: 700, letterSpacing: "-0.3px", color: design.headingColor, lineHeight: "24px" }}>
+                            {formatMoneyCents(estimatedTotalCents, currencyCode)}
+                          </strong>
                         </div>
                       </div>
-                      <div style={{ display: "flex", alignItems: "baseline", gap: "6px", flexShrink: 0 }}>
-                        {totalSavingsCents > 0 ? (
-                          <span style={{ fontSize: "12px", textDecoration: "line-through", color: "#9ca3af" }}>
-                            {formatMoneyCents(preTotalCents, currencyCode)}
-                          </span>
-                        ) : null}
-                        <strong style={{ fontSize: "20px", fontWeight: 800, letterSpacing: "-0.02em", color: design.headingColor, lineHeight: 1.15 }}>
-                          {formatMoneyCents(estimatedTotalCents, currencyCode)}
-                        </strong>
+                      <div style={{ fontSize: "12px", color: design.textColor, lineHeight: "18px" }}>
+                        Shipping and taxes calculated at checkout.
                       </div>
                     </div>
                   ) : null}
-                  <button
-                    type="button"
-                    disabled={Boolean(addonsWidget && addonsCfg.enableTermsCheckbox && !termsAccepted)}
-                    style={{ width: "100%", height: "46px", border: 0, borderRadius: "12px", padding: "0 18px", background: design.buttonBgColor, color: design.buttonTextColor, fontSize: "14px", fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginTop: "14px", boxShadow: `0 6px 16px color-mix(in srgb, ${design.buttonBgColor} 22%, transparent)` }}
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                    </svg>
-                    <span>{!cfg.checkoutText || /^proceed to checkout$/i.test(cfg.checkoutText.trim()) ? "Checkout" : cfg.checkoutText}</span>
-                  </button>
-                  {cartMode !== "FULL_CART" ? (
-                    <button type="button" style={{ width: "100%", border: 0, padding: "4px 10px", marginTop: "8px", background: "transparent", color: design.accentColor, fontSize: "12.5px", fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
-                      <span aria-hidden="true">←</span>
-                      <span>{!cfg.continueShoppingText || /^continue shopping$/i.test(cfg.continueShoppingText.trim()) ? "Continue Shopping" : cfg.continueShoppingText}</span>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "4px", paddingTop: "4px" }}>
+                    <button
+                      type="button"
+                      disabled={Boolean(addonsWidget && addonsCfg.enableTermsCheckbox && !termsAccepted)}
+                      style={{ width: "100%", border: 0, borderRadius: "9999px", padding: "16px 24px", background: design.buttonBgColor, color: design.buttonTextColor, fontSize: "14px", lineHeight: "18px", fontWeight: 600, letterSpacing: "0.1px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", boxShadow: "0 1px 1px rgba(0, 0, 0, 0.05)" }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                        <path d="M3.85598 14.0238C3.40051 14.0238 3.0106 13.8616 2.68624 13.5373C2.36189 13.2129 2.19971 12.823 2.19971 12.3675V6.32949C2.19971 5.87401 2.36189 5.4841 2.68624 5.15975C3.0106 4.83539 3.40051 4.67322 3.85598 4.67322H4.24252V3.67934C4.24252 2.76766 4.55898 1.99241 5.19191 1.35359C5.82484 0.714776 6.5942 0.395369 7.5 0.395369C8.4058 0.395369 9.17516 0.714776 9.80809 1.35359C10.441 1.99241 10.7575 2.76766 10.7575 3.67934V4.67322H11.144C11.5995 4.67322 11.9894 4.83539 12.3138 5.15975C12.6381 5.4841 12.8003 5.87401 12.8003 6.32949V12.3675C12.8003 12.823 12.6381 13.2129 12.3138 13.5373C11.9894 13.8616 11.5995 14.0238 11.144 14.0238H3.85598ZM3.85598 12.3675H11.144V6.32949H3.85598V12.3675ZM7.5 10.5985C7.84375 10.5985 8.13802 10.4761 8.38281 10.2313C8.6276 9.98652 8.75 9.69225 8.75 9.3485C8.75 9.00475 8.6276 8.71048 8.38281 8.46569C8.13802 8.2209 7.84375 8.0985 7.5 8.0985C7.15625 8.0985 6.86198 8.2209 6.61719 8.46569C6.3724 8.71048 6.25 9.00475 6.25 9.3485C6.25 9.69225 6.3724 9.98652 6.61719 10.2313C6.86198 10.4761 7.15625 10.5985 7.5 10.5985ZM5.89879 4.67322H9.10121V3.67934C9.10121 3.2272 8.94689 2.84288 8.63824 2.52639C8.32959 2.20989 7.95018 2.05164 7.5 2.05164C7.04982 2.05164 6.67041 2.20989 6.36176 2.52639C6.05311 2.84288 5.89879 3.2272 5.89879 3.67934V4.67322Z" fill="currentColor" />
+                      </svg>
+                      <span>{!cfg.checkoutText || /^proceed to checkout$/i.test(cfg.checkoutText.trim()) ? "Checkout" : cfg.checkoutText}</span>
                     </button>
-                  ) : null}
+                    {cartMode !== "FULL_CART" && cfg.showContinueShopping !== false ? (
+                      <button type="button" style={{ width: "100%", border: 0, borderRadius: "9999px", padding: "8px 0", background: "transparent", color: design.accentColor, fontSize: "12px", lineHeight: "16px", letterSpacing: "0.2px", fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+                          <path d="M4.65953 7.21772L7.52447 10.0827L6.5 11.0936L1.90642 6.5L6.5 1.90642L7.52447 2.91735L4.65953 5.78228H11.0936V7.21772H4.65953Z" fill="currentColor" />
+                        </svg>
+                        <span>{!cfg.continueShoppingText || /^continue shopping$/i.test(cfg.continueShoppingText.trim()) ? "Continue Shopping" : cfg.continueShoppingText}</span>
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
                 {bottomTrust.map(renderTrustBlock)}
               </div>

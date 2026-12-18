@@ -124,6 +124,8 @@ export interface HeaderWidgetConfig {
   closeButtonLocation?: "left" | "right";
   closeBgColor?: string;
   closeIconColor?: string;
+  headerTitleSizePx?: number;
+  headerTitleColor?: string;
 }
 
 export interface ProgressBarWidgetConfig {
@@ -138,12 +140,38 @@ export interface ProgressBarWidgetConfig {
   calculationMode?: "CART_TOTAL" | "SUBTOTAL_BEFORE_DISCOUNT" | "QUANTITY";
 }
 
+export type EmptyCartIconType =
+  | "bag"
+  | "cart"
+  | "gift"
+  | "sparkles"
+  | "heart"
+  | "package"
+  | "tag"
+  | "custom";
+
 export interface CartItemsWidgetConfig {
   showCompareAtPrice: boolean;
   allowVariantChange: boolean;
   showSubtotalSavings: boolean;
   emptyCartText: string;
+  emptyCartSubtext?: string;
   emptyCartCta: string;
+  showEmptyCta?: boolean;
+  emptyCartCtaAction?: "link" | "close";
+  emptyCartCtaUrl?: string;
+  emptyCartCtaBgColor?: string;
+  emptyCartCtaTextColor?: string;
+  emptyCartIcon?: EmptyCartIconType;
+  emptyCartCustomIconUrl?: string;
+  emptyCartIconColor?: string;
+  emptyCartIconBgColor?: string;
+  emptyCartBadgeBgColor?: string;
+  showEmptyOrbitalDecor?: boolean;
+  showEmptyCartBanner?: boolean;
+  emptyCartBannerText?: string;
+  showEmptyPerks?: boolean;
+  emptyPerksHeading?: string;
 }
 
 export interface ProductUpsellWidgetConfig {
@@ -217,6 +245,7 @@ export interface TrustBadgesWidgetConfig {
 export interface CheckoutButtonWidgetConfig {
   checkoutText: string;
   continueShoppingText: string;
+  showContinueShopping?: boolean;
   showViewCartLink: boolean;
   showEstimatedSavings: boolean;
 }
@@ -230,11 +259,53 @@ export type StickyPosition =
   | "top-left";
 export type StickyDevice = "all" | "desktop" | "mobile";
 
+export const GOOGLE_FONT_OPTIONS = [
+  "Poppins",
+  "Inter",
+  "DM Sans",
+  "Plus Jakarta Sans",
+  "Montserrat",
+  "Lato",
+  "Open Sans",
+  "Roboto",
+  "Nunito",
+  "Raleway",
+  "Work Sans",
+  "Outfit",
+  "Manrope",
+  "Syne",
+  "Playfair Display",
+] as const;
+
+export const DEFAULT_CART_FONT_FAMILY = "Poppins";
+
+export function normalizeGoogleFontFamily(raw: unknown): string {
+  const val = typeof raw === "string" ? raw.trim() : "";
+  return (GOOGLE_FONT_OPTIONS as readonly string[]).includes(val)
+    ? val
+    : DEFAULT_CART_FONT_FAMILY;
+}
+
+export function cartFontStack(fontFamily?: string, inheritThemeFonts?: boolean): string {
+  if (inheritThemeFonts) return "inherit";
+  const fam = normalizeGoogleFontFamily(fontFamily);
+  return `'${fam}', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+}
+
+export function googleFontsCssHref(families: readonly string[] = GOOGLE_FONT_OPTIONS): string {
+  const q = families
+    .map((f) => `family=${encodeURIComponent(f)}:wght@400;500;600;700`)
+    .join("&");
+  return `https://fonts.googleapis.com/css2?${q}&display=swap`;
+}
+
 export interface CartDesignConfig {
   drawerWidthPx: number;
   desktopWidthMode?: "default" | "narrow" | "wide";
   mobileWidthMode?: "full" | "compact";
+  mobileDrawerPosition?: "drawer" | "bottom";
   inheritThemeFonts?: boolean;
+  fontFamily?: string;
   showStrikethroughPrices?: boolean;
   enableSubtotalLine?: boolean;
   backgroundColor: string;
@@ -261,25 +332,27 @@ export const DEFAULT_CART_DESIGN: CartDesignConfig = {
   drawerWidthPx: 460,
   desktopWidthMode: "default",
   mobileWidthMode: "full",
+  mobileDrawerPosition: "drawer",
   inheritThemeFonts: false,
+  fontFamily: DEFAULT_CART_FONT_FAMILY,
   showStrikethroughPrices: true,
   enableSubtotalLine: true,
-  backgroundColor: "#f4f6f9",
+  backgroundColor: "#f8faf8",
   cardColor: "#ffffff",
-  textColor: "#1f2937",
-  headingColor: "#111827",
-  accentColor: "#0052cc",
-  savingsTextColor: "#059669",
-  buttonBgColor: "#0047b3",
+  textColor: "#414942",
+  headingColor: "#191c1b",
+  accentColor: "#144227",
+  savingsTextColor: "#144227",
+  buttonBgColor: "#144227",
   buttonTextColor: "#ffffff",
-  borderColor: "#eaecef",
+  borderColor: "#e2e7e1",
   autoOpenOnAdd: true,
   stickyCartEnabled: true,
   stickyCartPosition: "bottom-right",
-  stickyCartBgColor: "#0052cc",
+  stickyCartBgColor: "#144227",
   stickyCartIconStyle: "bag",
   stickyCartIconColor: "#ffffff",
-  stickyCartBadgeBgColor: "#111827",
+  stickyCartBadgeBgColor: "#191c1b",
   stickyCartBadgeTextColor: "#ffffff",
   stickyCartDevice: "all",
 };
@@ -352,6 +425,7 @@ export function parseCartDesign(raw: unknown): CartDesignConfig {
   const dev = str("stickyCartDevice", "all");
   const dMode = str("desktopWidthMode", "default");
   const mMode = str("mobileWidthMode", "full");
+  const mPos = str("mobileDrawerPosition", "drawer");
   return {
     drawerWidthPx:
       typeof o.drawerWidthPx === "number" && o.drawerWidthPx >= 320 && o.drawerWidthPx <= 640
@@ -359,7 +433,9 @@ export function parseCartDesign(raw: unknown): CartDesignConfig {
         : DEFAULT_CART_DESIGN.drawerWidthPx,
     desktopWidthMode: dMode === "narrow" || dMode === "wide" ? dMode : "default",
     mobileWidthMode: mMode === "compact" ? "compact" : "full",
+    mobileDrawerPosition: mPos === "bottom" ? "bottom" : "drawer",
     inheritThemeFonts: Boolean(o.inheritThemeFonts),
+    fontFamily: normalizeGoogleFontFamily(o.fontFamily),
     showStrikethroughPrices: o.showStrikethroughPrices !== false,
     enableSubtotalLine: o.enableSubtotalLine !== false,
     backgroundColor: str("backgroundColor", DEFAULT_CART_DESIGN.backgroundColor),
@@ -393,16 +469,16 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
   switch (type) {
     case "HEADER":
       return {
-        heading: "Your Cart",
+        heading: "Your Shopping Cart",
         announcementText: "",
         showItemCount: true,
       } satisfies HeaderWidgetConfig;
     case "PROGRESS_BAR":
       return {
-        barColor: "#047857",
-        trackColor: "#e5e7eb",
-        completeIconColor: "#047857",
-        incompleteIconColor: "#4d4949",
+        barColor: "#144227",
+        trackColor: "#e6e9e7",
+        completeIconColor: "#144227",
+        incompleteIconColor: "#6b7280",
         autoAddFreeGift: true,
         tiers: [
           {
@@ -421,7 +497,17 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
         allowVariantChange: true,
         showSubtotalSavings: true,
         emptyCartText: "Your cart is empty",
+        emptyCartSubtext: "Add your favourite items to your cart.",
         emptyCartCta: "Shop Now",
+        showEmptyCta: true,
+        emptyCartCtaAction: "link",
+        emptyCartCtaUrl: "/collections",
+        emptyCartIcon: "bag",
+        showEmptyOrbitalDecor: true,
+        showEmptyCartBanner: true,
+        emptyCartBannerText: "FREE SHIPPING & GIFTS UNLOCK AS YOU SHOP!",
+        showEmptyPerks: true,
+        emptyPerksHeading: "CART PERKS",
       } satisfies CartItemsWidgetConfig;
     case "PRODUCT_UPSELL":
       return {
@@ -466,6 +552,7 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
       return {
         checkoutText: "Checkout",
         continueShoppingText: "Continue Shopping",
+        showContinueShopping: true,
         showViewCartLink: false,
         showEstimatedSavings: true,
       } satisfies CheckoutButtonWidgetConfig;

@@ -20,7 +20,14 @@ function toFullHex(raw: string): string {
  * Clean swatch + hex pill color picker matching SaaS cart customizer UI.
  */
 export function ColorSwatchField({ label, name, defaultValue, onChange }: ColorSwatchFieldProps) {
-  const [hex, setHex] = useState(() => toFullHex(defaultValue));
+  const normalizedDefault = toFullHex(defaultValue);
+  const [prevDefault, setPrevDefault] = useState(normalizedDefault);
+  const [hex, setHex] = useState(normalizedDefault);
+
+  if (prevDefault !== normalizedDefault) {
+    setPrevDefault(normalizedDefault);
+    setHex(normalizedDefault);
+  }
 
   return (
     <div className="icart-field">

@@ -22,7 +22,10 @@ import { getShopEntitlements } from "../modules/entitlements/entitlements.server
 import {
   CART_STATUSES,
   DEFAULT_CART_DESIGN,
+  GOOGLE_FONT_OPTIONS,
+  normalizeGoogleFontFamily,
   parseCartDesign,
+  type CartDesignConfig,
   type CartUpsellProductSpec,
   type CartWidgetTypeValue,
 } from "../modules/icart/shared";
@@ -305,9 +308,9 @@ const SIDEBAR_GROUPS: Array<{ title?: string; items: SidebarItem[] }> = [
       { key: "announcements", label: "Announcements", subtitle: "Display a reservation timer or promotional callout bar.", widgetType: "COUNTDOWN_TIMER" },
       { key: "tiered_rewards", label: "Tiered Rewards", subtitle: "Set free shipping, discounts, and complimentary gift milestones.", widgetType: "PROGRESS_BAR" },
       { key: "discounts", label: "Discounts", subtitle: "Manage automatic cart-level discount triggers and rules." },
-      { key: "recommendations", label: "Recommendations", subtitle: "Show fallback product suggestions when the cart is empty.", widgetType: "PRODUCT_UPSELL" },
+      { key: "recommendations", label: "Empty Cart", subtitle: "Customize empty cart icon, colors, copy, Shop Now CTA, and perks footer.", widgetType: "CART_ITEMS" },
       { key: "subscriptions", label: "Subscriptions", subtitle: "Let shoppers switch cart items to subscribe & save plans.", widgetType: "CHECKOUT_ADDONS" },
-      { key: "upsells", label: "Upsells", subtitle: "Configure slider layout, autoplay interval, and upsell catalog.", widgetType: "PRODUCT_UPSELL" },
+      { key: "upsells", label: "You May Also Like", subtitle: "Show or hide automatic related products fetched for items in the cart.", widgetType: "PRODUCT_UPSELL" },
     ],
   },
   {
@@ -321,6 +324,7 @@ const SIDEBAR_GROUPS: Array<{ title?: string; items: SidebarItem[] }> = [
     ],
   },
   {
+    title: "WORKSPACE",
     items: [{ key: "settings", label: "Settings", subtitle: "Configure template name, status, and custom CSS." }],
   },
 ];
@@ -342,7 +346,24 @@ export default function VisualCartEditorPage() {
   }>({ key: templateRevisionKey, map: {} });
   const liveConfigMap =
     liveConfigState.key === templateRevisionKey ? liveConfigState.map : {};
-  const design = parseCartDesign(template.designJson);
+  const [liveDesignState, setLiveDesignState] = useState<{
+    key: string;
+    patch: Partial<CartDesignConfig>;
+  }>({ key: templateRevisionKey, patch: {} });
+  const liveDesignPatch =
+    liveDesignState.key === templateRevisionKey ? liveDesignState.patch : {};
+  const patchDesign = (patch: Partial<CartDesignConfig>) =>
+    setLiveDesignState((prev) => ({
+      key: templateRevisionKey,
+      patch: {
+        ...(prev.key === templateRevisionKey ? prev.patch : {}),
+        ...patch,
+      },
+    }));
+  const design = {
+    ...parseCartDesign(template.designJson),
+    ...liveDesignPatch,
+  };
 
   const previewWidgets: PreviewWidget[] = template.widgets.map((w) => ({
     id: w.id,
@@ -526,7 +547,7 @@ export default function VisualCartEditorPage() {
           <div className="upcart-editor-grid">
             <aside className="upcart-sidebar">
               {SIDEBAR_GROUPS.map((grp, gIdx) => {
-                const isBottom = !grp.title;
+                const isBottom = grp.title === "WORKSPACE";
                 return (
                   <div key={grp.title ?? `g-${gIdx}`} className={`upcart-nav-group ${isBottom ? "is-bottom" : ""}`}>
                     {grp.title ? <div className="upcart-nav-heading">{grp.title}</div> : null}
@@ -550,7 +571,7 @@ export default function VisualCartEditorPage() {
                           {showLiveDot ? (
                             <span className="upcart-nav-dot" title="Active" />
                           ) : item.widgetType && disabled ? (
-                            <span className="upcart-eye-off" title="Disabled">∅</span>
+                            <span className="upcart-nav-dot is-off" title="Disabled" />
                           ) : null}
                         </button>
                       );
@@ -563,7 +584,7 @@ export default function VisualCartEditorPage() {
             {/* CENTER: Active Module Config */}
             <div className="upcart-center-canvas">
               {activeModule === "design" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
                   <div className="upcart-mod-header">
                     <div>
                       <div className="upcart-mod-title-row">
@@ -575,9 +596,10 @@ export default function VisualCartEditorPage() {
                   </div>
                   <Form
                     id="icart-active-form"
-                    key={`${design.backgroundColor}-${design.accentColor}-${design.textColor}-${design.savingsTextColor}-${design.buttonBgColor}-${design.buttonTextColor}-${design.cardColor}-${design.borderColor}-${design.stickyCartEnabled}-${design.inheritThemeFonts}-${design.showStrikethroughPrices}-${design.enableSubtotalLine}-${design.desktopWidthMode}-${design.mobileWidthMode}`}
+                    key={templateRevisionKey}
                     method="post"
                     className="icart-field-stack"
+                    style={{ gap: "16px" }}
                   >
                     <input type="hidden" name="intent" value="save-design" />
                     <input type="hidden" name="hasGeneralToggles" value="1" />
@@ -594,70 +616,137 @@ export default function VisualCartEditorPage() {
                     <div className="upcart-card">
                       <h3 className="upcart-card-title">General Options</h3>
                       <label className="icart-check">
-                        <input type="checkbox" name="inheritThemeFonts" defaultChecked={Boolean(design.inheritThemeFonts)} />
+                        <input
+                          type="checkbox"
+                          name="inheritThemeFonts"
+                          defaultChecked={Boolean(design.inheritThemeFonts)}
+                          onChange={(e) => patchDesign({ inheritThemeFonts: e.target.checked })}
+                        />
                         <span>Inherit fonts from theme</span>
                       </label>
+                      <label className="icart-field">
+                        Font Family (Google Fonts)
+                        <select
+                          name="fontFamily"
+                          defaultValue={normalizeGoogleFontFamily(design.fontFamily)}
+                          className="icart-select"
+                          onChange={(e) => patchDesign({ fontFamily: normalizeGoogleFontFamily(e.target.value) })}
+                        >
+                          {GOOGLE_FONT_OPTIONS.map((font) => (
+                            <option key={font} value={font}>
+                              {font}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <label className="icart-check">
-                        <input type="checkbox" name="showStrikethroughPrices" defaultChecked={design.showStrikethroughPrices !== false} />
+                        <input
+                          type="checkbox"
+                          name="showStrikethroughPrices"
+                          defaultChecked={design.showStrikethroughPrices !== false}
+                          onChange={(e) => patchDesign({ showStrikethroughPrices: e.target.checked })}
+                        />
                         <span>Show strikethrough prices</span>
                       </label>
                       <label className="icart-check">
-                        <input type="checkbox" name="enableSubtotalLine" defaultChecked={design.enableSubtotalLine !== false} />
+                        <input
+                          type="checkbox"
+                          name="enableSubtotalLine"
+                          defaultChecked={design.enableSubtotalLine !== false}
+                          onChange={(e) => patchDesign({ enableSubtotalLine: e.target.checked })}
+                        />
                         <span>Enable subtotal line</span>
                       </label>
                     </div>
 
                     <div className="upcart-card">
-                      <h3 className="upcart-card-title">Cart Width</h3>
+                      <h3 className="upcart-card-title">Cart Width &amp; Mobile Layout</h3>
                       <div className="icart-grid-2">
                         <label className="icart-field">
-                          Desktop
-                          <select name="desktopWidthMode" defaultValue={design.desktopWidthMode ?? "default"} className="icart-select">
+                          Desktop Width
+                          <select
+                            name="desktopWidthMode"
+                            defaultValue={design.desktopWidthMode ?? "default"}
+                            className="icart-select"
+                            onChange={(e) => {
+                              const mode = e.target.value as CartDesignConfig["desktopWidthMode"];
+                              const drawerWidthPx = mode === "narrow" ? 380 : mode === "wide" ? 520 : 460;
+                              patchDesign({ desktopWidthMode: mode, drawerWidthPx });
+                            }}
+                          >
                             <option value="default">Default (460px)</option>
                             <option value="narrow">Narrow (380px)</option>
                             <option value="wide">Wide (520px)</option>
                           </select>
                         </label>
                         <label className="icart-field">
-                          Mobile
-                          <select name="mobileWidthMode" defaultValue={design.mobileWidthMode ?? "full"} className="icart-select">
+                          Mobile Width
+                          <select
+                            name="mobileWidthMode"
+                            defaultValue={design.mobileWidthMode ?? "full"}
+                            className="icart-select"
+                            onChange={(e) =>
+                              patchDesign({
+                                mobileWidthMode: e.target.value === "compact" ? "compact" : "full",
+                              })
+                            }
+                          >
                             <option value="full">Full (100%)</option>
                             <option value="compact">Compact (92%)</option>
                           </select>
                         </label>
                       </div>
+                      <label className="icart-field">
+                        Mobile Cart Style
+                        <select
+                          name="mobileDrawerPosition"
+                          defaultValue={design.mobileDrawerPosition ?? "drawer"}
+                          className="icart-select"
+                          onChange={(e) =>
+                            patchDesign({
+                              mobileDrawerPosition: e.target.value === "bottom" ? "bottom" : "drawer",
+                            })
+                          }
+                        >
+                          <option value="drawer">Slide Drawer (Default)</option>
+                          <option value="bottom">Bottom Sheet</option>
+                        </select>
+                      </label>
                     </div>
 
                     <div className="upcart-card">
                       <h3 className="upcart-card-title">Colors</h3>
                       <div className="icart-grid-2">
-                        <ColorSwatchField label="Background Color" name="backgroundColor" defaultValue={design.backgroundColor} />
-                        <ColorSwatchField label="Cart Accent Color" name="accentColor" defaultValue={design.accentColor} />
-                        <ColorSwatchField label="Cart Text Color" name="textColor" defaultValue={design.textColor} />
-                        <ColorSwatchField label="Savings Text Color" name="savingsTextColor" defaultValue={design.savingsTextColor ?? "#008060"} />
-                        <ColorSwatchField label="Checkout Button Color" name="buttonBgColor" defaultValue={design.buttonBgColor} />
-                        <ColorSwatchField label="Button Text Color" name="buttonTextColor" defaultValue={design.buttonTextColor} />
-                        <ColorSwatchField label="Cart Surface Color" name="cardColor" defaultValue={design.cardColor} />
-                        <ColorSwatchField label="Borders" name="borderColor" defaultValue={design.borderColor} />
+                        <ColorSwatchField label="Background Color" name="backgroundColor" defaultValue={design.backgroundColor} onChange={(backgroundColor) => patchDesign({ backgroundColor })} />
+                        <ColorSwatchField label="Heading Color" name="headingColor" defaultValue={design.headingColor} onChange={(headingColor) => patchDesign({ headingColor })} />
+                        <ColorSwatchField label="Cart Accent Color" name="accentColor" defaultValue={design.accentColor} onChange={(accentColor) => patchDesign({ accentColor })} />
+                        <ColorSwatchField label="Cart Text Color" name="textColor" defaultValue={design.textColor} onChange={(textColor) => patchDesign({ textColor })} />
+                        <ColorSwatchField label="Savings Text Color" name="savingsTextColor" defaultValue={design.savingsTextColor ?? "#008060"} onChange={(savingsTextColor) => patchDesign({ savingsTextColor })} />
+                        <ColorSwatchField label="Checkout Button Color" name="buttonBgColor" defaultValue={design.buttonBgColor} onChange={(buttonBgColor) => patchDesign({ buttonBgColor })} />
+                        <ColorSwatchField label="Button Text Color" name="buttonTextColor" defaultValue={design.buttonTextColor} onChange={(buttonTextColor) => patchDesign({ buttonTextColor })} />
+                        <ColorSwatchField label="Cart Surface Color" name="cardColor" defaultValue={design.cardColor} onChange={(cardColor) => patchDesign({ cardColor })} />
+                        <ColorSwatchField label="Borders" name="borderColor" defaultValue={design.borderColor} onChange={(borderColor) => patchDesign({ borderColor })} />
                       </div>
                     </div>
                   </Form>
                 </div>
               ) : activeModule === "discounts" ? (
-                <div className="upcart-card">
-                  <div className="upcart-card-head">
+                <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
+                  <div className="upcart-mod-header">
                     <div>
-                      <h3 className="upcart-card-title">Discounts</h3>
-                      <p className="upcart-card-desc">
+                      <h2 className="upcart-mod-title">Discounts</h2>
+                      <p className="upcart-mod-sub">
                         Triggered discounts and promo offers apply automatically across your cart drawer.
                       </p>
                     </div>
-                    <s-button href="/app/offers" variant="secondary">Manage all discounts ↗</s-button>
+                    <Link to="/app/offers" className="upcart-btn-blue" style={{ textDecoration: "none", height: "34px" }}>
+                      + Create Discount
+                    </Link>
                   </div>
                   {triggeredDiscounts.length === 0 ? (
-                    <div className="upcart-toggle-row">
-                      <span className="upcart-card-desc">No triggered discount rules configured yet.</span>
-                      <s-button href="/app/offers" variant="primary">+ Create Discount</s-button>
+                    <div style={{ background: "#f7f7f7", border: "1px solid #e5e5e5", borderRadius: "8px", padding: "36px 24px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "10px", color: "#525252" }}>
+                      <EditorIcon name="discounts" size={20} />
+                      <span style={{ fontSize: "13px" }}>No triggered discount rules configured yet.</span>
                     </div>
                   ) : (
                     <div className="icart-field-stack">
@@ -741,11 +830,12 @@ export default function VisualCartEditorPage() {
             <CartLivePreview
               templateName={template.name}
               cartMode="SLIDE_DRAWER"
-              designRaw={template.designJson}
+              designRaw={design}
               widgets={previewWidgets}
               storeProducts={storeProducts}
               currencyCode={currencyCode}
               selectedWidgetId={activeWidget?.id ?? null}
+              activeModule={activeModule}
               onSelectWidget={handleSelectWidgetFromPreview}
             />
           </div>

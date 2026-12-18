@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { evaluateProgressBar, filterEligibleUpsells, type SimCartLine } from "../../app/modules/icart/engine";
-import type { ProductUpsellWidgetConfig, ProgressBarWidgetConfig } from "../../app/modules/icart/shared";
+import {
+  DEFAULT_CART_FONT_FAMILY,
+  GOOGLE_FONT_OPTIONS,
+  parseCartDesign,
+  type ProductUpsellWidgetConfig,
+  type ProgressBarWidgetConfig,
+} from "../../app/modules/icart/shared";
 import { buildFunctionConfigFromTiers } from "../../app/modules/icart/sync-icart.server";
+import { parseCartDesignInput, parseWidgetUpdateInput } from "../../app/modules/icart/validation.server";
 
 describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
   const pbConfig: ProgressBarWidgetConfig = {
@@ -1402,10 +1409,13 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     );
 
     expect(html).toContain('class="ic-hd-cnt is-pill">0</span>');
+    expect(html).toContain('class="ic-ann">FREE SHIPPING &amp; GIFTS UNLOCK AS YOU SHOP!</div>');
     expect(html).toContain('class="ic-emp-art"');
+    expect(html).toContain('class="ic-emp-badge"');
     expect(html).toContain(">Your cart is empty</h4>");
     expect(html).toContain(">Add your favourite items to your cart.</p>");
     expect(html).toContain(">Shop Now</span>");
+    expect(html).toContain('class="ic-emp-arr"');
     expect(html).toContain("CART PERKS</div>");
     expect(html).toContain('class="ic-perk"');
     expect(html).toContain("Free shipping");
@@ -1484,9 +1494,16 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
 
     expect(html).toContain('class="ic-hd-cnt is-pill">2</span>');
     expect(html).toContain('class="ic-pb"');
+    expect(html).toContain('class="ic-pb-ic"');
+    expect(html).not.toContain('class="ic-pb-cnt"');
     expect(html).toContain("<span>IN YOUR CART</span>");
     expect(html).toContain(">2 items</span>");
+    expect(html).toContain('class="ic-lv">Cloud White / UK 8</span>');
     expect(html).toContain('class="ic-up is-open"');
+    expect(html).toContain('class="ic-up-nav"');
+    expect(html).toContain('data-icart-slide-dir="-1"');
+    expect(html).toContain('data-icart-slide-dir="1"');
+    expect(html).not.toContain('class="ic-up-dot');
     expect(html).toContain(">You May Also Like</h4>");
     expect(html).toContain("Ribbed Crew Socks");
     expect(html).toContain("Everyday Cap");
@@ -1494,7 +1511,368 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(html).toContain('class="ic-st-lbl">Subtotal</span>');
     expect(html).toContain("Shipping and taxes calculated at checkout.");
     expect(html).toContain(">$95.74</span>");
+    expect(html).toContain('class="ic-co-btns"');
     expect(html).toContain(">Checkout</span>");
     expect(html).toContain(">Continue Shopping</span>");
+  });
+
+  it("supports Google Font selection and uses the same font for title and body", async () => {
+    expect(GOOGLE_FONT_OPTIONS).toContain("Poppins");
+    expect(GOOGLE_FONT_OPTIONS).toContain("Inter");
+    expect(parseCartDesign({}).fontFamily).toBe(DEFAULT_CART_FONT_FAMILY);
+    expect(parseCartDesign({ fontFamily: "DM Sans" }).fontFamily).toBe("DM Sans");
+    expect(parseCartDesign({ fontFamily: "Unknown Font" }).fontFamily).toBe(DEFAULT_CART_FONT_FAMILY);
+
+    const fd = new FormData();
+    fd.set("fontFamily", "Montserrat");
+    const parsed = parseCartDesignInput(fd);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.data.fontFamily).toBe("Montserrat");
+    }
+
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-US" } },
+      navigator: { language: "en-US" },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    const H = (sandbox.window as Record<string, unknown>).__icartH as {
+      designOf: (t: unknown) => { fontFam: string };
+      vars: (d: unknown) => string;
+    };
+    const cssVars = H.vars(H.designOf({ design: { fontFamily: "Inter", inheritThemeFonts: false } }));
+    expect(cssVars).toContain("--icart-font:'Inter'");
+    expect(cssVars).toContain("--icart-heading-font:'Inter'");
+  });
+
+  it("fetches related products from Shopify recommendations API for cart items and respects hide/show toggles", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const widgetsCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-widgets.js"), "utf8");
+    const coreCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-core.js"), "utf8");
+
+    const makeClassList = () => {
+      const set = new Set<string>();
+      return {
+        add: (c: string) => set.add(c),
+        remove: (...cs: string[]) => cs.forEach((c) => set.delete(c)),
+        toggle: (c: string, force?: boolean) => {
+          if (force === undefined) {
+            if (set.has(c)) { set.delete(c); return false; }
+            set.add(c); return true;
+          }
+          if (force) set.add(c); else set.delete(c);
+          return force;
+        },
+        contains: (c: string) => set.has(c),
+      };
+    };
+
+    type MockEl = {
+      tagName: string;
+      id: string;
+      className: string;
+      classList: ReturnType<typeof makeClassList>;
+      style: Record<string, string>;
+      attributes: Map<string, string>;
+      children: MockEl[];
+      textContent: string;
+      innerHTML: string;
+      hidden: boolean;
+      setAttribute: (k: string, v: string) => void;
+      getAttribute: (k: string) => string | null;
+      hasAttribute: (k: string) => boolean;
+      removeAttribute: (k: string) => void;
+      appendChild: (child: MockEl) => MockEl;
+      querySelector: (sel: string) => MockEl | null;
+      querySelectorAll: () => MockEl[];
+      closest: () => null;
+      matches: () => boolean;
+    };
+    const elements = new Map<string, MockEl>();
+    const makeEl = (tag: string): MockEl => {
+      const el: MockEl = {
+        tagName: tag.toUpperCase(),
+        id: "",
+        className: "",
+        classList: makeClassList(),
+        style: {},
+        attributes: new Map<string, string>(),
+        children: [],
+        textContent: "",
+        innerHTML: "",
+        hidden: false,
+        setAttribute(k: string, v: string) {
+          this.attributes.set(k, v);
+          if (k === "id") { this.id = v; elements.set(v, this); }
+        },
+        getAttribute(k: string) { return this.attributes.get(k) ?? null; },
+        hasAttribute(k: string) { return this.attributes.has(k); },
+        removeAttribute(k: string) { this.attributes.delete(k); },
+        appendChild(child: MockEl) {
+          this.children.push(child);
+          if (child.id) elements.set(String(child.id), child);
+          return child;
+        },
+        querySelector(sel: string) {
+          if (sel === ".icart-drawer") {
+            let drw = this.children.find((c) => c.className === "icart-drawer");
+            if (!drw && this.innerHTML.includes('class="icart-drawer"')) {
+              drw = makeEl("div");
+              drw.className = "icart-drawer";
+              this.children.push(drw);
+            }
+            return drw ?? null;
+          }
+          return null;
+        },
+        querySelectorAll() { return []; },
+        closest() { return null; },
+        matches() { return false; },
+      };
+      return el;
+    };
+
+    let showUpsells = true;
+    const makeBoot = () =>
+      JSON.stringify({
+        shopCurrency: "USD",
+        cartCurrency: "INR",
+        probeConverted: "8,000.00",
+        moneyFormat: "₹{{amount}}",
+        locale: "en-IN",
+        interceptCartIcon: true,
+        showUpsells,
+        config: {
+          slideDrawer: {
+            id: "s1",
+            cartMode: "SLIDE_DRAWER",
+            design: {},
+            widgets: [
+              { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Shopping Cart", showItemCount: true } },
+              { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+              { id: "w-up", widgetType: "PRODUCT_UPSELL", enabled: true, position: 2, config: { heading: "You May Also Like", layout: "carousel", hideIfInCart: true, maxItemsToShow: 4, products: [] } },
+            ],
+          },
+        },
+      });
+
+    elements.set("icart-storefront-data", {
+      ...makeEl("script"),
+      id: "icart-storefront-data",
+      get textContent() { return makeBoot(); },
+    });
+
+    const fetchedUrls: string[] = [];
+    const fetchMock = async (url: string) => {
+      fetchedUrls.push(url);
+      if (url.includes("/cart.js")) {
+        return {
+          ok: true,
+          json: async () => ({
+            currency: "INR",
+            item_count: 1,
+            total_price: 500000,
+            original_total_price: 500000,
+            items: [{ key: "k1", product_id: 101, variant_id: 1001, product_title: "Black Leather Bag", variant_title: "XS / Black", price: 500000, original_line_price: 500000, final_line_price: 500000, quantity: 1 }],
+          }),
+        };
+      }
+      if (url.includes("/recommendations/products.json")) {
+        return {
+          ok: true,
+          json: async () => ({
+            products: [
+              { id: 101, title: "Black Leather Bag", handle: "black-leather-bag", price: 500000, available: true, featured_image: "https://cdn.example/bag.jpg", variants: [{ id: 1001, title: "XS / Black", price: 500000, available: true }] },
+              { id: 202, title: "Matching Belt", handle: "matching-belt", price: 249900, available: true, featured_image: "https://cdn.example/belt.jpg", variants: [{ id: 2002, title: "M / Black", price: 249900, available: true }] },
+              { id: 303, title: "Silk Scarf", handle: "silk-scarf", price: 199900, available: true, featured_image: "https://cdn.example/scarf.jpg", variants: [{ id: 3003, title: "Default Title", price: 199900, available: true }] },
+            ],
+          }),
+        };
+      }
+      return { ok: false, json: async () => null };
+    };
+
+    const docEl = makeEl("html");
+    const bodyEl = makeEl("body");
+    const headEl = makeEl("head");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: {
+        readyState: "complete",
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        visibilityState: "visible",
+        getElementById: (id: string) => elements.get(id) ?? null,
+        querySelector: (sel: string) => (sel === '[data-icart-section-data="true"]' ? elements.get("icart-storefront-data") ?? null : null),
+        querySelectorAll: (sel: string) => {
+          if (sel === "#icart-root .icart-drawer, .icart-full-surface") {
+            const drw = elements.get("icart-root")?.querySelector(".icart-drawer");
+            return drw ? [drw] : [];
+          }
+          return [];
+        },
+        createElement: (tag: string) => makeEl(tag),
+        addEventListener: () => {},
+        dispatchEvent: () => true,
+      },
+      navigator: { language: "en-IN" },
+      fetch: fetchMock,
+      Intl,
+      URL,
+      Shopify: { routes: { root: "/" } },
+      Element: class {},
+      HTMLFormElement: class {},
+      addEventListener: () => {},
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => {},
+      requestAnimationFrame: (fn: () => void) => { fn(); return 1; },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    vm.runInNewContext(widgetsCode, sandbox);
+    vm.runInNewContext(coreCode, sandbox);
+
+    // Wait for async /cart.js and /recommendations/products.json fetches to settle
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(fetchedUrls.some((u) => u.includes("/recommendations/products.json?product_id=101&limit=5&intent=related"))).toBe(true);
+    const drwHtml = String(elements.get("icart-root")?.querySelector(".icart-drawer")?.innerHTML ?? "");
+    expect(drwHtml).toContain("You May Also Like");
+    expect(drwHtml).toContain("Matching Belt");
+    expect(drwHtml).toContain("Silk Scarf");
+    // Should exclude item already in cart (id 101)
+    expect(drwHtml).not.toContain('data-icart-upsell-prod="gid://shopify/Product/101"');
+    // Should NOT double-convert native currency price (249900 -> 2,499.00)
+    expect(drwHtml).toContain("2,499.00");
+
+    // Hiding You May Also Like via theme block setting hides the section
+    showUpsells = false;
+    (sandbox.window as { __icartReinit: () => boolean }).__icartReinit();
+    await new Promise((r) => setTimeout(r, 40));
+    const hiddenDrwHtml = String(elements.get("icart-root")?.querySelector(".icart-drawer")?.innerHTML ?? "");
+    expect(hiddenDrwHtml).not.toContain("You May Also Like");
+  });
+
+  it("supports full admin Empty Cart management (custom icon, colors, copy, perks) and fixed style/toggle validations", async () => {
+    const ciFd = new FormData();
+    ciFd.set("title", "Cart Items");
+    ciFd.set("enabled", "on");
+    ciFd.set("hasEmptyCartFields", "1");
+    ciFd.set("emptyCartIcon", "gift");
+    ciFd.set("emptyCartIconColor", "#AA1122");
+    ciFd.set("emptyCartIconBgColor", "#FDEEEF");
+    ciFd.set("emptyCartBadgeBgColor", "#FFF8F8");
+    ciFd.set("emptyCartText", "Bag is waiting");
+    ciFd.set("emptyCartSubtext", "Pick a gift to get started.");
+    ciFd.set("showEmptyCta", "on");
+    ciFd.set("emptyCartCta", "Explore Gifts");
+    ciFd.set("emptyCartCtaAction", "link");
+    ciFd.set("emptyCartCtaUrl", "/collections/gifts");
+    ciFd.set("emptyCartCtaBgColor", "#AA1122");
+    ciFd.set("emptyCartCtaTextColor", "#FFFFFF");
+    ciFd.set("showEmptyOrbitalDecor", "on");
+    ciFd.set("showEmptyCartBanner", "on");
+    ciFd.set("emptyCartBannerText", "CUSTOM EMPTY BANNER");
+    ciFd.set("showEmptyPerks", "on");
+    ciFd.set("emptyPerksHeading", "VIP PERKS");
+
+    const parsedCi = parseWidgetUpdateInput("CART_ITEMS", ciFd);
+    expect(parsedCi.ok).toBe(true);
+    if (!parsedCi.ok) return;
+    expect(parsedCi.data.configJson.emptyCartIcon).toBe("gift");
+    expect(parsedCi.data.configJson.emptyCartBannerText).toBe("CUSTOM EMPTY BANNER");
+    expect(parsedCi.data.configJson.emptyPerksHeading).toBe("VIP PERKS");
+
+    const tbFd = new FormData();
+    tbFd.set("title", "Trust Badges");
+    tbFd.set("enabled", "on");
+    tbFd.set("hasTrustBarField", "1");
+    tbFd.set("hasPaymentGatewaysField", "1");
+    const parsedTb = parseWidgetUpdateInput("TRUST_BADGES", tbFd);
+    expect(parsedTb.ok).toBe(true);
+    if (parsedTb.ok) {
+      expect(parsedTb.data.configJson.paymentGateways).toEqual([]);
+    }
+
+    const cbFd = new FormData();
+    cbFd.set("title", "Checkout");
+    cbFd.set("enabled", "on");
+    cbFd.set("hasShowContinueShoppingField", "1");
+    cbFd.set("checkoutText", "Pay Now");
+    const parsedCb = parseWidgetUpdateInput("CHECKOUT_BUTTON", cbFd);
+    expect(parsedCb.ok).toBe(true);
+    if (parsedCb.ok) {
+      expect(parsedCb.data.configJson.showContinueShopping).toBe(false);
+    }
+
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const sharedCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"), "utf8");
+    const widgetsCode = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-widgets.js"), "utf8");
+    const sandbox: Record<string, unknown> = {
+      window: {},
+      document: { documentElement: { lang: "en-US" } },
+      navigator: { language: "en-US" },
+      Intl,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(sharedCode, sandbox);
+    vm.runInNewContext(widgetsCode, sandbox);
+
+    const H = (sandbox.window as Record<string, unknown>).__icartH as {
+      moneyFmt: (b: unknown, c: number, cart?: unknown) => string;
+      evalProgress: (b: unknown, cart: unknown, pb: unknown) => unknown;
+    };
+    const renderHtml = (sandbox.window as Record<string, unknown>).__icartRenderHtml as (t: unknown, f: boolean, s: unknown) => string;
+    const boot = { shopCurrency: "USD", cartCurrency: "USD", moneyFormat: "${{amount}}", locale: "en-US" };
+    const cart = { currency: "USD", item_count: 0, total_price: 0, original_total_price: 0, items: [] };
+    const pbEv = H.evalProgress(boot, cart, { tiers: [{ id: "t1", title: "Free Shipping", rewardType: "FREE_SHIPPING", thresholdType: "SUBTOTAL", thresholdValue: 5000, discountValue: 0 }] });
+
+    const html = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-hd", widgetType: "HEADER", enabled: true, position: 0, config: { heading: "Your Shopping Cart", showItemCount: true } },
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: parsedCi.data.configJson },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+
+    expect(html).toContain("CUSTOM EMPTY BANNER");
+    expect(html).toContain("Bag is waiting");
+    expect(html).toContain("Pick a gift to get started.");
+    expect(html).toContain("Explore Gifts");
+    expect(html).toContain('href="/collections/gifts"');
+    expect(html).toContain("VIP PERKS");
+    expect(html).toContain("background:#AA1122");
+
+    // Mobile drawer position: defaults to "drawer", supports "bottom" sheet
+    expect(parseCartDesign({}).mobileDrawerPosition).toBe("drawer");
+    const dFd = new FormData();
+    dFd.set("mobileDrawerPosition", "bottom");
+    const parsedDesign = parseCartDesignInput(dFd);
+    expect(parsedDesign.ok).toBe(true);
+    if (parsedDesign.ok) {
+      expect(parsedDesign.data.mobileDrawerPosition).toBe("bottom");
+    }
+    const minCss = fs.readFileSync(path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-storefront.css"), "utf8");
+    expect(minCss).toContain(".icart-drawer.is-mbottom:not(.is-popup)");
   });
 });

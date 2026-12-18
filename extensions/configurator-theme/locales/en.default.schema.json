@@ -3,7 +3,8 @@
     "name": "Cartzen Slide Cart",
     "settings": {
       "enable_icart": "Enable Cartzen Drawer",
-      "intercept_cart_icon": "Intercept Cart Icon"
+      "intercept_cart_icon": "Intercept Cart Icon",
+      "show_upsells": "Show You May Also Like"
     }
   },
   "icart_full_cart": {

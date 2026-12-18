@@ -188,7 +188,7 @@ export function evaluateProgressBar(
   } else {
     statusMessage =
       config.completionText?.trim() ||
-      `Unlocked: ${unlockedTiers.map((t) => t.title).join(" + ")}`;
+      `${unlockedTiers.map((t) => t.title).join(" & ")} Unlocked`;
   }
 
   return {

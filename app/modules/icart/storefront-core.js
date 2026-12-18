@@ -5,7 +5,7 @@
   }
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: false, terms: false, sel: {}, cmp: {}, hnd: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: true, lastUserIntentAt: 0, unloading: false, perfObs: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: false, terms: false, sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: true, lastUserIntentAt: 0, unloading: false, perfObs: false };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
@@ -85,6 +85,83 @@
     finally { S.syncing = false; }
   }
 
+  const imgSrc = (x) => (typeof x === "string" ? x : x && typeof x === "object" ? x.src || x.url || null : null);
+  const mapRecProd = (p) => {
+    if (!p || !p.id || p.available === false) return null;
+    const pImg = imgSrc(p.featured_image) || imgSrc(p.media?.[0]) || imgSrc(p.images?.[0]) || null;
+    const vs = Array.isArray(p.variants) ? p.variants : [];
+    return {
+      shopifyProductId: `gid://shopify/Product/${p.id}`,
+      title: String(p.title || ""),
+      handle: String(p.handle || ""),
+      imageUrl: pImg,
+      priceCents: Number(p.price ?? p.price_min ?? 0),
+      compareAtPriceCents: p.compare_at_price != null ? Number(p.compare_at_price) : null,
+      _nativeFx: true,
+      variants: vs.map((v) => ({
+        id: `gid://shopify/ProductVariant/${v.id}`,
+        title: String(v.title || "Default Title"),
+        priceCents: Number(v.price ?? p.price ?? 0),
+        compareAtPriceCents: v.compare_at_price != null ? Number(v.compare_at_price) : null,
+        availableForSale: v.available !== false,
+        imageUrl: imgSrc(v.featured_image) || pImg,
+      })),
+    };
+  };
+  const cartRecSourcePids = (cart) => {
+    const items = Array.isArray(cart?.items) ? cart.items : [];
+    const paid = items.filter((it) => !(it?.properties?._icart_gift === "true" || it?.properties?._icart_gift === true));
+    const src = paid.length ? paid : items;
+    const pids = [];
+    for (const it of src) {
+      const id = it?.product_id ? String(it.product_id) : "";
+      if (id && !pids.includes(id)) pids.push(id);
+      if (pids.length >= 3) break;
+    }
+    return pids;
+  };
+  const getRecProducts = (cart) => {
+    const out = [];
+    const seen = new Set();
+    for (const pid of cartRecSourcePids(cart)) {
+      for (const p of S.recs[pid]?.items || []) {
+        if (!seen.has(p.shopifyProductId)) {
+          seen.add(p.shopifyProductId);
+          out.push(p);
+        }
+      }
+    }
+    return out;
+  };
+  function syncRecs(cart) {
+    if (!S.boot?.config || S.boot.showUpsells === false) return;
+    const tmpl = overlayTmpl(S.boot.config) || S.boot.config?.fullCart;
+    const upW = tmpl?.widgets?.find((w) => w.widgetType === "PRODUCT_UPSELL" && w.enabled !== false);
+    if (!upW) return;
+    const pids = cartRecSourcePids(cart);
+    if (!pids.length) return;
+    const rootRaw = window.Shopify?.routes?.root || "/";
+    const rootUrl = rootRaw.endsWith("/") ? rootRaw : `${rootRaw}/`;
+    const limit = Math.max(4, Math.min(12, Number(upW.config?.maxItemsToShow || 4) + (cart?.items?.length || 0)));
+    const missing = pids.filter((pid) => !S.recs[pid]);
+    if (!missing.length) return;
+    for (const pid of missing) {
+      S.recs[pid] = { status: "loading", items: [] };
+      const url = `${rootUrl}recommendations/products.json?product_id=${encodeURIComponent(pid)}&limit=${limit}&intent=related`;
+      rawFetch()(url, { headers: { Accept: "application/json" } })
+        .then((r) => (r?.ok ? r.json() : null))
+        .then((data) => {
+          const items = Array.isArray(data?.products) ? data.products.map(mapRecProd).filter(Boolean) : [];
+          S.recs[pid] = { status: "done", items };
+        })
+        .catch(() => {
+          S.recs[pid] = { status: "done", items: [] };
+        })
+        .finally(() => {
+          if (!S.unloading) renderAll();
+        });
+    }
+  }
   const fetchCart = () => rawFetch()((S.boot.cartUrl || "/cart") + ".js", { cache: "no-store", headers: { Accept: "application/json" } });
   const enqueue = (fn) => {
     setBusy(1);
@@ -132,6 +209,7 @@
         finally { S.syncing = false; }
       }
       window.__icartCmp?.(S, rawFetch(), renderAll);
+      syncRecs(S.cart);
       if (doRender && seq === S.refreshSeq) renderAll();
     } catch (e) { logErr(e); }
     finally { setBusy(-1); }
@@ -181,10 +259,23 @@
     const h = H(), ov = overlayTmpl(S.boot.config), fl = S.boot.config.fullCart || ov;
     syncActiveClass(ov);
     h.applyCss(S.boot.config, ov || fl);
+    const activeDsn = h.designOf(ov || fl);
+    if (!activeDsn.font && document.head) {
+      const fam = activeDsn.fontFam || "Poppins";
+      const fHref = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(fam)}:wght@400;500;600;700&display=swap`;
+      let flk = document.getElementById("icart-fonts");
+      if (!flk) {
+        flk = document.createElement("link");
+        flk.id = "icart-fonts";
+        flk.rel = "stylesheet";
+        document.head.appendChild(flk);
+      }
+      if (flk.getAttribute("href") !== fHref) flk.setAttribute("href", fHref);
+    }
     const buildCtx = (tmpl) => {
       const cart = S.cart || { items: [], item_count: 0, total_price: 0 };
       const pbW = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen };
+      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen, recs: getRecProducts(cart), showUpsells: S.boot?.showUpsells !== false };
     };
     const root = ensureMount(Boolean(ov));
     if (root && ov) {
@@ -200,7 +291,7 @@
         root.innerHTML = '<div class="icart-backdrop" data-icart-close="true"></div><div class="icart-drawer" role="dialog" aria-label="Shopping Cart"></div>';
         drw = root.querySelector(".icart-drawer");
       }
-      drw.className = `icart-drawer${ov.cartMode === "POPUP_CART" ? " is-popup" : ""}${d.mMode === "compact" ? " is-mcompact" : ""}${S.busy > 0 ? " is-loading" : ""}${!ctx.cart?.items?.length ? " is-empty" : ""}`;
+      drw.className = `icart-drawer${ov.cartMode === "POPUP_CART" ? " is-popup" : ""}${d.mMode === "compact" ? " is-mcompact" : ""}${d.mPos === "bottom" ? " is-mbottom" : ""}${S.busy > 0 ? " is-loading" : ""}${!ctx.cart?.items?.length ? " is-empty" : ""}`;
       drw.setAttribute("style", h.vars(d));
       drw.innerHTML = window.__icartRenderHtml(ov, false, ctx);
       root.setAttribute("aria-hidden", S.open ? "false" : "true");
@@ -263,13 +354,14 @@
     for (const vp of document.querySelectorAll("[data-icart-slider]")) {
       const cnt = Number(vp.getAttribute("data-icart-slider") || 0), trk = vp.querySelector(".ic-up-trk");
       if (cnt < 2 || !trk) continue;
-      const step = window.innerWidth <= 350 ? 100 : 50, wrap = next >= cnt && S.upIdx === cnt - 1;
+      const sl = vp.querySelector(".ic-up-sl");
+      const stepPx = sl ? sl.getBoundingClientRect().width : 248;
+      const wrap = next >= cnt && S.upIdx === cnt - 1;
       S.upIdx = ((next % cnt) + cnt) % cnt;
       S.upTicks = 0;
       trk.style.transition = "transform .35s ease";
-      trk.style.transform = `translateX(-${(wrap ? cnt : S.upIdx) * step}%)`;
-      if (wrap) window.setTimeout(() => { trk.style.transition = "none"; trk.style.transform = "translateX(0%)"; }, 360);
-      vp.parentElement?.querySelectorAll(".ic-up-dot").forEach((d, i) => d.classList.toggle("ok", i === S.upIdx));
+      trk.style.transform = `translateX(-${(wrap ? cnt : S.upIdx) * stepPx}px)`;
+      if (wrap) window.setTimeout(() => { trk.style.transition = "none"; trk.style.transform = "translateX(0px)"; }, 360);
     }
   };
 
@@ -308,6 +400,8 @@
       if (dAcc) { ev.preventDefault(); S.discOpen = !S.discOpen; const dBox = dAcc.closest(".icart-w-discount"); if (dBox) { dBox.classList.toggle("is-open", S.discOpen); dAcc.setAttribute("aria-expanded", String(S.discOpen)); if (S.discOpen) dBox.querySelector("[data-icart-discount-input]")?.focus(); } return; }
       const dt = t.closest("[data-icart-slide-to]");
       if (dt) { ev.preventDefault(); return moveSlider(Number(dt.getAttribute("data-icart-slide-to") || 0)); }
+      const sdir = t.closest("[data-icart-slide-dir]");
+      if (sdir) { ev.preventDefault(); return moveSlider(S.upIdx + Number(sdir.getAttribute("data-icart-slide-dir") || 0)); }
       const q = t.closest("[data-icart-qty]");
       if (q) {
         ev.preventDefault();
@@ -384,6 +478,7 @@
       } else if (t.matches("[data-icart-terms]")) { S.terms = Boolean(t.checked); renderAll(); }
       else if (t.matches("[data-icart-note]")) void api(S.boot.cartUpdateUrl || "/cart/update", { note: t.value });
       else if (t.matches("[data-icart-sub]")) void enqueue(() => api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_subscribe: t.checked ? "yes" : "no" } }).then(() => refresh(true)));
+      else if (t.matches("[data-icart-addon]")) void enqueue(() => api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: t.checked ? "yes" : "no" } }).then(() => refresh(true)));
     });
 
     const onCartNetworkChange = (url) => {
