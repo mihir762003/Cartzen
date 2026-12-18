@@ -4,7 +4,7 @@ embedded = true
 name = "Cartzen"
 
 [access_scopes]
-scopes = "write_products,write_discounts"
+scopes = "write_products,write_discounts,read_publications,write_publications"
 
 [webhooks]
 api_version = "2026-10"

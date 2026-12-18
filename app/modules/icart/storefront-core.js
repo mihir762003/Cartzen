@@ -97,7 +97,12 @@
         if (adCfg.includeAddonTracking !== false) props.Service = adCfg.productAddonTitle || "Priority Handling";
         const r = await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(adVid) || adVid, quantity: 1, properties: props }] });
         if (!r?.ok) {
-          S.addonErr = "Add-on product is unavailable for checkout. Ensure it is active and published in Shopify.";
+          const ej = await r?.json().catch(() => null);
+          const why = ej?.description || ej?.message || "";
+          if (typeof console !== "undefined") console.warn("[Cartzen] Add-on cart add failed:", r?.status, ej || why);
+          S.addonErr = why
+            ? `Add-on error: ${why}`
+            : "Add-on item could not be added for checkout. Open Cartzen Admin -> Save changes to publish Priority Handling.";
           await api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: "no" } });
         }
         return true;
@@ -579,7 +584,12 @@
             if (adCfg.includeAddonTracking !== false) props.Service = adCfg.productAddonTitle || "Priority Handling";
             const addRes = await api(S.boot.cartAddUrl || "/cart/add", { items: [{ id: Number(adVid) || adVid, quantity: 1, properties: props }] });
             if (!addRes?.ok) {
-              S.addonErr = "Add-on item could not be added for checkout. Ensure it is active and published in Shopify.";
+              const ej = await addRes?.json().catch(() => null);
+              const why = ej?.description || ej?.message || "";
+              if (typeof console !== "undefined") console.warn("[Cartzen] Add-on cart add failed:", addRes?.status, ej || why);
+              S.addonErr = why
+                ? `Add-on error: ${why}`
+                : "Add-on item could not be added for checkout. Open Cartzen Admin -> Save changes to publish Priority Handling.";
               await api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: "no" } });
             }
           }

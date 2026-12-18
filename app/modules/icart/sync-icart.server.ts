@@ -559,8 +559,16 @@ export async function syncICartToStorefront(
         priceCents: Number(cfg.productAddonPriceCents ?? 499),
         existingVariantId: cfg.productAddonVariantId ?? null,
       });
-      if (addonSync.variantId && addonSync.variantId !== cfg.productAddonVariantId) {
-        const nextCfg = { ...cfg, productAddonVariantId: addonSync.variantId };
+      if (
+        addonSync.variantId &&
+        (addonSync.variantId !== cfg.productAddonVariantId ||
+          addonSync.published !== Boolean((cfg as Record<string, unknown>).productAddonPublished))
+      ) {
+        const nextCfg = {
+          ...cfg,
+          productAddonVariantId: addonSync.variantId,
+          productAddonPublished: addonSync.published,
+        };
         w.configJson = nextCfg as typeof w.configJson;
         await scope.cartWidgets.update(w.id, { configJson: nextCfg });
       }
@@ -655,8 +663,8 @@ export async function ensureUnifiedDiscountSynced(
         const cfg = (w.configJson ?? {}) as Partial<ProgressBarWidgetConfig>;
         if (Array.isArray(cfg.tiers)) activeTiers.push(...cfg.tiers);
       } else if (w.widgetType === "CHECKOUT_ADDONS") {
-        const cfg = (w.configJson ?? {}) as Partial<CheckoutAddonsWidgetConfig>;
-        if (cfg.enableProductAddon && !cfg.productAddonVariantId) {
+        const cfg = (w.configJson ?? {}) as Partial<CheckoutAddonsWidgetConfig> & { productAddonPublished?: boolean };
+        if (cfg.enableProductAddon && (!cfg.productAddonVariantId || !cfg.productAddonPublished)) {
           needsSync = true;
         }
       }

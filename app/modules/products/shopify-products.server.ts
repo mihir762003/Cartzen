@@ -513,12 +513,16 @@ export async function ensureAddonProductVariant(
           productVariant(id: $id) {
             id
             price
+            availableForSale
+            inventoryPolicy
+            inventoryItem {
+              tracked
+            }
             product {
               id
               title
               status
               tags
-              publishedOnCurrentPublication
             }
           }
         }`,
@@ -529,15 +533,18 @@ export async function ensureAddonProductVariant(
           productVariant?: {
             id?: string;
             price?: string;
+            availableForSale?: boolean;
+            inventoryPolicy?: string;
+            inventoryItem?: { tracked?: boolean } | null;
             product?: {
               id?: string;
               title?: string;
               status?: string;
               tags?: string[];
-              publishedOnCurrentPublication?: boolean;
             };
           } | null;
         };
+        errors?: Array<{ message: string }>;
       };
       const pv = lookupJson.data?.productVariant;
       if (pv?.id && pv.product?.id) {
@@ -552,7 +559,7 @@ export async function ensureAddonProductVariant(
           return {
             variantId,
             productId,
-            published: pv.product.publishedOnCurrentPublication !== false,
+            published: pv.availableForSale !== false,
           };
         }
       }
@@ -732,50 +739,97 @@ export async function ensureAddonProductVariant(
     }
 
     let published = false;
+    let publishErr = "";
     try {
       const pubListRes = await admin.graphql(
         `#graphql
         query AddonOnlineStorePub {
-          publications(first: 15) {
+          publications(first: 20) {
             nodes {
               id
-              name
+              catalog {
+                __typename
+                ... on AppCatalog {
+                  title
+                  apps(first: 1) {
+                    nodes {
+                      handle
+                      title
+                    }
+                  }
+                }
+                ... on MarketCatalog {
+                  title
+                }
+              }
             }
           }
         }`,
       );
       const pubListJson = (await pubListRes.json()) as {
-        data?: { publications?: { nodes?: Array<{ id: string; name: string }> } };
+        data?: {
+          publications?: {
+            nodes?: Array<{
+              id: string;
+              catalog?: {
+                __typename?: string;
+                title?: string;
+                apps?: { nodes?: Array<{ handle?: string; title?: string }> };
+              } | null;
+            }>;
+          };
+        };
         errors?: Array<{ message: string }>;
       };
-      const pubs = pubListJson.data?.publications?.nodes ?? [];
-      const targetPubs = pubs.filter((p) => /online\s*store/i.test(p.name));
-      const chosenPubs = targetPubs.length ? targetPubs : pubs.slice(0, 1);
-      if (chosenPubs.length > 0) {
-        const pubRes = await admin.graphql(
-          `#graphql
-          mutation PublishCartzenAddon($id: ID!, $input: [PublicationInput!]!) {
-            publishablePublish(id: $id, input: $input) {
-              userErrors { message }
-            }
-          }`,
-          {
-            variables: {
-              id: productId,
-              input: chosenPubs.map((p) => ({ publicationId: p.id })),
+      if (pubListJson.errors?.length) {
+        publishErr = pubListJson.errors[0].message;
+      } else {
+        const pubs = pubListJson.data?.publications?.nodes ?? [];
+        const targetPubs = pubs.filter((p) => {
+          const appHandle = p.catalog?.apps?.nodes?.[0]?.handle ?? "";
+          const appTitle = p.catalog?.apps?.nodes?.[0]?.title ?? "";
+          const catTitle = p.catalog?.title ?? "";
+          return (
+            appHandle === "online_store" ||
+            /online\s*store/i.test(catTitle) ||
+            /online\s*store/i.test(appTitle)
+          );
+        });
+        const chosenPubs = targetPubs.length
+          ? targetPubs
+          : pubs.filter((p) => p.catalog?.__typename === "AppCatalog");
+        const finalPubs = chosenPubs.length ? chosenPubs : pubs;
+        if (finalPubs.length > 0) {
+          const pubRes = await admin.graphql(
+            `#graphql
+            mutation PublishCartzenAddon($id: ID!, $input: [PublicationInput!]!) {
+              publishablePublish(id: $id, input: $input) {
+                userErrors { message }
+              }
+            }`,
+            {
+              variables: {
+                id: productId,
+                input: finalPubs.map((p) => ({ publicationId: p.id })),
+              },
             },
-          },
-        );
-        const pubJson = (await pubRes.json()) as {
-          data?: { publishablePublish?: { userErrors?: Array<{ message: string }> } };
-          errors?: Array<{ message: string }>;
-        };
-        if (!pubJson.errors?.length && !pubJson.data?.publishablePublish?.userErrors?.length) {
-          published = true;
+          );
+          const pubJson = (await pubRes.json()) as {
+            data?: { publishablePublish?: { userErrors?: Array<{ message: string }> } };
+            errors?: Array<{ message: string }>;
+          };
+          if (pubJson.errors?.length) {
+            publishErr = pubJson.errors[0].message;
+          } else if (pubJson.data?.publishablePublish?.userErrors?.length) {
+            publishErr = pubJson.data.publishablePublish.userErrors[0].message;
+          } else {
+            published = true;
+          }
         }
       }
-    } catch {
+    } catch (e) {
       published = false;
+      publishErr = e instanceof Error ? e.message : "";
     }
 
     return {
@@ -784,7 +838,7 @@ export async function ensureAddonProductVariant(
       published,
       ...(!published && isManagedAddon
         ? {
-            warning: `Created "${cleanTitle}" ($${priceStr}) in Shopify. Make sure its Online Store sales channel is enabled in Shopify Admin -> Products (or pick an already-published product under Linked Add-on Product).`,
+            warning: `Created "${cleanTitle}" ($${priceStr}) in Shopify${publishErr ? ` (${publishErr})` : ""}. Approve app permissions or enable Online Store sales channel on "${cleanTitle}" in Shopify Admin -> Products so checkout can add it.`,
           }
         : {}),
     };
