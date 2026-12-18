@@ -4,7 +4,7 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { ProFeatureGate } from "../components/shared/ProFeatureGate";
@@ -122,299 +122,323 @@ export default function SettingsPage() {
   const isSubmitting = navigation.state === "submitting";
 
   return (
-    <s-page heading="Settings">
-      <div className="cfg-workspace">
-        <aside className="cfg-subnav" aria-label="Settings navigation">
-          <div className="cfg-subnav-group">General</div>
-          <button
-            type="button"
-            className={`cfg-subnav-item ${section === "plans" ? "is-active" : ""}`}
-            onClick={() => setSection("plans")}
-          >
-            <span>Subscription &amp; Plans</span>
-            <span className="cfg-pill cfg-pill-pro">
-              {PLAN_DEFINITIONS[currentTier].label}
-            </span>
-          </button>
-          <button
-            type="button"
-            className={`cfg-subnav-item ${section === "roles" ? "is-active" : ""}`}
-            onClick={() => setSection("roles")}
-          >
-            <span>Team &amp; Handoff roles</span>
-          </button>
+    <div className="upcart-admin-shell">
+      <main className="upcart-admin-main">
+        <header className="upcart-admin-header">
+          <div>
+            <h1 className="upcart-admin-h1">Settings</h1>
+            <p className="upcart-admin-sub">
+              Store: <strong>{domain}</strong> · Current tier:{" "}
+              <strong>{PLAN_DEFINITIONS[currentTier].label}</strong>
+            </p>
+          </div>
+        </header>
 
-          <div className="cfg-subnav-group">Styling</div>
-          <button
-            type="button"
-            className={`cfg-subnav-item ${section === "styling" ? "is-active" : ""}`}
-            onClick={() => setSection("styling")}
-          >
-            <span>Floating Icon &amp; CSS</span>
-            <span className="cfg-pill cfg-pill-pro">PRO</span>
-          </button>
+        <div className="upcart-settings-layout">
+          <aside className="upcart-settings-subnav" aria-label="Settings navigation">
+            <div className="upcart-analytics-nav-label">General</div>
+            <button
+              type="button"
+              className={`upcart-settings-nav-item ${section === "plans" ? "is-active" : ""}`}
+              onClick={() => setSection("plans")}
+            >
+              <span>Subscription &amp; Plans</span>
+              <span className="upcart-carts-pill upcart-carts-pill--active">
+                {PLAN_DEFINITIONS[currentTier].label}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`upcart-settings-nav-item ${section === "roles" ? "is-active" : ""}`}
+              onClick={() => setSection("roles")}
+            >
+              <span>Team &amp; Handoff roles</span>
+            </button>
 
-          <div className="cfg-subnav-group">More settings</div>
-          <button
-            type="button"
-            className={`cfg-subnav-item ${section === "installation" ? "is-active" : ""}`}
-            onClick={() => setSection("installation")}
-          >
-            <span>Theme installation</span>
-          </button>
-        </aside>
+            <div className="upcart-analytics-nav-label" style={{ marginTop: "6px" }}>Styling</div>
+            <button
+              type="button"
+              className={`upcart-settings-nav-item ${section === "styling" ? "is-active" : ""}`}
+              onClick={() => setSection("styling")}
+            >
+              <span>Floating Icon &amp; CSS</span>
+              <span className="upcart-carts-pill upcart-carts-pill--draft">PRO</span>
+            </button>
 
-        <div className="cfg-main-col">
-          {actionData && "ok" in actionData && actionData.message ? (
-            <s-banner tone="success" heading={actionData.message} />
-          ) : null}
-          {actionData && "error" in actionData && actionData.error ? (
-            <s-banner tone="critical" heading={actionData.error} />
-          ) : null}
+            <div className="upcart-analytics-nav-label" style={{ marginTop: "6px" }}>More settings</div>
+            <button
+              type="button"
+              className={`upcart-settings-nav-item ${section === "installation" ? "is-active" : ""}`}
+              onClick={() => setSection("installation")}
+            >
+              <span>Theme installation</span>
+            </button>
+          </aside>
 
-          {section === "plans" ? (
-            <>
-              <div className="cfg-page-topbar">
-                <div>
-                  <h2 className="cfg-page-title">
-                    Subscription &amp; Feature Entitlements
-                  </h2>
-                  <p className="cfg-page-subtitle">
-                    Store: <strong>{domain}</strong> · Current tier:{" "}
-                    <strong>{PLAN_DEFINITIONS[currentTier].label}</strong>
+          <div className="upcart-admin-stack">
+            {actionData && "ok" in actionData && actionData.message ? (
+              <s-banner tone="success" heading={actionData.message} />
+            ) : null}
+            {actionData && "error" in actionData && actionData.error ? (
+              <s-banner tone="critical" heading={actionData.error} />
+            ) : null}
+
+            {section === "plans" ? (
+              <>
+                <div className="upcart-settings-section-head">
+                  <h2 className="upcart-carts-section-title">Subscription &amp; Feature Entitlements</h2>
+                  <p className="upcart-admin-sub">
+                    Manage your Cartzen plan tier and review feature availability across plans.
                   </p>
                 </div>
-              </div>
 
-              <div className="cfg-cards-grid">
-                {plans.map((plan) => {
-                  const isCurrent = plan.tier === currentTier;
-                  return (
-                    <div className="cfg-card" key={plan.tier}>
-                      <div>
-                        <div className="cfg-card-header">
-                          <h3 className="cfg-card-title">{plan.label}</h3>
-                          {isCurrent ? (
-                            <span className="cfg-pill cfg-pill-success">
-                              Current
-                            </span>
-                          ) : plan.tier === "PRO" ? (
-                            <span className="cfg-pill cfg-pill-pro">
-                              Custom CSS
-                            </span>
-                          ) : null}
+                <div className="upcart-settings-plans-grid">
+                  {plans.map((plan) => {
+                    const isCurrent = plan.tier === currentTier;
+                    return (
+                      <div
+                        className={`upcart-admin-card upcart-settings-plan-card ${isCurrent ? "is-current" : ""}`}
+                        key={plan.tier}
+                      >
+                        <div>
+                          <div className="upcart-settings-plan-head">
+                            <h3 className="upcart-carts-section-title">{plan.label}</h3>
+                            {isCurrent ? (
+                              <span className="upcart-carts-pill upcart-carts-pill--active">Current</span>
+                            ) : plan.tier === "PRO" ? (
+                              <span className="upcart-carts-pill upcart-carts-pill--draft">Custom CSS</span>
+                            ) : null}
+                          </div>
+                          <p className="upcart-admin-sub">{plan.tagline}</p>
+                          <ul className="upcart-settings-plan-list">
+                            {plan.highlights.map((h) => (
+                              <li key={h}>{h}</li>
+                            ))}
+                          </ul>
                         </div>
-                        <p className="cfg-card-desc">{plan.tagline}</p>
-                        <ul className="cfg-list-plain">
-                          {plan.highlights.map((h) => (
-                            <li key={h}>{h}</li>
-                          ))}
-                        </ul>
+
+                        <Form method="post">
+                          <input type="hidden" name="intent" value="switch-plan" />
+                          <input type="hidden" name="planTier" value={plan.tier} />
+                          <button
+                            type="submit"
+                            className={isCurrent ? "upcart-carts-btn-outline" : "upcart-carts-btn-primary"}
+                            style={{ width: "100%" }}
+                            disabled={isCurrent || isSubmitting}
+                          >
+                            {isCurrent ? "Active plan" : `Select ${plan.label}`}
+                          </button>
+                        </Form>
                       </div>
-
-                      <Form method="post">
-                        <input
-                          type="hidden"
-                          name="intent"
-                          value="switch-plan"
-                        />
-                        <input
-                          type="hidden"
-                          name="planTier"
-                          value={plan.tier}
-                        />
-                        <s-button
-                          type="submit"
-                          variant={isCurrent ? "secondary" : "primary"}
-                          disabled={isCurrent || isSubmitting}
-                        >
-                          {isCurrent ? "Active plan" : `Select ${plan.label}`}
-                        </s-button>
-                      </Form>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="cfg-card">
-                <h3 className="cfg-card-title">Centralized Entitlement Matrix</h3>
-                <s-table>
-                  <s-table-header-row>
-                    <s-table-header>Feature key</s-table-header>
-                    <s-table-header>Free</s-table-header>
-                    <s-table-header>Starter</s-table-header>
-                    <s-table-header>Growth</s-table-header>
-                    <s-table-header>Pro</s-table-header>
-                  </s-table-header-row>
-                  <s-table-body>
-                    {featureMatrix.map((row) => (
-                      <s-table-row key={row.featureKey}>
-                        <s-table-cell>
-                          <code>{row.featureKey}</code>
-                        </s-table-cell>
-                        {PLAN_TIERS.map((tier) => (
-                          <s-table-cell key={tier}>
-                            {row.availability[tier] ? "Included" : "Locked"}
-                          </s-table-cell>
-                        ))}
-                      </s-table-row>
-                    ))}
-                  </s-table-body>
-                </s-table>
-              </div>
-            </>
-          ) : null}
-
-          {section === "styling" ? (
-            <>
-              <div className="cfg-page-topbar">
-                <div>
-                  <h2 className="cfg-page-title">Floating Icon &amp; Global Custom CSS</h2>
-                  <p className="cfg-page-subtitle">
-                    Configure floating cart icon visibility, storefront tokens, or scoped Pro CSS overrides.
-                  </p>
+                    );
+                  })}
                 </div>
-                <s-button href="/app/carts" variant="secondary">
-                  Open Cart Editor
-                </s-button>
-              </div>
 
-              <div className="cfg-card">
-                <div className="cfg-card-header">
+                <section className="upcart-carts-table-card">
+                  <div className="upcart-settings-matrix-head">
+                    <h3 className="upcart-carts-section-title">Centralized Entitlement Matrix</h3>
+                  </div>
+                  <div className="upcart-settings-table-scroll">
+                    <table className="upcart-carts-table">
+                      <thead>
+                        <tr>
+                          <th>Feature key</th>
+                          <th>Free</th>
+                          <th>Starter</th>
+                          <th>Growth</th>
+                          <th>Pro</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {featureMatrix.map((row) => (
+                          <tr key={row.featureKey}>
+                            <td>
+                              <code className="upcart-settings-code">{row.featureKey}</code>
+                            </td>
+                            {PLAN_TIERS.map((tier) => (
+                              <td key={tier}>
+                                <span
+                                  className={`upcart-carts-pill ${
+                                    row.availability[tier]
+                                      ? "upcart-carts-pill--active"
+                                      : "upcart-carts-pill--draft"
+                                  }`}
+                                >
+                                  {row.availability[tier] ? "Included" : "Locked"}
+                                </span>
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </>
+            ) : null}
+
+            {section === "styling" ? (
+              <>
+                <div className="upcart-settings-row-head">
                   <div>
-                    <h3 className="cfg-card-title">Floating Sticky Cart Icon</h3>
-                    <p className="cfg-card-desc">
-                      Control the bottom-right floating cart bubble on your store. When hidden, clicking your default theme header cart icon opens the Cartzen drawer.
+                    <h2 className="upcart-carts-section-title">Floating Icon &amp; Global Custom CSS</h2>
+                    <p className="upcart-admin-sub">
+                      Configure floating cart icon visibility, storefront tokens, or scoped Pro CSS overrides.
                     </p>
                   </div>
-                  <span
-                    className={`cfg-pill ${
-                      stickyCartEnabled ? "cfg-pill-success" : "cfg-pill-muted"
-                    }`}
+                  <Link
+                    to="/app/carts"
+                    className="upcart-carts-btn-outline"
+                    style={{ textDecoration: "none" }}
                   >
-                    {stickyCartEnabled ? "Shown" : "Hidden (Theme Cart Icon)"}
-                  </span>
+                    Open Cart Editor
+                  </Link>
                 </div>
-                {hasOverlayTemplates ? (
-                  <Form method="post">
-                    <input type="hidden" name="intent" value="toggle-sticky" />
-                    <input
-                      type="hidden"
-                      name="nextSticky"
-                      value={stickyCartEnabled ? "false" : "true"}
-                    />
-                    <s-button
-                      type="submit"
-                      variant={stickyCartEnabled ? "secondary" : "primary"}
-                      disabled={isSubmitting}
-                    >
-                      {stickyCartEnabled
-                        ? "Hide Floating Cart Icon"
-                        : "Show Floating Cart Icon"}
-                    </s-button>
-                  </Form>
-                ) : (
-                  <p className="cfg-card-desc">
-                    Create a Slide Cart Drawer in{" "}
-                    <s-link href="/app/carts">Cart Editor</s-link> to configure the floating icon.
-                  </p>
-                )}
-              </div>
 
-              {!canCustomCss ? (
-                <ProFeatureGate
-                  title="Global Custom CSS"
-                  requiredPlan="Pro"
-                  description="Upgrade to the Pro plan inside Settings to unlock custom storefront CSS overrides."
-                />
-              ) : (
-                <div className="cfg-card">
-                  <h3 className="cfg-card-title">Global Cartzen Custom CSS (Pro)</h3>
-                  <Form method="post" className="icart-field-stack">
-                    <input type="hidden" name="intent" value="save-custom-css" />
-                    <label className="icart-field">
-                      Scoped CSS rules (applied when Cartzen Cart Drawer renders)
-                      <textarea
-                        name="customCss"
-                        rows={7}
-                        defaultValue={savedCss}
-                        className="icart-textarea"
-                        placeholder=".icart-drawer { border-radius: 16px; }"
-                      />
-                    </label>
+                <section className="upcart-admin-card">
+                  <div className="upcart-settings-row-head">
                     <div>
-                      <s-button
+                      <h3 className="upcart-carts-section-title">Floating Sticky Cart Icon</h3>
+                      <p className="upcart-admin-sub">
+                        Control the floating cart bubble on your store. When hidden, clicking your default theme header cart icon opens the Cartzen drawer.
+                      </p>
+                    </div>
+                    <span
+                      className={`upcart-carts-pill ${
+                        stickyCartEnabled ? "upcart-carts-pill--active" : "upcart-carts-pill--draft"
+                      }`}
+                    >
+                      {stickyCartEnabled ? "Shown" : "Hidden (Theme Cart Icon)"}
+                    </span>
+                  </div>
+                  {hasOverlayTemplates ? (
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="toggle-sticky" />
+                      <input
+                        type="hidden"
+                        name="nextSticky"
+                        value={stickyCartEnabled ? "false" : "true"}
+                      />
+                      <button
                         type="submit"
-                        variant="primary"
+                        className={stickyCartEnabled ? "upcart-carts-btn-outline" : "upcart-carts-btn-primary"}
                         disabled={isSubmitting}
                       >
-                        Save Global CSS
-                      </s-button>
-                    </div>
-                  </Form>
+                        {stickyCartEnabled
+                          ? "Hide Floating Cart Icon"
+                          : "Show Floating Cart Icon"}
+                      </button>
+                    </Form>
+                  ) : (
+                    <p className="upcart-admin-sub">
+                      Create a Slide Cart Drawer in{" "}
+                      <Link to="/app/carts" className="upcart-settings-inline-link">Cart Editor</Link>{" "}
+                      to configure the floating icon.
+                    </p>
+                  )}
+                </section>
+
+                {!canCustomCss ? (
+                  <ProFeatureGate
+                    title="Global Custom CSS"
+                    requiredPlan="Pro"
+                    description="Upgrade to the Pro plan inside Settings to unlock custom storefront CSS overrides."
+                  />
+                ) : (
+                  <section className="upcart-admin-card">
+                    <h3 className="upcart-carts-section-title">Global Cartzen Custom CSS (Pro)</h3>
+                    <Form method="post" className="upcart-admin-stack">
+                      <input type="hidden" name="intent" value="save-custom-css" />
+                      <label className="upcart-carts-field">
+                        <span>Scoped CSS rules (applied when Cartzen Cart Drawer renders)</span>
+                        <textarea
+                          name="customCss"
+                          rows={7}
+                          defaultValue={savedCss}
+                          className="upcart-admin-textarea"
+                          placeholder=".icart-drawer { border-radius: 16px; }"
+                        />
+                      </label>
+                      <div>
+                        <button
+                          type="submit"
+                          className="upcart-carts-btn-primary"
+                          disabled={isSubmitting}
+                        >
+                          Save Global CSS
+                        </button>
+                      </div>
+                    </Form>
+                  </section>
+                )}
+              </>
+            ) : null}
+
+            {section === "roles" ? (
+              <section className="upcart-admin-card">
+                <h2 className="upcart-carts-section-title">Team roles &amp; client handoff</h2>
+                {members.length === 0 ? (
+                  <p className="upcart-admin-sub">
+                    No explicit member roles assigned yet. Store owner access is verified automatically through your Shopify session.
+                  </p>
+                ) : (
+                  <div className="upcart-carts-table-card">
+                    <table className="upcart-carts-table">
+                      <thead>
+                        <tr>
+                          <th>Shopify User ID</th>
+                          <th>Role</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {members.map((m) => (
+                          <tr key={m.id}>
+                            <td className="upcart-carts-td-num" style={{ textAlign: "left" }}>
+                              {m.shopifyUserId}
+                            </td>
+                            <td>
+                              <span className="upcart-carts-pill upcart-carts-pill--draft">{m.role}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ) : null}
+
+            {section === "installation" ? (
+              <section className="upcart-admin-card">
+                <h2 className="upcart-carts-section-title">Storefront Theme App Extension</h2>
+                <p className="upcart-admin-sub">
+                  Cartzen uses Online Store 2.0 App Embeds and Cart Page Sections—no theme liquid files are modified.
+                </p>
+                <div className="upcart-settings-checklist">
+                  <div className="upcart-settings-check-item">
+                    <span>
+                      1. Activate a cart template &amp; click{" "}
+                      <strong>Publish &amp; Sync to Storefront</strong> in{" "}
+                      <Link to="/app/carts" className="upcart-settings-inline-link">Cart Editor</Link>
+                    </span>
+                    <span className="upcart-carts-pill upcart-carts-pill--active">Sync</span>
+                  </div>
+                  <div className="upcart-settings-check-item">
+                    <span>
+                      2. Open{" "}
+                      <strong>Online Store → Themes → Customize → App embeds</strong>{" "}
+                      and turn on <strong>Cartzen Slide Cart</strong> (and optionally add{" "}
+                      <strong>Cartzen Full Cart</strong> on the Cart page template).
+                    </span>
+                    <span className="upcart-carts-pill upcart-carts-pill--draft">Theme Editor</span>
+                  </div>
                 </div>
-              )}
-            </>
-          ) : null}
-
-          {section === "roles" ? (
-            <div className="cfg-card">
-              <h3 className="cfg-card-title">Team roles &amp; client handoff</h3>
-              {members.length === 0 ? (
-                <s-paragraph>
-                  No explicit member roles assigned yet. Store owner access is
-                  verified automatically through your Shopify session.
-                </s-paragraph>
-              ) : (
-                <s-table>
-                  <s-table-header-row>
-                    <s-table-header>Shopify User ID</s-table-header>
-                    <s-table-header>Role</s-table-header>
-                  </s-table-header-row>
-                  <s-table-body>
-                    {members.map((m) => (
-                      <s-table-row key={m.id}>
-                        <s-table-cell>{m.shopifyUserId}</s-table-cell>
-                        <s-table-cell>{m.role}</s-table-cell>
-                      </s-table-row>
-                    ))}
-                  </s-table-body>
-                </s-table>
-              )}
-            </div>
-          ) : null}
-
-          {section === "installation" ? (
-            <div className="cfg-card">
-              <h3 className="cfg-card-title">Storefront Theme App Extension</h3>
-              <p className="cfg-card-desc">
-                Cartzen uses Online Store 2.0 App Embeds and Cart Page Sections—no
-                theme liquid files are modified.
-              </p>
-              <ul className="cfg-checklist">
-                <li>
-                  <span>
-                    1. Activate a cart template &amp; click{" "}
-                    <strong>Publish &amp; Sync to Storefront</strong> in{" "}
-                    <s-link href="/app/carts">Cart Editor</s-link>
-                  </span>
-                  <span className="cfg-pill cfg-pill-success">Sync</span>
-                </li>
-                <li>
-                  <span>
-                    2. Open{" "}
-                    <strong>Online Store → Themes → Customize → App embeds</strong>{" "}
-                    and turn on <strong>Cartzen Slide Cart</strong> (and optionally add{" "}
-                    <strong>Cartzen Full Cart</strong> on the Cart page template).
-                  </span>
-                  <span className="cfg-pill cfg-pill-muted">Theme Editor</span>
-                </li>
-              </ul>
-            </div>
-          ) : null}
+              </section>
+            ) : null}
+          </div>
         </div>
-      </div>
-    </s-page>
+      </main>
+    </div>
   );
 }
 

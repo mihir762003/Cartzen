@@ -4,7 +4,7 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import {
@@ -215,92 +215,161 @@ export default function OffersAndDiscountsPage() {
   const liveRows = allRows.filter((r) => r.isLive);
   const draftRows = allRows.filter((r) => !r.isLive);
 
-  const renderTable = (rows: typeof allRows, emptyText: string) =>
-    rows.length === 0 ? (
-      <div className="cfg-card" style={{ background: "#fff" }}>
-        <strong>{emptyText}</strong>
-        <p className="cfg-card-desc">
-          Publish a discount below or click &ldquo;+ Create discount&rdquo; to create a triggered discount rule.
-        </p>
-      </div>
-    ) : (
-      <div className="cfg-card" style={{ padding: 0, overflow: "hidden" }}>
-        <s-table>
-          <s-table-header-row>
-            <s-table-header>Name</s-table-header>
-            <s-table-header>Triggers</s-table-header>
-            <s-table-header>Rewards</s-table-header>
-            <s-table-header>Actions</s-table-header>
-          </s-table-header-row>
-          <s-table-body>
-            {rows.map((row) => (
-              <s-table-row key={row.id}>
-                <s-table-cell>
-                  <span className="cfg-pill cfg-pill-pro">🏷 {row.code}</span>
-                  <div style={{ fontSize: "11.5px", color: "#6b7280", marginTop: "3px" }}>
+  const renderRowActions = (row: (typeof allRows)[number]) => (
+    <div className="upcart-carts-action-buttons">
+      {row.kind === "triggered" ? (
+        <>
+          <Form method="post">
+            <input type="hidden" name="intent" value="toggle-discount" />
+            <input type="hidden" name="id" value={row.id} />
+            <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+              {row.isLive ? "Move to Draft" : "Publish"}
+            </button>
+          </Form>
+          <Form method="post">
+            <input type="hidden" name="intent" value="delete-discount" />
+            <input type="hidden" name="id" value={row.id} />
+            <button
+              type="submit"
+              className="upcart-carts-btn-outline upcart-carts-btn-danger"
+              disabled={isBusy}
+            >
+              Delete
+            </button>
+          </Form>
+        </>
+      ) : (
+        <>
+          <Link
+            to={`/app/carts/${row.templateId}`}
+            className="upcart-carts-btn-outline"
+            style={{ textDecoration: "none" }}
+          >
+            Edit Tier
+          </Link>
+          <Form method="post">
+            <input type="hidden" name="intent" value="toggle-widget" />
+            <input type="hidden" name="templateId" value={row.templateId} />
+            <input type="hidden" name="widgetId" value={row.widgetId} />
+            <input
+              type="hidden"
+              name="nextEnabled"
+              value={row.widgetEnabled ? "false" : "true"}
+            />
+            <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+              {row.widgetEnabled ? "Draft Widget" : "Publish"}
+            </button>
+          </Form>
+          <Form method="post">
+            <input type="hidden" name="intent" value="delete-tier" />
+            <input type="hidden" name="templateId" value={row.templateId} />
+            <input type="hidden" name="widgetId" value={row.widgetId} />
+            <input type="hidden" name="tierId" value={row.tierId} />
+            <button
+              type="submit"
+              className="upcart-carts-btn-outline upcart-carts-btn-danger"
+              disabled={isBusy}
+            >
+              Delete
+            </button>
+          </Form>
+        </>
+      )}
+    </div>
+  );
+
+  const renderTable = (rows: typeof allRows, emptyText: string) => {
+    if (rows.length === 0) {
+      return (
+        <div className="upcart-carts-empty-card">
+          <div>
+            <div className="upcart-home-empty-title">{emptyText}</div>
+            <div className="upcart-home-empty-desc">
+              Publish a discount or create a triggered discount rule to get started.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="upcart-carts-btn-subtle"
+            onClick={() => setShowCreate(true)}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            New discount
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <div className="upcart-carts-table-card">
+          <table className="upcart-carts-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Triggers</th>
+                <th>Rewards</th>
+                <th className="upcart-carts-th-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <span className="upcart-carts-pill upcart-carts-pill--active">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
+                        <path d="M7 7h.01" />
+                      </svg>
+                      {row.code}
+                    </span>
+                    <div className="upcart-carts-row-sub" style={{ marginTop: "4px" }}>
+                      {row.subtitle}
+                    </div>
+                  </td>
+                  <td>
+                    <span className="upcart-carts-pill upcart-carts-pill--draft">{row.triggerLabel}</span>
+                  </td>
+                  <td>
+                    <span className="upcart-carts-pill upcart-carts-pill--draft">{row.rewardLabel}</span>
+                  </td>
+                  <td>
+                    <div className="upcart-carts-row-actions">{renderRowActions(row)}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="upcart-carts-mobile-list">
+          {rows.map((row) => (
+            <div key={row.id} className="upcart-carts-mobile-card">
+              <div className="upcart-carts-mobile-card-head">
+                <div className="upcart-carts-mobile-card-title-wrap">
+                  <span className="upcart-carts-pill upcart-carts-pill--active">{row.code}</span>
+                  <div className="upcart-carts-row-sub" style={{ marginTop: "4px" }}>
                     {row.subtitle}
                   </div>
-                </s-table-cell>
-                <s-table-cell>
-                  <span className="cfg-pill cfg-pill-muted">{row.triggerLabel}</span>
-                </s-table-cell>
-                <s-table-cell>
-                  <span className="cfg-pill cfg-pill-muted">{row.rewardLabel}</span>
-                </s-table-cell>
-                <s-table-cell>
-                  <div className="cfg-inline-actions">
-                    {row.kind === "triggered" ? (
-                      <>
-                        <Form method="post">
-                          <input type="hidden" name="intent" value="toggle-discount" />
-                          <input type="hidden" name="id" value={row.id} />
-                          <s-button type="submit" variant="secondary" disabled={isBusy}>
-                            {row.isLive ? "Move to Draft" : "Publish"}
-                          </s-button>
-                        </Form>
-                        <Form method="post">
-                          <input type="hidden" name="intent" value="delete-discount" />
-                          <input type="hidden" name="id" value={row.id} />
-                          <s-button type="submit" variant="secondary" tone="critical" disabled={isBusy}>
-                            Delete
-                          </s-button>
-                        </Form>
-                      </>
-                    ) : (
-                      <>
-                        <s-button href={`/app/carts/${row.templateId}`} variant="secondary">Edit Tier</s-button>
-                        <Form method="post">
-                          <input type="hidden" name="intent" value="toggle-widget" />
-                          <input type="hidden" name="templateId" value={row.templateId} />
-                          <input type="hidden" name="widgetId" value={row.widgetId} />
-                          <input type="hidden" name="nextEnabled" value={row.widgetEnabled ? "false" : "true"} />
-                          <s-button type="submit" variant="secondary" disabled={isBusy}>
-                            {row.widgetEnabled ? "Draft Widget" : "Publish"}
-                          </s-button>
-                        </Form>
-                        <Form method="post">
-                          <input type="hidden" name="intent" value="delete-tier" />
-                          <input type="hidden" name="templateId" value={row.templateId} />
-                          <input type="hidden" name="widgetId" value={row.widgetId} />
-                          <input type="hidden" name="tierId" value={row.tierId} />
-                          <s-button type="submit" variant="secondary" tone="critical" disabled={isBusy}>
-                            Delete
-                          </s-button>
-                        </Form>
-                      </>
-                    )}
-                  </div>
-                </s-table-cell>
-              </s-table-row>
-            ))}
-          </s-table-body>
-        </s-table>
-      </div>
+                </div>
+              </div>
+              <div className="upcart-offers-mobile-pills">
+                <span className="upcart-carts-pill upcart-carts-pill--draft">{row.triggerLabel}</span>
+                <span className="upcart-carts-pill upcart-carts-pill--draft">{row.rewardLabel}</span>
+              </div>
+              <div className="upcart-offers-mobile-actions">{renderRowActions(row)}</div>
+            </div>
+          ))}
+        </div>
+      </>
     );
+  };
 
   return (
-    <s-page heading="Discounts">
-      <div className="cfg-stack">
+    <div className="upcart-admin-shell">
+      <main className="upcart-admin-main">
         {actionData && "message" in actionData && actionData.message ? (
           <s-banner tone="success" heading={actionData.message} />
         ) : null}
@@ -308,105 +377,145 @@ export default function OffersAndDiscountsPage() {
           <s-banner tone="critical" heading={actionData.error} />
         ) : null}
 
-        <div className="cfg-page-topbar">
-          <div className="cfg-inline-actions">
-            <s-button href="/app" variant="secondary">←</s-button>
-            <h2 className="cfg-page-title">Discounts ({currencyCode})</h2>
+        <header className="upcart-admin-header">
+          <div>
+            <h1 className="upcart-admin-h1">Discounts ({currencyCode})</h1>
+            <p className="upcart-admin-sub">
+              Manage triggered automatic discounts, tiered bar rewards, and Shopify discount combinations.
+            </p>
           </div>
-          <div className="cfg-inline-actions">
+          <div className="upcart-admin-header-actions">
             <Form method="post">
               <input type="hidden" name="intent" value="sync-offers" />
-              <s-button type="submit" variant="secondary" disabled={isBusy}>Sync to Shopify</s-button>
+              <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+                Sync to Shopify
+              </button>
             </Form>
-            <s-button variant="primary" onClick={() => setShowCreate((v) => !v)}>
-              {showCreate ? "Close" : "+ Create discount"}
-            </s-button>
+            <button
+              type="button"
+              className="upcart-carts-btn-primary"
+              onClick={() => setShowCreate((v) => !v)}
+            >
+              {showCreate ? "Close form" : "+ Create discount"}
+            </button>
           </div>
-        </div>
+        </header>
 
         {showCreate ? (
-          <div className="cfg-card">
-            <h3 className="cfg-card-title">Create Triggered Discount</h3>
-            <Form method="post" className="icart-form-bar">
+          <section className="upcart-carts-create-card" aria-label="Create Triggered Discount">
+            <div className="upcart-carts-create-head">
+              <h2 className="upcart-carts-section-title">Create Triggered Discount</h2>
+              <button
+                type="button"
+                className="upcart-carts-btn-outline"
+                onClick={() => setShowCreate(false)}
+              >
+                Cancel
+              </button>
+            </div>
+            <Form method="post" className="upcart-offers-create-form">
               <input type="hidden" name="intent" value="create-discount" />
-              <label className="icart-field">
-                Discount Code
-                <input type="text" name="code" required placeholder="WELCOME10" className="icart-input" />
+              <label className="upcart-carts-field">
+                <span>Discount Code</span>
+                <input type="text" name="code" required placeholder="WELCOME10" className="upcart-carts-input" />
               </label>
-              <label className="icart-field">
-                Description
-                <input type="text" name="title" placeholder="10% Cart Discount" className="icart-input" />
+              <label className="upcart-carts-field">
+                <span>Description</span>
+                <input type="text" name="title" placeholder="10% Cart Discount" className="upcart-carts-input" />
               </label>
-              <label className="icart-field">
-                Min Cart ({currencyCode})
-                <input type="number" name="triggerMin" defaultValue="75.00" step="0.01" className="icart-input" />
+              <label className="upcart-carts-field">
+                <span>Min Cart ({currencyCode})</span>
+                <input type="number" name="triggerMin" defaultValue="75.00" step="0.01" className="upcart-carts-input" />
               </label>
-              <label className="icart-field">
-                Reward Type
-                <select name="rewardType" defaultValue="PERCENTAGE" className="icart-select">
+              <label className="upcart-carts-field">
+                <span>Reward Type</span>
+                <select name="rewardType" defaultValue="PERCENTAGE" className="upcart-carts-select upcart-carts-select--full">
                   <option value="PERCENTAGE">Percentage discount</option>
                   <option value="FIXED_AMOUNT">Fixed discount</option>
                   <option value="FREE_SHIPPING">Free shipping</option>
                   <option value="FREE_GIFT">Free gift</option>
                 </select>
               </label>
-              <label className="icart-field">
-                Value (% or $)
-                <input type="number" name="rewardValue" defaultValue="10" step="0.01" className="icart-input" />
+              <label className="upcart-carts-field">
+                <span>Value (% or $)</span>
+                <input type="number" name="rewardValue" defaultValue="10" step="0.01" className="upcart-carts-input" />
               </label>
-              <label className="icart-field">
-                Status
-                <select name="status" defaultValue="DRAFT" className="icart-select">
+              <label className="upcart-carts-field">
+                <span>Status</span>
+                <select name="status" defaultValue="DRAFT" className="upcart-carts-select upcart-carts-select--full">
                   <option value="DRAFT">Draft</option>
                   <option value="ACTIVE">Live</option>
                 </select>
               </label>
-              <s-button type="submit" variant="primary" disabled={isBusy}>Save Discount</s-button>
+              <div className="upcart-offers-create-submit-row">
+                <button type="submit" className="upcart-carts-btn-primary upcart-carts-create-submit" disabled={isBusy}>
+                  Save Discount
+                </button>
+              </div>
             </Form>
-          </div>
+          </section>
         ) : null}
 
-        <div className="upcart-section-head">
-          <span className="upcart-dot-live" />
-          <strong>Live discounts</strong>
-        </div>
-        {renderTable(liveRows, "No live discounts")}
+        <section className="upcart-carts-section">
+          <div className="upcart-carts-section-head">
+            <span className="upcart-carts-dot-active" aria-hidden="true" />
+            <h2 className="upcart-carts-section-title">Live discounts</h2>
+          </div>
+          {renderTable(liveRows, "No live discounts")}
+        </section>
 
-        <div className="upcart-section-head" style={{ marginTop: "6px" }}>
-          <span>📝</span>
-          <strong>Draft discounts</strong>
-        </div>
-        {renderTable(draftRows, "No draft discounts")}
+        <section className="upcart-carts-section">
+          <div className="upcart-carts-section-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+              <path d="M9 12h6" />
+              <path d="M9 16h4" />
+              <rect x="8" y="2" width="8" height="4" rx="1" />
+            </svg>
+            <h2 className="upcart-carts-section-title">Draft discounts</h2>
+          </div>
+          {renderTable(draftRows, "No draft discounts")}
+        </section>
 
-        <div className="cfg-card" style={{ marginTop: "6px" }}>
-          <h3 className="cfg-card-title">⇄ Discount combinations</h3>
-          <Form method="post" className="icart-field-stack">
+        <section className="upcart-admin-card">
+          <div className="upcart-carts-section-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m16 3 4 4-4 4" />
+              <path d="M20 7H4" />
+              <path d="m8 21-4-4 4-4" />
+              <path d="M4 17h16" />
+            </svg>
+            <h2 className="upcart-carts-section-title">Discount combinations</h2>
+          </div>
+          <Form method="post" className="upcart-admin-check-list">
             <input type="hidden" name="intent" value="save-combinations" />
-            <label className="icart-check">
+            <label className="upcart-admin-check">
               <input type="checkbox" name="productDiscounts" defaultChecked={icartMeta.discountCombinations.productDiscounts} />
               <span>
                 <strong>Product discounts</strong> — Applies alongside other product-level discounts for different items.
               </span>
             </label>
-            <label className="icart-check">
+            <label className="upcart-admin-check">
               <input type="checkbox" name="orderDiscounts" defaultChecked={icartMeta.discountCombinations.orderDiscounts} />
               <span>
                 <strong>Order discounts</strong> — Applies with order-level discounts; product discounts apply first.
               </span>
             </label>
-            <label className="icart-check">
+            <label className="upcart-admin-check">
               <input type="checkbox" name="shippingDiscounts" defaultChecked={icartMeta.discountCombinations.shippingDiscounts} />
               <span>
                 <strong>Shipping discounts</strong> — Applies together with free shipping or shipping-level discounts.
               </span>
             </label>
             <div>
-              <s-button type="submit" variant="secondary" disabled={isBusy}>Save Combinations</s-button>
+              <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+                Save Combinations
+              </button>
             </div>
           </Form>
-        </div>
-      </div>
-    </s-page>
+        </section>
+      </main>
+    </div>
   );
 }
 

@@ -133,86 +133,107 @@ export default function StickyCartPage() {
             : { bottom: "18px", right: "18px" };
 
   return (
-    <s-page heading="Sticky Cart">
-      <div className="cfg-stack">
+    <div className="upcart-admin-shell">
+      <main className="upcart-admin-main">
         {actionData && "message" in actionData && actionData.message ? (
           <s-banner tone="success" heading={actionData.message} />
         ) : null}
 
-        <Form method="post" className="cfg-stack">
+        <Form method="post" className="upcart-admin-stack">
           <input type="hidden" name="intent" value="save-sticky" />
           <input type="hidden" name="stickyCartEnabled" value={enabled ? "true" : "false"} />
           <input type="hidden" name="stickyCartIconStyle" value={iconStyle} />
 
-          <div className="cfg-page-topbar">
+          <header className="upcart-admin-header">
             <div>
-              <h2 className="cfg-page-title">Sticky Cart</h2>
-              <p className="cfg-page-subtitle">
+              <h1 className="upcart-admin-h1">Sticky Cart</h1>
+              <p className="upcart-admin-sub">
                 Show or hide the floating cart button. When disabled, shoppers open the Cartzen drawer via your theme&apos;s header cart icon.
               </p>
             </div>
-            <div className="cfg-inline-actions">
-              <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                {enabled ? "Sticky cart button enabled" : "Sticky cart button disabled"}
+            <div className="upcart-admin-header-actions">
+              <span className={`upcart-carts-pill ${enabled ? "upcart-carts-pill--active" : "upcart-carts-pill--draft"}`}>
+                <span className="upcart-carts-pill-dot" aria-hidden="true" />
+                {enabled ? "Enabled" : "Disabled"}
               </span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={enabled}
+                aria-label="Toggle floating sticky cart button"
                 onClick={() => setEnabled((v) => !v)}
-                className={`upcart-switch ${enabled ? "is-on" : ""}`}
+                className={`upcart-admin-switch ${enabled ? "is-on" : ""}`}
               >
-                <span className="upcart-switch-thumb" />
+                <span className="upcart-admin-switch-thumb" />
               </button>
-              <s-button type="submit" variant="primary" disabled={isBusy}>Save</s-button>
+              <button type="submit" className="upcart-carts-btn-primary" disabled={isBusy}>
+                Save
+              </button>
             </div>
-          </div>
+          </header>
 
-          <div className="upcart-two-col">
-            <div className="cfg-stack">
-              <div className="cfg-card">
+          <div className="upcart-sticky-grid">
+            <div className="upcart-admin-stack">
+              <section className="upcart-admin-card">
                 <div>
-                  <h3 className="cfg-card-title">Button Design Settings</h3>
-                  <p className="cfg-card-desc">Perfect your Sticky Cart design and placement.</p>
+                  <h2 className="upcart-carts-section-title">Button Design Settings</h2>
+                  <p className="upcart-admin-sub">
+                    Configure your floating sticky cart icon, colors, position, and device visibility.
+                  </p>
                 </div>
 
-                <div className="icart-field">
+                <div className="upcart-carts-field">
                   <span>Cart Icon</span>
-                  <div className="cfg-inline-actions">
+                  <div className="upcart-sticky-icon-row">
                     {(["bag", "tote", "cart"] as StickyIconStyle[]).map((st) => (
                       <button
                         key={st}
                         type="button"
                         onClick={() => setIconStyle(st)}
-                        style={{
-                          width: "42px",
-                          height: "42px",
-                          borderRadius: "8px",
-                          border: iconStyle === st ? "2px solid #008060" : "1px solid #d1d5db",
-                          background: iconStyle === st ? "#ecfdf5" : "#fff",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          cursor: "pointer",
-                        }}
+                        aria-label={`Select ${st} icon`}
+                        className={`upcart-sticky-icon-choice ${iconStyle === st ? "is-selected" : ""}`}
                       >
-                        {renderIcon(st, "#111827")}
+                        {renderIcon(st, "#0a0a0a")}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="icart-grid-2">
-                  <label className="icart-field">Background Color<input type="color" name="stickyCartBgColor" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="icart-input" /></label>
-                  <label className="icart-field">Icon Color<input type="color" name="stickyCartIconColor" value={iconColor} onChange={(e) => setIconColor(e.target.value)} className="icart-input" /></label>
-                  <label className="icart-field">Quantity Background Color<input type="color" name="stickyCartBadgeBgColor" value={badgeBg} onChange={(e) => setBadgeBg(e.target.value)} className="icart-input" /></label>
-                  <label className="icart-field">Quantity Text Color<input type="color" name="stickyCartBadgeTextColor" value={badgeText} onChange={(e) => setBadgeText(e.target.value)} className="icart-input" /></label>
+                <div className="upcart-admin-grid-2">
+                  <label className="upcart-carts-field">
+                    <span>Background Color</span>
+                    <div className="upcart-sticky-color-box">
+                      <input type="color" name="stickyCartBgColor" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="upcart-sticky-color-input" />
+                      <span className="upcart-sticky-color-hex">{bgColor.toUpperCase()}</span>
+                    </div>
+                  </label>
+                  <label className="upcart-carts-field">
+                    <span>Icon Color</span>
+                    <div className="upcart-sticky-color-box">
+                      <input type="color" name="stickyCartIconColor" value={iconColor} onChange={(e) => setIconColor(e.target.value)} className="upcart-sticky-color-input" />
+                      <span className="upcart-sticky-color-hex">{iconColor.toUpperCase()}</span>
+                    </div>
+                  </label>
+                  <label className="upcart-carts-field">
+                    <span>Quantity Background Color</span>
+                    <div className="upcart-sticky-color-box">
+                      <input type="color" name="stickyCartBadgeBgColor" value={badgeBg} onChange={(e) => setBadgeBg(e.target.value)} className="upcart-sticky-color-input" />
+                      <span className="upcart-sticky-color-hex">{badgeBg.toUpperCase()}</span>
+                    </div>
+                  </label>
+                  <label className="upcart-carts-field">
+                    <span>Quantity Text Color</span>
+                    <div className="upcart-sticky-color-box">
+                      <input type="color" name="stickyCartBadgeTextColor" value={badgeText} onChange={(e) => setBadgeText(e.target.value)} className="upcart-sticky-color-input" />
+                      <span className="upcart-sticky-color-hex">{badgeText.toUpperCase()}</span>
+                    </div>
+                  </label>
                 </div>
 
-                <div className="icart-grid-2">
-                  <label className="icart-field">
-                    Sticky Cart Position
-                    <select name="stickyCartPosition" value={position} onChange={(e) => setPosition(e.target.value as StickyPosition)} className="icart-select">
+                <div className="upcart-admin-grid-2">
+                  <label className="upcart-carts-field">
+                    <span>Sticky Cart Position</span>
+                    <select name="stickyCartPosition" value={position} onChange={(e) => setPosition(e.target.value as StickyPosition)} className="upcart-carts-select upcart-carts-select--full">
                       <option value="bottom-right">Bottom Right</option>
                       <option value="bottom-left">Bottom Left</option>
                       <option value="middle-right">Middle Right</option>
@@ -220,63 +241,68 @@ export default function StickyCartPage() {
                       <option value="top-left">Top Left</option>
                     </select>
                   </label>
-                  <label className="icart-field">
-                    Device Settings
-                    <select name="stickyCartDevice" value={device} onChange={(e) => setDevice(e.target.value as StickyDevice)} className="icart-select">
+                  <label className="upcart-carts-field">
+                    <span>Device Settings</span>
+                    <select name="stickyCartDevice" value={device} onChange={(e) => setDevice(e.target.value as StickyDevice)} className="upcart-carts-select upcart-carts-select--full">
                       <option value="all">Show on all devices</option>
                       <option value="desktop">Desktop only</option>
                       <option value="mobile">Mobile only</option>
                     </select>
                   </label>
                 </div>
-              </div>
+              </section>
 
-              <div className="cfg-card">
-                <h3 className="cfg-card-title">Custom CSS</h3>
-                <textarea name="stickyCustomCss" rows={4} defaultValue={stickyCustomCss} placeholder=".icart-sticky-bubble { box-shadow: ... }" className="icart-textarea" />
-              </div>
+              <section className="upcart-admin-card">
+                <h2 className="upcart-carts-section-title">Custom CSS</h2>
+                <textarea
+                  name="stickyCustomCss"
+                  rows={4}
+                  defaultValue={stickyCustomCss}
+                  placeholder=".icart-sticky-bubble { box-shadow: ... }"
+                  className="upcart-admin-textarea"
+                />
+              </section>
             </div>
 
-            <div className="cfg-card" style={{ minHeight: "340px", position: "relative", background: "#f9fafb" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingBottom: "10px", borderBottom: "1px solid #e5e7eb" }}>
-                <div style={{ display: "flex", gap: "6px" }}>
-                  <span style={{ width: "10px", height: "10px", borderRadius: "999px", background: "#e5e7eb" }} />
-                  <span style={{ width: "10px", height: "10px", borderRadius: "999px", background: "#e5e7eb" }} />
-                  <span style={{ width: "10px", height: "10px", borderRadius: "999px", background: "#e5e7eb" }} />
+            <aside className="upcart-sticky-preview">
+              <div className="upcart-sticky-preview-bar">
+                <div className="upcart-sticky-preview-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
                 </div>
-                <span style={{ fontSize: "11.5px", color: "#6b7280", fontWeight: 600 }}>Theme Header Cart Icon 🛍 (1)</span>
+                <div className="upcart-sticky-preview-label">
+                  <span>Theme Header Cart</span>
+                  <span className="upcart-carts-pill upcart-carts-pill--draft">1 item</span>
+                </div>
               </div>
 
               {enabled ? (
                 <div
+                  className="upcart-sticky-preview-bubble"
                   style={{
-                    position: "absolute",
                     ...previewPosStyle,
-                    width: "56px",
-                    height: "56px",
-                    borderRadius: "999px",
                     background: bgColor,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    boxShadow: "0 8px 20px rgba(0,0,0,.22)",
                   }}
                 >
                   {renderIcon(iconStyle, iconColor)}
-                  <span style={{ position: "absolute", top: "-4px", right: "-4px", width: "20px", height: "20px", borderRadius: "999px", background: badgeBg, color: badgeText, border: "2px solid #fff", fontSize: "11px", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <span
+                    className="upcart-sticky-preview-badge"
+                    style={{ background: badgeBg, color: badgeText }}
+                  >
                     1
                   </span>
                 </div>
               ) : (
-                <div style={{ margin: "auto", textAlign: "center", color: "#6b7280", fontSize: "13px" }}>
-                  Floating Sticky Cart icon is hidden. Customers use your theme&apos;s header cart icon.
+                <div className="upcart-sticky-preview-empty">
+                  Floating Sticky Cart icon is hidden. Customers open Cartzen from your theme&apos;s header cart icon.
                 </div>
               )}
-            </div>
+            </aside>
           </div>
         </Form>
-      </div>
-    </s-page>
+      </main>
+    </div>
   );
 }
 

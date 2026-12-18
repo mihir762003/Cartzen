@@ -6,6 +6,7 @@ import type {
 } from "react-router";
 import {
   Form,
+  Link,
   redirect,
   useActionData,
   useLoaderData,
@@ -13,7 +14,6 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
-import { CartzenLogo } from "../components/shared/CartzenLogo";
 import { formatMoneyCents } from "../modules/icart/shared";
 import {
   ensureUnifiedDiscountSynced,
@@ -151,8 +151,8 @@ export default function ICartDashboard() {
       : "0.00%";
 
   return (
-    <s-page heading="Cartzen Cart Drawer">
-      <div className="cfg-stack">
+    <div className="upcart-home-shell">
+      <main className="upcart-home-main">
         {actionData && "message" in actionData && actionData.message ? (
           <s-banner tone={actionData.warning ? "warning" : "success"} heading={actionData.message} />
         ) : null}
@@ -163,163 +163,265 @@ export default function ICartDashboard() {
           <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
         ) : null}
 
-        {/* TOP HEADER */}
-        <div className="cfg-page-topbar">
-          <div className="cfg-inline-actions" style={{ gap: "10px" }}>
-            <CartzenLogo size={34} />
-            <h2 className="cfg-page-title" style={{ fontSize: "20px" }}>Welcome to Cartzen</h2>
-            <span className={`cfg-pill ${hasActive ? "cfg-pill-success" : "cfg-pill-muted"}`}>
-              {hasActive ? "App embed active" : "Setup needed"}
-            </span>
-          </div>
-          <div className="cfg-inline-actions">
-            <s-button href="/app/settings" variant="secondary">Plan &amp; billing</s-button>
-            <select
-              className="icart-select"
-              style={{ width: "auto" }}
-              value={range}
-              onChange={(e) => setRange(e.target.value)}
-            >
-              <option value="Last 30 days">Last 30 days</option>
-              <option value="Last 7 days">Last 7 days</option>
-            </select>
-            <s-button href="/app/carts" variant="primary">Manage all carts</s-button>
-          </div>
-        </div>
-
-        {/* LIVE CARTS + 3 SPARK KPI CARDS (Screenshot 1) */}
-        <div className="upcart-section-head">
-          <span className="upcart-dot-live" />
-          <strong>Live carts</strong>
-        </div>
-
-        <div className="upcart-kpi-row">
-          <div className="cfg-card upcart-spark-card">
-            <div>
-              <div className="cfg-card-desc" style={{ margin: 0 }}>Add-ons revenue</div>
-              <div style={{ fontSize: "18px", fontWeight: 700, marginTop: "4px" }}>
-                {formatMoneyCents(0, currencyCode)}
-              </div>
+        <header className="upcart-home-header">
+          <div className="upcart-home-title-block">
+            <div className="upcart-home-title-row">
+              <h1 className="upcart-home-h1">Welcome to Cartzen</h1>
+              <span className={`upcart-carts-pill ${hasActive ? "upcart-carts-pill--active" : "upcart-carts-pill--draft"}`}>
+                <span className="upcart-carts-pill-dot" aria-hidden="true" />
+                {hasActive ? "App embed active" : "Setup needed"}
+              </span>
             </div>
-            <div className="upcart-spark-bar" />
+            <p className="upcart-home-subtitle">
+              Monitor live cart performance and complete your storefront setup.
+            </p>
           </div>
-          <div className="cfg-card upcart-spark-card">
-            <div>
-              <div className="cfg-card-desc" style={{ margin: 0 }}>Upsell revenue</div>
-              <div style={{ fontSize: "18px", fontWeight: 700, marginTop: "4px" }}>
-                {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
-              </div>
-            </div>
-            <div className="upcart-spark-bar" />
-          </div>
-          <div className="cfg-card upcart-spark-card">
-            <div>
-              <div className="cfg-card-desc" style={{ margin: 0 }}>Rewards unlocked</div>
-              <div style={{ fontSize: "18px", fontWeight: 700, marginTop: "4px" }}>
-                {summary.rewardUnlocks}
-              </div>
-            </div>
-            <div className="upcart-spark-bar" />
-          </div>
-        </div>
 
-        <div className="cfg-card" style={{ padding: 0, overflow: "hidden" }}>
+          <div className="upcart-home-actions">
+            <Link to="/app/settings" className="upcart-carts-btn-outline upcart-home-billing-btn">
+              Plan &amp; billing
+            </Link>
+            <div className="upcart-carts-select-wrap upcart-home-range-select">
+              <select
+                aria-label="Reporting window"
+                className="upcart-carts-select"
+                value={range}
+                onChange={(e) => setRange(e.target.value)}
+              >
+                <option value="Last 30 days">Last 30 days</option>
+                <option value="Last 7 days">Last 7 days</option>
+              </select>
+              <svg className="upcart-carts-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </div>
+            <Link to="/app/carts" className="upcart-carts-btn-primary upcart-home-manage-btn">
+              <span className="upcart-home-label-desktop">Manage all carts</span>
+              <span className="upcart-home-label-mobile">Manage carts</span>
+            </Link>
+          </div>
+        </header>
+
+        <section className="upcart-carts-section">
+          <div className="upcart-carts-section-head">
+            <span className="upcart-carts-dot-active" aria-hidden="true" />
+            <h2 className="upcart-carts-section-title">Live carts</h2>
+          </div>
+
+          <div className="upcart-home-kpi-grid">
+            <div className="upcart-home-kpi-card">
+              <div className="upcart-home-kpi-text">
+                <div className="upcart-home-kpi-label">
+                  <span className="upcart-home-label-desktop">Add-ons revenue</span>
+                  <span className="upcart-home-label-mobile">Add-ons</span>
+                </div>
+                <div className="upcart-home-kpi-val">{formatMoneyCents(0, currencyCode)}</div>
+              </div>
+              <span className="upcart-home-sparkline" aria-hidden="true" />
+            </div>
+
+            <div className="upcart-home-kpi-card">
+              <div className="upcart-home-kpi-text">
+                <div className="upcart-home-kpi-label">
+                  <span className="upcart-home-label-desktop">Upsell revenue</span>
+                  <span className="upcart-home-label-mobile">Upsell</span>
+                </div>
+                <div className="upcart-home-kpi-val">
+                  {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
+                </div>
+              </div>
+              <span className="upcart-home-sparkline" aria-hidden="true" />
+            </div>
+
+            <div className="upcart-home-kpi-card">
+              <div className="upcart-home-kpi-text">
+                <div className="upcart-home-kpi-label">
+                  <span className="upcart-home-label-desktop">Rewards unlocked</span>
+                  <span className="upcart-home-label-mobile">Rewards</span>
+                </div>
+                <div className="upcart-home-kpi-val">{summary.rewardUnlocks}</div>
+              </div>
+              <span className="upcart-home-sparkline" aria-hidden="true" />
+            </div>
+          </div>
+
           {liveCarts.length === 0 ? (
-            <div style={{ padding: "18px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
+            <div className="upcart-carts-empty-card">
               <div>
-                <strong>No live cart published yet</strong>
-                <p className="cfg-card-desc">Publish a Slide Cart Drawer so customers see your Cartzen experience.</p>
+                <div className="upcart-home-empty-title">No live cart published yet</div>
+                <div className="upcart-home-empty-desc">
+                  Publish a Slide Cart Drawer so customers see your Cartzen experience.
+                </div>
               </div>
               <Form method="post">
                 <input type="hidden" name="intent" value="quick-create" />
                 <input type="hidden" name="cartMode" value="SLIDE_DRAWER" />
-                <s-button type="submit" variant="primary" disabled={isBusy}>+ Create Live Slide Cart</s-button>
+                <button type="submit" className="upcart-carts-btn-primary" disabled={isBusy}>
+                  + Create Live Slide Cart
+                </button>
               </Form>
             </div>
           ) : (
-            <s-table>
-              <s-table-header-row>
-                <s-table-header>Cart name</s-table-header>
-                <s-table-header>Status</s-table-header>
-                <s-table-header>Impressions</s-table-header>
-                <s-table-header>Cart conversion rate (%)</s-table-header>
-                <s-table-header>Added revenue ({currencyCode})</s-table-header>
-                <s-table-header>Actions</s-table-header>
-              </s-table-header-row>
-              <s-table-body>
-                {liveCarts.map((c) => (
-                  <s-table-row key={c.id}>
-                    <s-table-cell>
-                      <strong>{c.name}</strong>
-                      <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                        Last edited: {new Date(c.updatedAt).toLocaleDateString()}
-                      </div>
-                    </s-table-cell>
-                    <s-table-cell><span className="cfg-pill cfg-pill-success">Live</span></s-table-cell>
-                    <s-table-cell>{summary.cartOpens}</s-table-cell>
-                    <s-table-cell>{cvr}</s-table-cell>
-                    <s-table-cell>{formatMoneyCents(summary.upsellRevenueCents, currencyCode)}</s-table-cell>
-                    <s-table-cell>
-                      <div className="cfg-inline-actions">
-                        <s-button href={`/app/carts/${c.id}`} variant="secondary">Edit cart</s-button>
-                        <s-button href={`/app/carts/${c.id}`} variant="secondary">Preview</s-button>
-                      </div>
-                    </s-table-cell>
-                  </s-table-row>
-                ))}
-              </s-table-body>
-            </s-table>
-          )}
-        </div>
-
-        {/* SETUP GUIDE (Screenshot 1) */}
-        <div className="cfg-card">
-          <div className="cfg-card-header">
-            <div className="cfg-inline-actions">
-              <strong style={{ fontSize: "14px" }}>Setup guide</strong>
-              <span className="cfg-card-desc" style={{ margin: 0 }}>{completedCount} of 5 tasks complete</span>
-            </div>
-            <div className="cfg-inline-actions">
-              <div style={{ width: "120px", height: "6px", borderRadius: "999px", background: "#e5e7eb", overflow: "hidden" }}>
-                <div style={{ width: `${Math.round((completedCount / 5) * 100)}%`, height: "100%", background: "#008060" }} />
+            <>
+              <div className="upcart-carts-table-card">
+                <table className="upcart-carts-table">
+                  <thead>
+                    <tr>
+                      <th>Cart name</th>
+                      <th>Status</th>
+                      <th className="upcart-carts-th-right">Impressions</th>
+                      <th className="upcart-carts-th-right">Cart conversion rate (%)</th>
+                      <th className="upcart-carts-th-right">Added revenue ({currencyCode})</th>
+                      <th className="upcart-carts-th-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {liveCarts.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <Link to={`/app/carts/${c.id}`} className="upcart-carts-row-title">
+                            {c.name}
+                          </Link>
+                          <div className="upcart-carts-row-sub">
+                            Last edited:{" "}
+                            {new Date(c.updatedAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}
+                          </div>
+                        </td>
+                        <td>
+                          <span className="upcart-carts-pill upcart-carts-pill--active">
+                            <span className="upcart-carts-pill-dot" aria-hidden="true" />
+                            Live
+                          </span>
+                        </td>
+                        <td className="upcart-carts-td-num">{summary.cartOpens}</td>
+                        <td className="upcart-carts-td-num">{cvr}</td>
+                        <td className="upcart-carts-td-num">
+                          {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
+                        </td>
+                        <td>
+                          <div className="upcart-carts-row-actions">
+                            <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline">
+                              Edit cart
+                            </Link>
+                            <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline">
+                              Preview
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <button type="button" className="icart-icon-btn" onClick={() => setGuideOpen((v) => !v)}>
-                {guideOpen ? "▲" : "▼"}
+
+              <div className="upcart-carts-mobile-list">
+                {liveCarts.map((c) => (
+                  <div key={c.id} className="upcart-carts-mobile-card">
+                    <div className="upcart-carts-mobile-card-head">
+                      <div className="upcart-carts-mobile-card-title-wrap">
+                        <Link to={`/app/carts/${c.id}`} className="upcart-carts-row-title">
+                          {c.name}
+                        </Link>
+                        <div className="upcart-carts-row-sub">
+                          Last edited:{" "}
+                          {new Date(c.updatedAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}
+                        </div>
+                      </div>
+                      <span className="upcart-carts-pill upcart-carts-pill--active">
+                        <span className="upcart-carts-pill-dot" aria-hidden="true" />
+                        Live
+                      </span>
+                    </div>
+
+                    <div className="upcart-carts-mobile-metrics">
+                      <div>
+                        <div className="upcart-carts-metric-label">Impressions</div>
+                        <div className="upcart-carts-metric-value">{summary.cartOpens}</div>
+                      </div>
+                      <div>
+                        <div className="upcart-carts-metric-label">Conv. rate</div>
+                        <div className="upcart-carts-metric-value">{cvr}</div>
+                      </div>
+                      <div className="upcart-carts-metric-col-right">
+                        <div className="upcart-carts-metric-label">Revenue</div>
+                        <div className="upcart-carts-metric-value">
+                          {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="upcart-home-mobile-actions">
+                      <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline upcart-home-mobile-action-btn">
+                        Edit cart
+                      </Link>
+                      <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline upcart-home-mobile-action-btn">
+                        Preview
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="upcart-home-guide-card">
+          <div className={`upcart-home-guide-head ${guideOpen ? "is-open" : ""}`}>
+            <div className="upcart-home-guide-title-group">
+              <h2 className="upcart-carts-section-title">Setup guide</h2>
+              <span className="upcart-home-guide-count">{completedCount} of 5 tasks complete</span>
+            </div>
+
+            <div className="upcart-home-guide-progress-wrap">
+              <div className="upcart-home-progress-track" aria-hidden="true">
+                <div
+                  className="upcart-home-progress-fill"
+                  style={{ width: `${Math.round((completedCount / 5) * 100)}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                className="upcart-home-guide-toggle"
+                aria-label={guideOpen ? "Collapse setup guide" : "Expand setup guide"}
+                aria-expanded={guideOpen}
+                onClick={() => setGuideOpen((v) => !v)}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {guideOpen ? <path d="m18 15-6-6-6 6" /> : <path d="m6 9 6 6 6-6" />}
+                </svg>
               </button>
             </div>
           </div>
 
           {guideOpen ? (
-            <div style={{ display: "flex", flexDirection: "column" }}>
-              {setupTasks.map((task, idx) => (
-                <div
-                  key={task.title}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "14px",
-                    padding: "12px 4px",
-                    borderTop: idx > 0 ? "1px solid #f1f2f4" : "none",
-                  }}
-                >
-                  <div>
-                    <div className="cfg-inline-actions">
-                      <strong style={{ fontSize: "13px" }}>{task.title}</strong>
-                      <span className={`cfg-pill ${task.done ? "cfg-pill-success" : "cfg-pill-pro"}`}>
+            <div className="upcart-home-guide-list">
+              {setupTasks.map((task) => (
+                <div key={task.title} className="upcart-home-task-row">
+                  <div className="upcart-home-task-main">
+                    <div className="upcart-home-task-head">
+                      <Link to={task.href} className="upcart-home-task-title">
+                        {task.title}
+                      </Link>
+                      <span
+                        className={`upcart-home-task-badge ${
+                          task.done ? "upcart-home-task-badge--done" : "upcart-home-task-badge--todo"
+                        }`}
+                      >
                         {task.badge}
                       </span>
                     </div>
-                    <p className="cfg-card-desc">{task.desc}</p>
+                    <p className="upcart-home-task-desc">{task.desc}</p>
                   </div>
-                  <s-button href={task.href} variant="secondary">{task.cta}</s-button>
+                  <Link to={task.href} className="upcart-carts-btn-outline upcart-home-task-cta">
+                    {task.cta}
+                  </Link>
                 </div>
               ))}
             </div>
           ) : null}
-        </div>
-      </div>
-    </s-page>
+        </section>
+      </main>
+    </div>
   );
 }
 

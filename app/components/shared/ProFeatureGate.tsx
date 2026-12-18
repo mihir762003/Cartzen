@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+
 interface ProFeatureGateProps {
   title: string;
   description: string;
@@ -10,18 +12,22 @@ export function ProFeatureGate({
   requiredPlan = "Pro",
 }: ProFeatureGateProps) {
   return (
-    <div className="cfg-pro-lock">
-      <div className="cfg-inline-actions">
-        <span className="cfg-pill cfg-pill-pro">
+    <div className="upcart-pro-gate">
+      <div>
+        <span className="upcart-carts-pill upcart-carts-pill--active">
           {requiredPlan.toUpperCase()} FEATURE
         </span>
       </div>
-      <h3 className="cfg-card-title">{title}</h3>
-      <p className="cfg-card-desc">{description}</p>
+      <h3 className="upcart-carts-section-title">{title}</h3>
+      <p className="upcart-admin-sub">{description}</p>
       <div>
-        <s-button href="/app/settings" variant="primary">
+        <Link
+          to="/app/settings"
+          className="upcart-carts-btn-primary"
+          style={{ textDecoration: "none" }}
+        >
           Upgrade to {requiredPlan}
-        </s-button>
+        </Link>
       </div>
     </div>
   );
