@@ -29,7 +29,7 @@
   const rawFetch = () => window.__icartOrigFetch || window.fetch;
   const closeThemeDrawers = () => window.__icartG?.closeAll();
   const patchNativeDialog = () => window.__icartG?.patch();
-  const syncThemeCount = (cart) => window.__icartG?.syncCount?.(cart, S.boot, rawFetch());
+  const syncThemeCount = (cart) => (window.__icartSyncCount || window.__icartG?.syncCount || H()?.syncCount)?.(cart, S.boot, rawFetch());
   const api = (url, body) =>
     rawFetch()(url + ".js", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -468,6 +468,7 @@
         }
         const ov = overlayTmpl(S.boot?.config);
         if (ov) H()?.renderBubble(ov, S.cart, false);
+        if (S.cart) syncThemeCount(S.cart);
         return;
       }
       if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); S.open = true; closeThemeDrawers(); renderAll(); void refresh(true); return; }

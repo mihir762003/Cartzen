@@ -513,9 +513,10 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     const path = await import("node:path");
     const vm = await import("node:vm");
     const guardCode = fs.readFileSync(
-      path.resolve(process.cwd(), "app/modules/icart/storefront-guard.js"),
+      path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-guard.js"),
       "utf8",
     );
+    expect(Buffer.byteLength(guardCode, "utf8")).toBeLessThan(10000);
     const sharedCode = fs.readFileSync(
       path.resolve(process.cwd(), "app/modules/icart/storefront-shared.js"),
       "utf8",
@@ -703,10 +704,15 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const vm = await import("node:vm");
-    const guardCode = fs.readFileSync(
-      path.resolve(process.cwd(), "app/modules/icart/storefront-guard.js"),
+    const sharedCode = fs.readFileSync(
+      path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"),
       "utf8",
     );
+    const guardCode = fs.readFileSync(
+      path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-guard.js"),
+      "utf8",
+    );
+    expect(Buffer.byteLength(guardCode, "utf8")).toBeLessThan(10000);
 
     const makeClassList = (initial: string[] = []) => {
       const set = new Set<string>(initial);
@@ -808,9 +814,11 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
       CustomEvent: class { constructor(public type: string, public detail?: unknown) {} },
       DOMParser: class {},
       Element: class {},
+      Intl,
     };
     sandbox.window = sandbox;
     vm.runInNewContext(guardCode, sandbox);
+    vm.runInNewContext(sharedCode, sandbox);
 
     const G = (sandbox.window as Record<string, unknown>).__icartG as {
       syncCount: (cart: { item_count: number }, boot: unknown) => void;
@@ -843,6 +851,10 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const vm = await import("node:vm");
+    const sharedCode = fs.readFileSync(
+      path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-shared.js"),
+      "utf8",
+    );
     const guardCode = fs.readFileSync(
       path.resolve(process.cwd(), "extensions/configurator-theme/assets/icart-guard.js"),
       "utf8",
@@ -1037,10 +1049,12 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
       CustomEvent: class { constructor(public type: string, public detail?: unknown) {} },
       DOMParser: MockDOMParser,
       Element: class {},
+      Intl,
       getComputedStyle: () => ({ position: "static" }),
     };
     sandbox.window = sandbox;
     vm.runInNewContext(guardCode, sandbox);
+    vm.runInNewContext(sharedCode, sandbox);
 
     const G = (sandbox.window as Record<string, unknown>).__icartG as {
       syncCount: (cart: { item_count: number }, boot: unknown, doFetch?: typeof mockFetch) => void;
@@ -1147,6 +1161,33 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(whCnt.textContent).toBe("5");
     expect(archDot.classList.contains("cart-link__bubble--visible")).toBe(true);
     expect(archDot.textContent).toBe("");
+
+    // Case 8: Removing items 5 -> 1 updates Horizon cart-icon/cart-bubble, custom cart-drawer-component trigger, and sibling badges
+    const hz2Wrap = makeEl("cart-drawer-component");
+    const hz2Btn = makeEl("button", { class: "header-actions__cart-icon" });
+    const hz2Icon = makeEl("cart-icon");
+    const hz2Bub = makeEl("span", { class: "cart-bubble", ref: "cartBubble" });
+    const hz2Cnt = makeEl("span", { class: "cart-bubble__text-count", ref: "cartBubbleCount" }, "5");
+    hz2Bub.appendChild(hz2Cnt);
+    hz2Icon.appendChild(hz2Bub);
+    hz2Btn.appendChild(hz2Icon);
+    hz2Wrap.appendChild(hz2Btn);
+    hHdr.appendChild(hz2Wrap);
+
+    const sibWrap = makeEl("div", { class: "header-cart-wrap" });
+    const sibLink = makeEl("a", { href: "/cart" });
+    sibLink.appendChild(makeEl("svg"));
+    const sibBadge = makeEl("span", { class: "custom-dot" }, "5");
+    sibWrap.appendChild(sibLink);
+    sibWrap.appendChild(sibBadge);
+    hHdr.appendChild(sibWrap);
+
+    G.syncCount({ item_count: 1 }, { cartUrl: "/cart" }, mockFetch);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(hz2Cnt.textContent).toBe("1");
+    expect(turboCnt.textContent).toBe("1");
+    expect(whCnt.textContent).toBe("1");
+    expect(sibBadge.textContent).toBe("1");
   });
 
   it("enforces at most one active cart configuration in shopScope across modes", async () => {
