@@ -5,7 +5,7 @@
   }
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: false, terms: false, addonErr: "", sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: true, lastUserIntentAt: 0, unloading: false, perfObs: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: null, terms: false, addonErr: "", sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: null, lastUserIntentAt: 0, unloading: false, perfObs: false };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
@@ -195,7 +195,7 @@
     if (!S.boot?.config || S.boot.showUpsells === false) return;
     const tmpl = overlayTmpl(S.boot.config) || S.boot.config?.fullCart;
     const upW = tmpl?.widgets?.find((w) => w.widgetType === "PRODUCT_UPSELL" && w.enabled !== false);
-    if (!upW) return;
+    if (!upW || upW.config?.sourceMode === "manual") return;
     const pids = cartRecSourcePids(cart);
     if (!pids.length) return;
     const rootRaw = window.Shopify?.routes?.root || "/";
@@ -337,7 +337,9 @@
     const buildCtx = (tmpl) => {
       const cart = S.cart || { items: [], item_count: 0, total_price: 0 };
       const pbW = tmpl?.widgets?.find((w) => w.widgetType === "PROGRESS_BAR" && w.enabled !== false);
-      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, addonErr: S.addonErr, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen, recs: getRecProducts(cart), showUpsells: S.boot?.showUpsells !== false };
+      const upW = tmpl?.widgets?.find((w) => w.widgetType === "PRODUCT_UPSELL" && w.enabled !== false);
+      const recs = upW?.config?.sourceMode === "manual" ? null : getRecProducts(cart);
+      return { cart, cartLoading: !S.cart && S.busy > 0, pbEv: pbW ? h.evalProgress(S.boot, cart, pbW.config || {}) : null, fx: h.fxRate(S.boot, cart), code: S.code, discOpen: S.discOpen, terms: S.terms, addonErr: S.addonErr, sel: S.sel, cmp: S.cmp, money: (c) => money(c, cart), timerStr: h.timerFmt, trig: S.boot?.config?.triggeredDiscounts || [], upIdx: S.upIdx, upOpen: S.upOpen, recs, showUpsells: S.boot?.showUpsells !== false };
     };
     const root = ensureMount(Boolean(ov));
     if (root && ov) {
@@ -385,7 +387,13 @@
         root.hidden = true;
         root.style.display = "none";
       }
-      if (S.open) window.__icartParty?.(ctx.pbEv, drw);
+      if (S.open && !ctx.cartLoading && S.cart) {
+        if (!wasOpen) {
+          window.setTimeout(() => { if (S.open) window.__icartParty?.(ctx.pbEv, drw); }, 320);
+        } else {
+          window.__icartParty?.(ctx.pbEv, drw);
+        }
+      }
     }
     if (ov) h.renderBubble(ov, S.cart, S.open);
     syncThemeCount(S.cart);
@@ -411,6 +419,13 @@
 
   const CART_TRIGGERS =
     'a[href="/cart"],a[href$="/cart/"],a[href*="/cart?"],a[href*="/cart#"],a[href$="/cart"],#cart-icon-bubble,.header__icon--cart,.header-actions__cart-icon,[data-cart-drawer-trigger],[data-cart-trigger],[data-open-cart],[data-cart-toggle],[data-drawer-trigger*="cart" i],[data-open-drawer*="cart" i],[data-action="open-cart"],[data-action="open-mini-cart"],[data-testid*="cart" i],[aria-controls*="CartDrawer" i],[aria-controls*="cart-drawer" i],[aria-controls*="mini-cart" i],[aria-controls*="cart" i],.js-drawer-open-cart,.cart-drawer-trigger,.cart-drawer-open,.header__cart-toggle,.site-nav__link--cart,.site-header__cart,.cart-link,[class*="cart-toggle" i],[class*="cart-drawer-trigger" i],cart-drawer-component button,cart-drawer-component summary,cart-drawer-component [role="button"],cart-icon button,cart-icon a,header button[aria-label*="cart" i]:not([name="add"]),header a[aria-label*="cart" i],[role="button"][aria-label*="cart" i]:not([name="add"])';
+
+  const upDefOpen = () =>
+    (overlayTmpl(S.boot?.config) || S.boot?.config?.fullCart)?.widgets?.find((w) => w.widgetType === "PRODUCT_UPSELL" && w.enabled !== false)?.config?.defaultOpen !== false;
+  const discDefOpen = () =>
+    Boolean((overlayTmpl(S.boot?.config) || S.boot?.config?.fullCart)?.widgets?.find((w) => w.widgetType === "DISCOUNT_BOX" && w.enabled !== false)?.config?.defaultOpen);
+  const isUpOpen = () => (S.upOpen === null ? upDefOpen() : Boolean(S.upOpen));
+  const isDiscOpen = () => (S.discOpen === null ? discDefOpen() : Boolean(S.discOpen));
 
   const moveSlider = (next) => {
     for (const vp of document.querySelectorAll("[data-icart-slider]")) {
@@ -457,13 +472,26 @@
       }
       if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); S.open = true; closeThemeDrawers(); renderAll(); void refresh(true); return; }
       const acc = t.closest("[data-icart-up-toggle]");
-      if (acc) { ev.preventDefault(); S.upOpen = !S.upOpen; S.upTicks = 0; const box = acc.closest(".ic-up"); if (box) { box.classList.toggle("is-open", S.upOpen); acc.setAttribute("aria-expanded", String(S.upOpen)); } return; }
+      if (acc) { ev.preventDefault(); S.upOpen = !isUpOpen(); S.upTicks = 0; const box = acc.closest(".ic-up"); if (box) { box.classList.toggle("is-open", S.upOpen); acc.setAttribute("aria-expanded", String(S.upOpen)); } return; }
       const dAcc = t.closest("[data-icart-disc-toggle]");
-      if (dAcc) { ev.preventDefault(); S.discOpen = !S.discOpen; const dBox = dAcc.closest(".icart-w-discount"); if (dBox) { dBox.classList.toggle("is-open", S.discOpen); dAcc.setAttribute("aria-expanded", String(S.discOpen)); if (S.discOpen) dBox.querySelector("[data-icart-discount-input]")?.focus(); } return; }
+      if (dAcc) { ev.preventDefault(); S.discOpen = !isDiscOpen(); const dBox = dAcc.closest(".icart-w-discount"); if (dBox) { dBox.classList.toggle("is-open", S.discOpen); dAcc.setAttribute("aria-expanded", String(S.discOpen)); if (S.discOpen) dBox.querySelector("[data-icart-discount-input]")?.focus(); } return; }
       const dt = t.closest("[data-icart-slide-to]");
       if (dt) { ev.preventDefault(); return moveSlider(Number(dt.getAttribute("data-icart-slide-to") || 0)); }
       const sdir = t.closest("[data-icart-slide-dir]");
-      if (sdir) { ev.preventDefault(); return moveSlider(S.upIdx + Number(sdir.getAttribute("data-icart-slide-dir") || 0)); }
+      if (sdir) {
+        ev.preventDefault();
+        if (!isUpOpen()) {
+          S.upOpen = true;
+          S.upTicks = 0;
+          const box = sdir.closest(".ic-up");
+          if (box) {
+            box.classList.add("is-open");
+            box.querySelector("[data-icart-up-toggle]")?.setAttribute("aria-expanded", "true");
+          }
+          return;
+        }
+        return moveSlider(S.upIdx + Number(sdir.getAttribute("data-icart-slide-dir") || 0));
+      }
       const q = t.closest("[data-icart-qty]");
       if (q) {
         ev.preventDefault();
@@ -760,7 +788,7 @@
           if (H().timerPct) bar.style.width = `${H().timerPct(bar.getAttribute("data-icart-timer-bar"))}%`;
         }
         const vp = document.querySelector("[data-icart-slider]");
-        if (vp && S.open && S.upOpen) {
+        if (vp && S.open && isUpOpen()) {
           const autoSec = Number(vp.getAttribute("data-icart-auto") || 0), cnt = Number(vp.getAttribute("data-icart-slider") || 0);
           const paused = vp.matches(":hover") || vp.querySelector("select:focus");
           if (autoSec > 0 && cnt > 1 && !paused) {

@@ -162,6 +162,8 @@ export interface CartItemsWidgetConfig {
   emptyCartCtaUrl?: string;
   emptyCartCtaBgColor?: string;
   emptyCartCtaTextColor?: string;
+  emptyCartCtaBorderColor?: string;
+  emptyCartCtaRadiusPx?: number;
   emptyCartIcon?: EmptyCartIconType;
   emptyCartCustomIconUrl?: string;
   emptyCartIconColor?: string;
@@ -176,6 +178,8 @@ export interface CartItemsWidgetConfig {
 
 export interface ProductUpsellWidgetConfig {
   heading: string;
+  sourceMode?: "related" | "manual";
+  showInEmptyCart?: boolean;
   layout: "carousel" | "list" | "grid";
   autoplaySlider?: boolean;
   autoplayIntervalSec?: number;
@@ -190,6 +194,7 @@ export interface ProductUpsellWidgetConfig {
   shopNowUrl?: string;
   recsHeading?: string;
   recsMaxItems?: number;
+  defaultOpen?: boolean;
 }
 
 export interface CheckoutAddonsWidgetConfig {
@@ -219,6 +224,7 @@ export interface CheckoutAddonsWidgetConfig {
 export interface DiscountBoxWidgetConfig {
   placeholder: string;
   applyButtonText: string;
+  defaultOpen?: boolean;
 }
 
 export interface CountdownTimerWidgetConfig {
@@ -236,6 +242,9 @@ export interface TrustBadgesWidgetConfig {
   showTrustBar?: boolean;
   showPaymentIcons: boolean;
   paymentGateways?: string[];
+  autoplayPaymentSlider?: boolean;
+  paymentMarqueeMode?: "auto" | "marquee" | "grid";
+  paymentMarqueeSpeedSec?: number;
   presetStyle?: "benefits_bar" | "payment_pills" | "custom";
   badgeImageUrl?: string;
   position?: "top" | "bottom";
@@ -502,6 +511,7 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
         showEmptyCta: true,
         emptyCartCtaAction: "link",
         emptyCartCtaUrl: "/collections",
+        emptyCartCtaRadiusPx: 99,
         emptyCartIcon: "bag",
         showEmptyOrbitalDecor: true,
         showEmptyCartBanner: true,
@@ -512,6 +522,8 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
     case "PRODUCT_UPSELL":
       return {
         heading: "You May Also Like",
+        sourceMode: "related",
+        showInEmptyCart: false,
         layout: "carousel",
         autoplaySlider: true,
         autoplayIntervalSec: 3,

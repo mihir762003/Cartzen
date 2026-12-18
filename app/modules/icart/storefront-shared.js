@@ -306,31 +306,61 @@
     const fresh = ids.some((id) => !seen.includes(id));
     try { window.sessionStorage.setItem("icart_party", JSON.stringify(ids)); } catch (e) { window.__icartErr = e; }
     if (!fresh) return;
-    if (window.getComputedStyle(host).position === "static") host.style.position = "relative";
+    const mountHost = host.parentElement || host;
+    const existing = mountHost.querySelector?.(".ic-party-layer");
+    if (existing) existing.remove();
     const box = document.createElement("div");
+    box.className = "ic-party-layer";
     box.setAttribute("aria-hidden", "true");
-    box.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:30";
-    const cols = ["#008060", "#10b981", "#f59e0b", "#ec4899", "#3b82f6", "#8b5cf6", "#ef4444"];
-    for (let i = 0; i < 42; i++) {
-      const p = document.createElement("span"), L = i % 2 === 0;
-      const w = 6 + (i % 4) * 2, h = i % 3 === 0 ? w : 10 + (i % 5) * 2;
-      const dx1 = (L ? 1 : -1) * (35 + Math.random() * 190), dy1 = -(65 + Math.random() * 115);
-      const dx2 = dx1 + (Math.random() - 0.5) * 110, dy2 = 170 + Math.random() * 220;
-      const r1 = (Math.random() - 0.5) * 420, r2 = r1 + (Math.random() - 0.5) * 540;
-      p.style.cssText = `position:absolute;top:115px;left:${L ? "16%" : "84%"};width:${w}px;height:${h}px;background:${cols[i % cols.length]};border-radius:${i % 3 === 0 ? "999px" : "2px"};opacity:0`;
+    const hostRect = host.getBoundingClientRect?.();
+    if (hostRect && hostRect.width > 40 && hostRect.height > 40) {
+      box.style.cssText = `position:fixed;top:${Math.round(hostRect.top)}px;left:${Math.round(hostRect.left)}px;width:${Math.round(hostRect.width)}px;height:${Math.round(hostRect.height)}px;overflow:hidden;pointer-events:none;z-index:2147483600`;
+    } else {
+      if (window.getComputedStyle?.(mountHost).position === "static") mountHost.style.position = "relative";
+      box.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2147483600";
+    }
+    const pbEl = host.querySelector?.(".ic-pb");
+    const pbRect = pbEl?.getBoundingClientRect?.();
+    const startY = pbRect && hostRect && pbRect.height > 0
+      ? Math.max(60, Math.round(pbRect.top - hostRect.top + pbRect.height * 0.45))
+      : 135;
+    const cols = ["#144227", "#10b981", "#f59e0b", "#ec4899", "#f43f5e", "#8b5cf6", "#3b82f6", "#eab308"];
+    const shapeSvg = (kind, col, sz) => {
+      if (kind === 0) return `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="${col}"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>`;
+      if (kind === 1) return `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="${col}"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`;
+      if (kind === 2) return `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="${col}"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6L12 1z"/></svg>`;
+      if (kind === 3) return `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="3.2" stroke-linecap="round"><path d="M5 19C7 11 15 13 19 5"/></svg>`;
+      return `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="${col}"><path d="M12 2L20 12L12 22L4 12Z"/></svg>`;
+    };
+    const origins = ["20%", "50%", "80%"];
+    for (let i = 0; i < 48; i++) {
+      const p = document.createElement("span");
+      const lane = i % 3;
+      const sz = 10 + (i % 4) * 2.5;
+      const col = cols[i % cols.length];
+      p.innerHTML = shapeSvg(i % 5, col, sz);
+      const dir = lane === 0 ? 1 : lane === 2 ? -1 : (i % 2 === 0 ? 0.6 : -0.6);
+      const dx1 = dir * (25 + Math.random() * 145) + (Math.random() - 0.5) * 45;
+      const dy1 = -(70 + Math.random() * 125);
+      const dx2 = dx1 + (Math.random() - 0.5) * 110;
+      const dy2 = 165 + Math.random() * 220;
+      const r1 = (Math.random() - 0.5) * 420;
+      const r2 = r1 + (Math.random() - 0.5) * 540;
+      p.style.cssText = `position:absolute;top:${startY}px;left:${origins[lane]};width:${sz}px;height:${sz}px;margin-left:-${sz / 2}px;line-height:0;opacity:0`;
       box.appendChild(p);
       p.animate([
-        { transform: "translate3d(0,0,0) rotate(0deg) scale(.5)", opacity: 1, offset: 0 },
-        { transform: `translate3d(${dx1}px,${dy1}px,0) rotate(${r1}deg) scale(1.05)`, opacity: 1, offset: 0.34 },
+        { transform: "translate3d(0,0,0) rotate(0deg) scale(.45)", opacity: 1, offset: 0 },
+        { transform: `translate3d(${dx1}px,${dy1}px,0) rotate(${r1}deg) scale(1.15)`, opacity: 1, offset: 0.3 },
+        { transform: `translate3d(${Math.round((dx1 + dx2) / 2)}px,${Math.round((dy1 + dy2) * 0.42)}px,0) rotate(${Math.round((r1 + r2) * 0.5)}deg) scale(1)`, opacity: 1, offset: 0.68 },
         { transform: `translate3d(${dx2}px,${dy2}px,0) rotate(${r2}deg) scale(.85)`, opacity: 0, offset: 1 },
-      ], { duration: 1550 + Math.random() * 650, delay: (i % 6) * 35, easing: "cubic-bezier(.16,.84,.44,1)", fill: "forwards" });
+      ], { duration: 2100 + Math.random() * 800, delay: (i % 10) * 55, easing: "cubic-bezier(.22,.61,.36,1)", fill: "forwards" });
     }
-    host.appendChild(box);
-    host.querySelector(".ic-pb")?.animate(
+    mountHost.appendChild(box);
+    pbEl?.animate?.(
       [{ transform: "scale(1)" }, { transform: "scale(1.03)" }, { transform: "scale(1)" }],
-      { duration: 480, easing: "ease-out" },
+      { duration: 500, easing: "ease-out" },
     );
-    window.setTimeout(() => box.remove(), 2400);
+    window.setTimeout(() => box.remove(), 3500);
   };
 
   const isAddon = (it, adVid) => Boolean(it?.properties?._icart_addon === "true" || it?.properties?._icart_addon === true || (adVid && String(it.variant_id) === String(adVid)));

@@ -1510,6 +1510,38 @@ body {
   display: block;
 }
 
+.icart-pay-marquee {
+  width: 100%;
+  overflow: hidden;
+}
+
+.icart-pay-track {
+  display: flex;
+  width: max-content;
+  animation: icart-pay-mq var(--icart-mq-dur, 14s) linear infinite;
+}
+
+.icart-pay-marquee:hover .icart-pay-track {
+  animation-play-state: paused;
+}
+
+.icart-pay-grp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+  flex-shrink: 0;
+}
+
+.icart-pay-grp .icart-pay-badge.is-card {
+  width: 76px;
+}
+
+@keyframes icart-pay-mq {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
 .icart-seg-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

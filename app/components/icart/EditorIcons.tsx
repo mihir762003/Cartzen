@@ -1,3 +1,4 @@
+import type { EmptyCartIconType } from "../../modules/icart/shared";
 import type { EditorModuleKey } from "./WidgetInspectorPanel";
 
 const ICON_PATHS: Record<
@@ -68,6 +69,73 @@ export function EditorIcon({
       aria-hidden="true"
     >
       <path d={ICON_PATHS[name]} />
+    </svg>
+  );
+}
+
+/**
+ * Shared empty-cart icon glyph used in both the admin icon picker and Live Cart Preview.
+ */
+export function EmptyCartGlyph({
+  icon,
+  customUrl,
+  size = 20,
+}: {
+  icon: EmptyCartIconType;
+  customUrl?: string | null;
+  size?: number;
+}) {
+  if (icon === "custom") {
+    if (customUrl) {
+      return <img src={customUrl} alt="" style={{ width: `${size}px`, height: `${size}px`, objectFit: "contain", display: "block" }} />;
+    }
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <path d="m21 15-5-5L5 21" />
+      </svg>
+    );
+  }
+  if (icon === "cart") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="9" cy="21" r="1" />
+        <circle cx="20" cy="21" r="1" />
+        <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+      </svg>
+    );
+  }
+  if (icon === "gift") return <EditorIcon name="gift" size={size} />;
+  if (icon === "sparkles") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+      </svg>
+    );
+  }
+  if (icon === "heart") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+      </svg>
+    );
+  }
+  if (icon === "package") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+        <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
+      </svg>
+    );
+  }
+  if (icon === "tag") return <EditorIcon name="tag" size={size} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
+      <path
+        d="M5 20C4.45 20 3.97917 19.8042 3.5875 19.4125C3.19583 19.0208 3 18.55 3 18V7C3 6.45 3.19583 5.97917 3.5875 5.5875C3.97917 5.19583 4.45 5 5 5H6.5C6.5 3.75 6.9375 2.6875 7.8125 1.8125C8.6875 0.9375 9.75 0.5 11 0.5C12.25 0.5 13.3125 0.9375 14.1875 1.8125C15.0625 2.6875 15.5 3.75 15.5 5H17C17.55 5 18.0208 5.19583 18.4125 5.5875C18.8042 5.97917 19 6.45 19 7V18C19 18.55 18.8042 19.0208 18.4125 19.4125C18.0208 19.8042 17.55 20 17 20H5ZM5 18H17V7H15.5V9H13.5V7H8.5V9H6.5V7H5V18ZM8.5 5H13.5C13.5 4.3 13.2583 3.70833 12.775 3.225C12.2917 2.74167 11.7 2.5 11 2.5C10.3 2.5 9.70833 2.74167 9.225 3.225C8.74167 3.70833 8.5 4.3 8.5 5Z"
+        fill="currentColor"
+      />
     </svg>
   );
 }

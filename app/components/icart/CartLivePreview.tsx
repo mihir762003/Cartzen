@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { evaluateProgressBar, filterEligibleUpsells, type SimCartLine } from "../../modules/icart/engine";
 import type { EditorModuleKey } from "./WidgetInspectorPanel";
-import { EditorIcon } from "./EditorIcons";
+import { EditorIcon, EmptyCartGlyph } from "./EditorIcons";
 import { PaymentIconBadge } from "./PaymentIconBadge";
 import {
   cartFontStack,
@@ -125,8 +125,40 @@ export function CartLivePreview({
   const [upsellVariantMap, setUpsellVariantMap] = useState<Record<string, string>>({});
   const [upsellSlide, setUpsellSlide] = useState(0);
   const [sliderPaused, setSliderPaused] = useState(false);
-  const [upsellOpen, setUpsellOpen] = useState(true);
-  const [discOpen, setDiscOpen] = useState(false);
+  const defaultUpsellOpen =
+    ((widgets.find((w) => w.widgetType === "PRODUCT_UPSELL")?.configJson ?? {}) as {
+      defaultOpen?: boolean;
+    }).defaultOpen !== false;
+  const defaultDiscOpen = Boolean(
+    ((widgets.find((w) => w.widgetType === "DISCOUNT_BOX")?.configJson ?? {}) as {
+      defaultOpen?: boolean;
+    }).defaultOpen,
+  );
+  const [upsellAccordion, setUpsellAccordion] = useState<{ def: boolean; open: boolean }>({
+    def: defaultUpsellOpen,
+    open: defaultUpsellOpen,
+  });
+  const upsellOpen =
+    upsellAccordion.def === defaultUpsellOpen ? upsellAccordion.open : defaultUpsellOpen;
+  const setUpsellOpen = (next: boolean | ((v: boolean) => boolean)) => {
+    setUpsellAccordion((prev) => {
+      const cur = prev.def === defaultUpsellOpen ? prev.open : defaultUpsellOpen;
+      return { def: defaultUpsellOpen, open: typeof next === "function" ? next(cur) : next };
+    });
+  };
+
+  const [discAccordion, setDiscAccordion] = useState<{ def: boolean; open: boolean }>({
+    def: defaultDiscOpen,
+    open: defaultDiscOpen,
+  });
+  const discOpen =
+    discAccordion.def === defaultDiscOpen ? discAccordion.open : defaultDiscOpen;
+  const setDiscOpen = (next: boolean | ((v: boolean) => boolean)) => {
+    setDiscAccordion((prev) => {
+      const cur = prev.def === defaultDiscOpen ? prev.open : defaultDiscOpen;
+      return { def: defaultDiscOpen, open: typeof next === "function" ? next(cur) : next };
+    });
+  };
 
   const imageMaps = useMemo(() => {
     const prodImg: Record<string, string> = {};
@@ -151,16 +183,25 @@ export function CartLivePreview({
 
   const upsellWidget = orderedWidgets.find((w) => w.widgetType === "PRODUCT_UPSELL");
   const upsellCfg = (upsellWidget?.configJson ?? {}) as Partial<ProductUpsellWidgetConfig>;
-  const upsellRecMode = activeLines.length === 0;
+  const upsellSourceMode = upsellCfg.sourceMode === "manual" ? "manual" : "related";
+  const upsellShowInEmpty = upsellSourceMode === "manual" && Boolean(upsellCfg.showInEmptyCart);
+  const upsellShowHere = Boolean(upsellWidget && (hasActiveLines || upsellShowInEmpty));
   const upsellEligible = useMemo(() => {
-    if (!upsellWidget || upsellRecMode) return [];
+    if (!upsellWidget || !upsellShowHere) return [];
     const cfg = upsellWidget.configJson as unknown as ProductUpsellWidgetConfig;
+    if (upsellSourceMode === "manual") {
+      const effectiveCfg: ProductUpsellWidgetConfig =
+        !hasActiveLines && upsellShowInEmpty
+          ? { ...cfg, minCartCents: 0, hideIfInCart: false }
+          : cfg;
+      return filterEligibleUpsells(activeLines, !hasActiveLines ? 0 : baseSubtotalCents, effectiveCfg);
+    }
     const effectiveCfg: ProductUpsellWidgetConfig =
       storeProducts.length > 0
         ? { ...cfg, hideIfInCart: cfg.hideIfInCart !== false, products: storeProducts }
         : cfg;
     return filterEligibleUpsells(activeLines, baseSubtotalCents, effectiveCfg);
-  }, [upsellWidget, upsellRecMode, activeLines, baseSubtotalCents, storeProducts]);
+  }, [upsellWidget, upsellShowHere, upsellSourceMode, upsellShowInEmpty, hasActiveLines, activeLines, baseSubtotalCents, storeProducts]);
   const upsellIsSlider = Boolean(
     upsellWidget && (upsellCfg.layout === "carousel" || (upsellCfg.autoplaySlider !== false && upsellCfg.layout !== "grid")),
   );
@@ -270,24 +311,27 @@ export function CartLivePreview({
     const pickedId = upsellVariantMap[prod.shopifyProductId];
     const variant = avail.find((v) => v.id === pickedId) ?? avail[0] ?? prod.variants[0];
     const chosenVariantId = variant?.id ?? prod.shopifyProductId;
+    const newLine: SimCartLine = {
+      productId: prod.shopifyProductId,
+      variantId: chosenVariantId,
+      title: prod.title,
+      variantTitle: variant?.title && variant.title !== "Default Title" ? variant.title : undefined,
+      priceCents: variant?.priceCents ?? prod.priceCents,
+      compareAtPriceCents: variant?.compareAtPriceCents ?? prod.compareAtPriceCents,
+      quantity: 1,
+      imageUrl: variant?.imageUrl ?? prod.imageUrl,
+    };
+    if (!hasActiveLines) {
+      setSimLines([newLine]);
+      setShowEmpty(false);
+      return;
+    }
     setSimLines((prev) => {
       const existing = prev.find((l) => l.variantId === chosenVariantId);
       if (existing) {
         return prev.map((l) => (l.variantId === chosenVariantId ? { ...l, quantity: l.quantity + 1 } : l));
       }
-      return [
-        ...prev,
-        {
-          productId: prod.shopifyProductId,
-          variantId: chosenVariantId,
-          title: prod.title,
-          variantTitle: variant?.title && variant.title !== "Default Title" ? variant.title : undefined,
-          priceCents: variant?.priceCents ?? prod.priceCents,
-          compareAtPriceCents: variant?.compareAtPriceCents ?? prod.compareAtPriceCents,
-          quantity: 1,
-          imageUrl: variant?.imageUrl ?? prod.imageUrl,
-        },
-      ];
+      return [...prev, newLine];
     });
   };
 
@@ -459,24 +503,46 @@ export function CartLivePreview({
             )}
           </div>
         ) : null}
-        {showPay ? (
-          <div style={{ background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, padding: "12px", display: "flex", flexDirection: "column", gap: "10px" }}>
-            <div style={{ textAlign: "center", fontSize: "10.5px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: design.textColor, lineHeight: "14px" }}>
-              EXPRESS CHECKOUT
+        {showPay ? (() => {
+          const mqMode = cfg.paymentMarqueeMode || "auto";
+          const useMarquee = cfg.autoplayPaymentSlider !== false && (mqMode === "marquee" || (mqMode === "auto" && gws.length > 4));
+          const mqDur = Math.max(6, Math.min(40, Number(cfg.paymentMarqueeSpeedSec || 14)));
+          return (
+            <div style={{ background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, padding: "12px", display: "flex", flexDirection: "column", gap: "10px", overflow: "hidden" }}>
+              <div style={{ textAlign: "center", fontSize: "10.5px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: design.textColor, lineHeight: "14px" }}>
+                EXPRESS CHECKOUT
+              </div>
+              {useMarquee ? (
+                <div className="icart-pay-marquee" style={{ "--icart-mq-dur": `${mqDur}s` } as React.CSSProperties}>
+                  <div className="icart-pay-track">
+                    <div className="icart-pay-grp">
+                      {gws.map((g) => (
+                        <PaymentIconBadge key={`a-${g}`} name={g} variant="card" />
+                      ))}
+                    </div>
+                    <div className="icart-pay-grp" aria-hidden="true">
+                      {gws.map((g) => (
+                        <PaymentIconBadge key={`b-${g}`} name={g} variant="card" />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: gws.length <= 4 ? `repeat(${gws.length}, minmax(0, 1fr))` : "repeat(auto-fit, minmax(64px, 1fr))",
+                    gap: "8px",
+                  }}
+                >
+                  {gws.map((g) => (
+                    <PaymentIconBadge key={g} name={g} variant="card" />
+                  ))}
+                </div>
+              )}
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: gws.length <= 4 ? `repeat(${gws.length}, minmax(0, 1fr))` : "repeat(auto-fit, minmax(64px, 1fr))",
-                gap: "8px",
-              }}
-            >
-              {gws.map((g) => (
-                <PaymentIconBadge key={g} name={g} variant="card" />
-              ))}
-            </div>
-          </div>
-        ) : null}
+          );
+        })() : null}
       </div>
     );
   };
@@ -664,7 +730,6 @@ export function CartLivePreview({
             const cfg = widget.configJson as unknown as CartItemsWidgetConfig;
             const upWidget = orderedWidgets.find((w) => w.widgetType === "PRODUCT_UPSELL") ?? widgets.find((w) => w.widgetType === "PRODUCT_UPSELL");
             const recCfg = (upWidget?.configJson ?? {}) as Partial<ProductUpsellWidgetConfig>;
-            const pbTiers = progressEval?.tiers ?? [];
             const rawEmpTitle = cfg.emptyCartText || "";
             const empTitle = !rawEmpTitle || /^your cart is currently empty\.?$/i.test(rawEmpTitle.trim()) ? "Your cart is empty" : rawEmpTitle;
             const rawEmpCta = cfg.emptyCartCta || (upWidget && recCfg.shopNowText) || "";
@@ -675,60 +740,14 @@ export function CartLivePreview({
             const empBadgeBg = cfg.emptyCartBadgeBgColor || "#ffffff";
             const empCtaBg = cfg.emptyCartCtaBgColor || design.buttonBgColor;
             const empCtaText = cfg.emptyCartCtaTextColor || design.buttonTextColor;
+            const empCtaBorder = cfg.emptyCartCtaBorderColor || "";
+            const empCtaRadius = typeof cfg.emptyCartCtaRadiusPx === "number" ? `${cfg.emptyCartCtaRadiusPx}px` : "9999px";
             const showOrbital = cfg.showEmptyOrbitalDecor !== false;
             const showEmpCta = cfg.showEmptyCta !== false;
-            const showEmpPerks = cfg.showEmptyPerks !== false;
-            const empPerksHeading = cfg.emptyPerksHeading || "CART PERKS";
             const empIconKey = cfg.emptyCartIcon ?? "bag";
-            const renderEmptyCenterIcon = () => {
-              if (empIconKey === "custom" && cfg.emptyCartCustomIconUrl) {
-                return <img src={cfg.emptyCartCustomIconUrl} alt={empTitle} style={{ width: "26px", height: "26px", objectFit: "contain" }} />;
-              }
-              if (empIconKey === "cart") {
-                return (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" />
-                    <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
-                  </svg>
-                );
-              }
-              if (empIconKey === "gift") {
-                return <EditorIcon name="gift" size={20} />;
-              }
-              if (empIconKey === "sparkles") {
-                return (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
-                  </svg>
-                );
-              }
-              if (empIconKey === "heart") {
-                return (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-                  </svg>
-                );
-              }
-              if (empIconKey === "package") {
-                return (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-                    <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
-                  </svg>
-                );
-              }
-              if (empIconKey === "tag") {
-                return <EditorIcon name="tag" size={20} />;
-              }
-              return (
-                <svg width="20" height="20" viewBox="0 0 22 22" fill="none">
-                  <path
-                    d="M5 20C4.45 20 3.97917 19.8042 3.5875 19.4125C3.19583 19.0208 3 18.55 3 18V7C3 6.45 3.19583 5.97917 3.5875 5.5875C3.97917 5.19583 4.45 5 5 5H6.5C6.5 3.75 6.9375 2.6875 7.8125 1.8125C8.6875 0.9375 9.75 0.5 11 0.5C12.25 0.5 13.3125 0.9375 14.1875 1.8125C15.0625 2.6875 15.5 3.75 15.5 5H17C17.55 5 18.0208 5.19583 18.4125 5.5875C18.8042 5.97917 19 6.45 19 7V18C19 18.55 18.8042 19.0208 18.4125 19.4125C18.0208 19.8042 17.55 20 17 20H5ZM5 18H17V7H15.5V9H13.5V7H8.5V9H6.5V7H5V18ZM8.5 5H13.5C13.5 4.3 13.2583 3.70833 12.775 3.225C12.2917 2.74167 11.7 2.5 11 2.5C10.3 2.5 9.70833 2.74167 9.225 3.225C8.74167 3.70833 8.5 4.3 8.5 5Z"
-                    fill="currentColor"
-                  />
-                </svg>
-              );
-            };
+            const renderEmptyCenterIcon = () => (
+              <EmptyCartGlyph icon={empIconKey} customUrl={cfg.emptyCartCustomIconUrl} size={22} />
+            );
             return (
               <div
                 key={widget.id}
@@ -745,8 +764,7 @@ export function CartLivePreview({
                 }}
               >
                 {activeLines.length === 0 ? (
-                  <>
-                    <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px 16px", textAlign: "center", background: design.backgroundColor }}>
+                  <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px 16px", textAlign: "center", background: design.backgroundColor }}>
                       <div
                         aria-hidden="true"
                         style={{
@@ -799,7 +817,7 @@ export function CartLivePreview({
                       {showEmpCta ? (
                         <button
                           type="button"
-                          style={{ border: 0, borderRadius: "9999px", padding: "16px 32px", background: empCtaBg, color: empCtaText, fontSize: "14px", lineHeight: "18px", letterSpacing: "0.1px", fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", boxShadow: "0 1px 1px rgba(0, 0, 0, 0.05)" }}
+                          style={{ border: empCtaBorder ? `1.5px solid ${empCtaBorder}` : 0, borderRadius: empCtaRadius, padding: "16px 32px", background: empCtaBg, color: empCtaText, fontSize: "14px", lineHeight: "18px", letterSpacing: "0.1px", fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", boxShadow: "0 1px 1px rgba(0, 0, 0, 0.05)" }}
                           onClick={(e) => { e.stopPropagation(); setShowEmpty(false); }}
                         >
                           <span>{empCta}</span>
@@ -811,46 +829,7 @@ export function CartLivePreview({
                           </svg>
                         </button>
                       ) : null}
-                    </div>
-                    {showEmpPerks && pbTiers.length > 0 ? (
-                      <div style={{ background: design.backgroundColor, borderTop: `1px solid ${design.borderColor}`, padding: "17px 16px 16px" }}>
-                        <div style={{ margin: "0 0 8px", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", color: design.textColor, textAlign: "left" }}>
-                          {empPerksHeading}
-                        </div>
-                        <div style={{ display: "grid", gridTemplateColumns: pbTiers.length === 1 ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: "8px" }}>
-                          {pbTiers.map((tier) => {
-                            const iconName = tier.rewardType === "FREE_GIFT" ? "gift" : tier.rewardType === "FREE_SHIPPING" ? "truck" : "tag";
-                            const valStr = tier.thresholdType === "QUANTITY" ? `${tier.thresholdValue}+ item${tier.thresholdValue === 1 ? "" : "s"}` : `${formatMoneyCents(tier.thresholdValue, currencyCode)}+`;
-                            return (
-                              <div key={tier.id} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "9px", borderRadius: "16px", background: design.cardColor, border: `1px solid ${design.borderColor}`, minWidth: 0, textAlign: "left" }}>
-                                <span style={{ width: "36px", height: "36px", borderRadius: "12px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                                  {iconName === "truck" ? (
-                                    <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
-                                      <path d="M3.82066 12.7738C3.28805 12.7738 2.82767 12.5944 2.43954 12.2357C2.0514 11.8771 1.84556 11.4314 1.82201 10.8988H0.351209V3.88248C0.351209 3.42097 0.511876 3.02955 0.833212 2.70821C1.15455 2.38688 1.54597 2.22621 2.00748 2.22621H10.7575V4.59373H12.5442L14.6488 7.40285V10.8988H13.2486C13.2251 11.4314 13.0193 11.8771 12.6311 12.2357C12.243 12.5944 11.7826 12.7738 11.25 12.7738C10.7174 12.7738 10.257 12.5944 9.86888 12.2357C9.48075 11.8771 9.2749 11.4314 9.25135 10.8988H5.81047C5.78692 11.4255 5.58255 11.8697 5.19736 12.2313C4.81217 12.593 4.35327 12.7738 3.82066 12.7738ZM3.82066 11.3825C3.99774 11.3825 4.14618 11.3226 4.26597 11.2028C4.38576 11.083 4.44566 10.9346 4.44566 10.7575C4.44566 10.5804 4.38576 10.432 4.26597 10.3122C4.14618 10.1924 3.99774 10.1325 3.82066 10.1325C3.64357 10.1325 3.49514 10.1924 3.37534 10.3122C3.25555 10.432 3.19566 10.5804 3.19566 10.7575C3.19566 10.9346 3.25555 11.083 3.37534 11.2028C3.49514 11.3226 3.64357 11.3825 3.82066 11.3825ZM2.00748 9.24252H2.55164C2.72872 9.09624 2.92302 8.97758 3.13452 8.88655C3.34602 8.79552 3.57473 8.75 3.82066 8.75C4.06658 8.75 4.29669 8.79515 4.51099 8.88544C4.72529 8.97574 4.91524 9.09476 5.08084 9.24252H9.10121V3.88248H2.00748V9.24252ZM11.25 11.3825C11.4271 11.3825 11.5755 11.3226 11.6953 11.2028C11.8151 11.083 11.875 10.9346 11.875 10.7575C11.875 10.5804 11.8151 10.432 11.6953 10.3122C11.5755 10.1924 11.4271 10.1325 11.25 10.1325C11.0729 10.1325 10.9245 10.1924 10.8047 10.3122C10.6849 10.432 10.625 10.5804 10.625 10.7575C10.625 10.9346 10.6849 11.083 10.8047 11.2028C10.9245 11.3226 11.0729 11.3825 11.25 11.3825ZM10.7575 8.125H13.1223L11.716 6.25H10.7575V8.125Z" fill="currentColor" />
-                                    </svg>
-                                  ) : iconName === "tag" ? (
-                                    <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
-                                      <path d="M13.5693 9.18004L9.18004 13.5693C9.01803 13.7296 8.83577 13.8499 8.63326 13.93C8.43074 14.0102 8.22487 14.0503 8.01562 14.0503C7.80638 14.0503 7.60051 14.0102 7.39799 13.93C7.19548 13.8499 7.01322 13.7296 6.85121 13.5693L1.43274 8.15083C1.28282 8.00092 1.16484 7.82578 1.07879 7.62541C0.992739 7.42504 0.949713 7.2143 0.949713 6.99321V2.59715C0.949713 2.14411 1.11102 1.75627 1.43365 1.43365C1.75627 1.11102 2.14411 0.949713 2.59715 0.949713H6.99321C7.21107 0.949713 7.42213 0.992399 7.62638 1.07777C7.83063 1.16314 8.00771 1.28373 8.15762 1.43953L13.5693 6.84917C13.7355 7.01539 13.8576 7.20017 13.9355 7.40352C14.0134 7.60688 14.0523 7.81288 14.0523 8.02152C14.0523 8.23016 14.0134 8.43533 13.9355 8.63702C13.8576 8.83871 13.7355 9.01971 13.5693 9.18004ZM8.01562 12.394L12.3872 8.02242L6.96875 2.60598H2.60598V6.97758L8.01562 12.394ZM4.14978 5.07066C4.405 5.07066 4.62229 4.98133 4.80163 4.80267C4.98098 4.62402 5.07066 4.40708 5.07066 4.15186C5.07066 3.89664 4.98133 3.67935 4.80267 3.50001C4.62402 3.32066 4.40708 3.23098 4.15186 3.23098C3.89664 3.23098 3.67935 3.32031 3.50001 3.49897C3.32066 3.67762 3.23098 3.89456 3.23098 4.14978C3.23098 4.405 3.32031 4.62229 3.49897 4.80163C3.67762 4.98098 3.89456 5.07066 4.14978 5.07066Z" fill="currentColor" />
-                                    </svg>
-                                  ) : (
-                                    <EditorIcon name={iconName} size={15} />
-                                  )}
-                                </span>
-                                <span style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
-                                  <span style={{ fontSize: "13px", fontWeight: 600, color: design.headingColor, lineHeight: "18px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                    {tier.title}
-                                  </span>
-                                  <span style={{ fontSize: "12px", fontWeight: 500, color: design.textColor, lineHeight: "16px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                    {valStr}
-                                  </span>
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : null}
-                  </>
+                  </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "6px 4px 0" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "0 4px", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", color: design.textColor }}>
@@ -944,9 +923,10 @@ export function CartLivePreview({
           }
 
           if (widget.widgetType === "PRODUCT_UPSELL") {
-            if (!hasActiveLines) return null;
             const cfg = widget.configJson as unknown as ProductUpsellWidgetConfig;
-            const recMode = upsellRecMode;
+            const isManual = cfg.sourceMode === "manual";
+            const allowEmpty = isManual && Boolean(cfg.showInEmptyCart);
+            if (!hasActiveLines && !allowEmpty) return null;
             const eligible = upsellEligible;
             const isSlider = upsellIsSlider;
             const safeIdx = eligible.length > 0 ? upsellSlide % eligible.length : 0;
@@ -1034,8 +1014,7 @@ export function CartLivePreview({
             };
 
             const loopItems = isSlider && eligible.length > 1 ? [...eligible, eligible[0], eligible[1 % eligible.length]] : eligible;
-            const rawUpHeading = recMode ? cfg.recsHeading : cfg.heading;
-            const upHeadingText = !rawUpHeading || /^(complete the look|frequently bought together)$/i.test(rawUpHeading.trim()) ? "You May Also Like" : rawUpHeading;
+            const upHeadingText = cfg.heading && cfg.heading.trim() ? cfg.heading : "You May Also Like";
             const headingFont = activeFontStack;
 
             return (
@@ -1045,7 +1024,7 @@ export function CartLivePreview({
                 onClick={() => onSelectWidget?.(widget.id)}
                 onMouseEnter={() => setSliderPaused(true)}
                 onMouseLeave={() => setSliderPaused(false)}
-                style={{ outline: boxOutline, margin: "16px 16px 0", padding: 0, background: "transparent", cursor: "pointer" }}
+                style={{ outline: boxOutline, margin: !hasActiveLines ? "0 16px 16px" : "16px 16px 0", padding: 0, background: "transparent", cursor: "pointer" }}
               >
                 <div style={{ padding: "4px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
                   <button
@@ -1069,23 +1048,41 @@ export function CartLivePreview({
                   </button>
                   {isSlider && eligible.length > 1 ? (
                     <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }} onClick={(e) => e.stopPropagation()} role="presentation">
+                      {upsellOpen ? (
+                        <button
+                          type="button"
+                          aria-label="Previous recommendation"
+                          onClick={() => setUpsellSlide((prev) => (prev - 1 + eligible.length) % eligible.length)}
+                          style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                            <path d="m15 18-6-6 6-6" />
+                          </svg>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        aria-label="Previous recommendation"
-                        onClick={() => setUpsellSlide((prev) => (prev - 1 + eligible.length) % eligible.length)}
+                        aria-label={upsellOpen ? "Next recommendation" : "Expand recommendations"}
+                        onClick={() => {
+                          if (!upsellOpen) {
+                            setUpsellOpen(true);
+                            return;
+                          }
+                          setUpsellSlide((prev) => (prev + 1) % eligible.length);
+                        }}
                         style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                          <path d="m15 18-6-6 6-6" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Next recommendation"
-                        onClick={() => setUpsellSlide((prev) => (prev + 1) % eligible.length)}
-                        style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          style={{ transform: upsellOpen ? "rotate(0deg)" : "rotate(90deg)", transition: "transform 0.2s ease" }}
+                          aria-hidden="true"
+                        >
                           <path d="m9 18 6-6-6-6" />
                         </svg>
                       </button>
@@ -1118,7 +1115,9 @@ export function CartLivePreview({
                 {upsellOpen ? (
                   <div style={{ paddingTop: "8px" }}>
                     {eligible.length === 0 ? (
-                      <div style={{ fontSize: "11.5px", color: "#6b7280", paddingBottom: "4px" }}>Select upsell products to preview here.</div>
+                      <div style={{ fontSize: "11.5px", color: "#6b7280", paddingBottom: "4px" }}>
+                        {isManual ? "Select products in the inspector to preview here." : "Select upsell products to preview here."}
+                      </div>
                     ) : isSlider ? (
                       <div style={{ overflow: "hidden", margin: "0 -16px", padding: "0 16px" }}>
                         <div style={{ display: "flex", transform: eligible.length <= 1 ? "translateX(0px)" : `translateX(-${safeIdx * 248}px)`, transition: "transform 0.35s ease" }}>
@@ -1431,6 +1430,49 @@ export function CartLivePreview({
 
           return null;
         })}
+        {!hasActiveLines && (orderedWidgets.find((w) => w.widgetType === "CART_ITEMS")?.configJson as Partial<CartItemsWidgetConfig> | undefined)?.showEmptyPerks !== false && (progressEval?.tiers?.length ?? 0) > 0 ? (() => {
+          const ciCfg = (orderedWidgets.find((w) => w.widgetType === "CART_ITEMS")?.configJson ?? {}) as Partial<CartItemsWidgetConfig>;
+          const pbTiers = progressEval?.tiers ?? [];
+          const empPerksHeading = ciCfg.emptyPerksHeading || "CART PERKS";
+          return (
+            <div style={{ marginTop: "auto", background: design.backgroundColor, borderTop: `1px solid ${design.borderColor}`, padding: "17px 16px 16px" }}>
+              <div style={{ margin: "0 0 8px", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", color: design.textColor, textAlign: "left" }}>
+                {empPerksHeading}
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: pbTiers.length === 1 ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: "8px" }}>
+                {pbTiers.map((tier) => {
+                  const iconName = tier.rewardType === "FREE_GIFT" ? "gift" : tier.rewardType === "FREE_SHIPPING" ? "truck" : "tag";
+                  const valStr = tier.thresholdType === "QUANTITY" ? `${tier.thresholdValue}+ item${tier.thresholdValue === 1 ? "" : "s"}` : `${formatMoneyCents(tier.thresholdValue, currencyCode)}+`;
+                  return (
+                    <div key={tier.id} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "9px", borderRadius: "16px", background: design.cardColor, border: `1px solid ${design.borderColor}`, minWidth: 0, textAlign: "left" }}>
+                      <span style={{ width: "36px", height: "36px", borderRadius: "12px", background: `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        {iconName === "truck" ? (
+                          <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                            <path d="M3.82066 12.7738C3.28805 12.7738 2.82767 12.5944 2.43954 12.2357C2.0514 11.8771 1.84556 11.4314 1.82201 10.8988H0.351209V3.88248C0.351209 3.42097 0.511876 3.02955 0.833212 2.70821C1.15455 2.38688 1.54597 2.22621 2.00748 2.22621H10.7575V4.59373H12.5442L14.6488 7.40285V10.8988H13.2486C13.2251 11.4314 13.0193 11.8771 12.6311 12.2357C12.243 12.5944 11.7826 12.7738 11.25 12.7738C10.7174 12.7738 10.257 12.5944 9.86888 12.2357C9.48075 11.8771 9.2749 11.4314 9.25135 10.8988H5.81047C5.78692 11.4255 5.58255 11.8697 5.19736 12.2313C4.81217 12.593 4.35327 12.7738 3.82066 12.7738ZM3.82066 11.3825C3.99774 11.3825 4.14618 11.3226 4.26597 11.2028C4.38576 11.083 4.44566 10.9346 4.44566 10.7575C4.44566 10.5804 4.38576 10.432 4.26597 10.3122C4.14618 10.1924 3.99774 10.1325 3.82066 10.1325C3.64357 10.1325 3.49514 10.1924 3.37534 10.3122C3.25555 10.432 3.19566 10.5804 3.19566 10.7575C3.19566 10.9346 3.25555 11.083 3.37534 11.2028C3.49514 11.3226 3.64357 11.3825 3.82066 11.3825ZM2.00748 9.24252H2.55164C2.72872 9.09624 2.92302 8.97758 3.13452 8.88655C3.34602 8.79552 3.57473 8.75 3.82066 8.75C4.06658 8.75 4.29669 8.79515 4.51099 8.88544C4.72529 8.97574 4.91524 9.09476 5.08084 9.24252H9.10121V3.88248H2.00748V9.24252ZM11.25 11.3825C11.4271 11.3825 11.5755 11.3226 11.6953 11.2028C11.8151 11.083 11.875 10.9346 11.875 10.7575C11.875 10.5804 11.8151 10.432 11.6953 10.3122C11.5755 10.1924 11.4271 10.1325 11.25 10.1325C11.0729 10.1325 10.9245 10.1924 10.8047 10.3122C10.6849 10.432 10.625 10.5804 10.625 10.7575C10.625 10.9346 10.6849 11.083 10.8047 11.2028C10.9245 11.3226 11.0729 11.3825 11.25 11.3825ZM10.7575 8.125H13.1223L11.716 6.25H10.7575V8.125Z" fill="currentColor" />
+                          </svg>
+                        ) : iconName === "tag" ? (
+                          <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
+                            <path d="M13.5693 9.18004L9.18004 13.5693C9.01803 13.7296 8.83577 13.8499 8.63326 13.93C8.43074 14.0102 8.22487 14.0503 8.01562 14.0503C7.80638 14.0503 7.60051 14.0102 7.39799 13.93C7.19548 13.8499 7.01322 13.7296 6.85121 13.5693L1.43274 8.15083C1.28282 8.00092 1.16484 7.82578 1.07879 7.62541C0.992739 7.42504 0.949713 7.2143 0.949713 6.99321V2.59715C0.949713 2.14411 1.11102 1.75627 1.43365 1.43365C1.75627 1.11102 2.14411 0.949713 2.59715 0.949713H6.99321C7.21107 0.949713 7.42213 0.992399 7.62638 1.07777C7.83063 1.16314 8.00771 1.28373 8.15762 1.43953L13.5693 6.84917C13.7355 7.01539 13.8576 7.20017 13.9355 7.40352C14.0134 7.60688 14.0523 7.81288 14.0523 8.02152C14.0523 8.23016 14.0134 8.43533 13.9355 8.63702C13.8576 8.83871 13.7355 9.01971 13.5693 9.18004ZM8.01562 12.394L12.3872 8.02242L6.96875 2.60598H2.60598V6.97758L8.01562 12.394ZM4.14978 5.07066C4.405 5.07066 4.62229 4.98133 4.80163 4.80267C4.98098 4.62402 5.07066 4.40708 5.07066 4.15186C5.07066 3.89664 4.98133 3.67935 4.80267 3.50001C4.62402 3.32066 4.40708 3.23098 4.15186 3.23098C3.89664 3.23098 3.67935 3.32031 3.50001 3.49897C3.32066 3.67762 3.23098 3.89456 3.23098 4.14978C3.23098 4.405 3.32031 4.62229 3.49897 4.80163C3.67762 4.98098 3.89456 5.07066 4.14978 5.07066Z" fill="currentColor" />
+                          </svg>
+                        ) : (
+                          <EditorIcon name={iconName} size={15} />
+                        )}
+                      </span>
+                      <span style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
+                        <span style={{ fontSize: "13px", fontWeight: 600, color: design.headingColor, lineHeight: "18px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {tier.title}
+                        </span>
+                        <span style={{ fontSize: "12px", fontWeight: 500, color: design.textColor, lineHeight: "16px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {valStr}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })() : null}
         </div>
       </div>
     </div>

@@ -325,6 +325,11 @@ export function parseWidgetUpdateInput(
           emptyCartCtaUrl: str(formData, "emptyCartCtaUrl") || "/collections",
           emptyCartCtaBgColor: str(formData, "emptyCartCtaBgColor") || "",
           emptyCartCtaTextColor: str(formData, "emptyCartCtaTextColor") || "",
+          emptyCartCtaBorderColor: str(formData, "emptyCartCtaBorderColor") || "",
+          emptyCartCtaRadiusPx: Math.max(
+            0,
+            Math.min(99, intOr(str(formData, "emptyCartCtaRadiusPx"), 99)),
+          ),
           emptyCartIcon: validIcon,
           emptyCartCustomIconUrl: str(formData, "emptyCartCustomIconUrl") || "",
           emptyCartIconColor: str(formData, "emptyCartIconColor") || "",
@@ -369,6 +374,10 @@ export function parseWidgetUpdateInput(
       }
     }
     const layout = str(formData, "layout");
+    const sourceMode = str(formData, "sourceMode") === "manual" ? "manual" : "related";
+    const showInEmptyCart =
+      sourceMode === "manual" &&
+      (formData.get("showInEmptyCart") === "on" || formData.get("showInEmptyCart") === "true");
     const hasUpsellAutoplayField = formData.has("hasUpsellAutoplay");
     return {
       ok: true,
@@ -377,6 +386,8 @@ export function parseWidgetUpdateInput(
         enabled,
         configJson: {
           heading: str(formData, "heading") || "You May Also Like",
+          sourceMode,
+          showInEmptyCart,
           layout:
             layout === "carousel" || layout === "grid" ? layout : "list",
           autoplaySlider: hasUpsellAutoplayField
@@ -404,6 +415,7 @@ export function parseWidgetUpdateInput(
             1,
             Math.min(12, intOr(str(formData, "recsMaxItems"), 3)),
           ),
+          defaultOpen: str(formData, "defaultOpen") !== "false",
         },
       },
     };
@@ -469,6 +481,7 @@ export function parseWidgetUpdateInput(
           placeholder:
             str(formData, "placeholder") || "Enter promo / discount code",
           applyButtonText: str(formData, "applyButtonText") || "Apply",
+          defaultOpen: str(formData, "defaultOpen") === "true",
         },
       },
     };
@@ -501,7 +514,9 @@ export function parseWidgetUpdateInput(
     const gatewaysRaw = formData.getAll("paymentGateways").map(String).filter(Boolean);
     const presetRaw = str(formData, "presetStyle");
     const posRaw = str(formData, "position");
+    const mqRaw = str(formData, "paymentMarqueeMode");
     const hasTrustBar = formData.has("hasTrustBarField");
+    const hasMqField = formData.has("hasPaymentMarqueeField");
     return {
       ok: true,
       data: {
@@ -518,6 +533,15 @@ export function parseWidgetUpdateInput(
             : gatewaysRaw.length > 0
               ? gatewaysRaw
               : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"],
+          autoplayPaymentSlider: hasMqField
+            ? formData.get("autoplayPaymentSlider") === "on"
+            : true,
+          paymentMarqueeMode:
+            mqRaw === "marquee" || mqRaw === "grid" ? mqRaw : "auto",
+          paymentMarqueeSpeedSec: Math.max(
+            6,
+            Math.min(40, intOr(str(formData, "paymentMarqueeSpeedSec"), 14)),
+          ),
           presetStyle:
             presetRaw === "payment_pills" || presetRaw === "custom"
               ? presetRaw

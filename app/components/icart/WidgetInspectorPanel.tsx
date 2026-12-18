@@ -20,9 +20,10 @@ import {
 } from "../../modules/icart/shared";
 import type { PreviewWidget } from "./CartLivePreview";
 import { ColorSwatchField } from "./ColorSwatchField";
-import { EditorIcon } from "./EditorIcons";
+import { EditorIcon, EmptyCartGlyph } from "./EditorIcons";
 import { PaymentIconBadge } from "./PaymentIconBadge";
 import { TierGiftPickerModal } from "./TierGiftPickerModal";
+import { UpsellProductPickerModal } from "./UpsellProductPickerModal";
 
 export type EditorModuleKey =
   | "design"
@@ -89,14 +90,27 @@ export function WidgetInspectorPanel({
   const caCfg = cfg as unknown as CheckoutAddonsWidgetConfig;
 
   const upCfg = cfg as unknown as ProductUpsellWidgetConfig;
+  const [upsellSourceMode, setUpsellSourceMode] = useState<"related" | "manual">(
+    upCfg.sourceMode === "manual" ? "manual" : "related",
+  );
+  const [upsellShowInEmptyCart, setUpsellShowInEmptyCart] = useState<boolean>(
+    upCfg.sourceMode === "manual" && Boolean(upCfg.showInEmptyCart),
+  );
+  const [upsellProducts, setUpsellProducts] = useState<CartUpsellProductSpec[]>(
+    Array.isArray(upCfg.products) ? upCfg.products : [],
+  );
+  const [upsellPickerOpen, setUpsellPickerOpen] = useState(false);
   const hCfg = cfg as unknown as HeaderWidgetConfig;
   const ciCfg = cfg as unknown as CartItemsWidgetConfig;
   const [headerTitleMode, setHeaderTitleMode] = useState<HeaderWidgetConfig["titleMode"]>(
     hCfg.titleMode ?? "inherit",
   );
   const [empIcon, setEmpIcon] = useState<EmptyCartIconType>(ciCfg.emptyCartIcon ?? "bag");
+  const [empCtaRadius, setEmpCtaRadius] = useState<number>(
+    Math.max(0, Math.min(99, ciCfg.emptyCartCtaRadiusPx ?? 99)),
+  );
   const [empCustomColorOn, setEmpCustomColorOn] = useState<boolean>(
-    Boolean(ciCfg.emptyCartIconColor || ciCfg.emptyCartIconBgColor || ciCfg.emptyCartBadgeBgColor || ciCfg.emptyCartCtaBgColor || ciCfg.emptyCartCtaTextColor),
+    Boolean(ciCfg.emptyCartIconColor || ciCfg.emptyCartIconBgColor || ciCfg.emptyCartBadgeBgColor),
   );
 
   const tbCfg = cfg as unknown as TrustBadgesWidgetConfig;
@@ -807,8 +821,12 @@ export function WidgetInspectorPanel({
       if (activeModule === "recommendations") {
         return (
           <>
-            <input type="hidden" name="productsJson" value="[]" />
-            <input type="hidden" name="heading" value={upCfg.heading ?? "You may also like"} />
+            <input type="hidden" name="productsJson" value={JSON.stringify(upsellProducts)} />
+            <input type="hidden" name="sourceMode" value={upsellSourceMode} />
+            {upsellSourceMode === "manual" && upsellShowInEmptyCart ? (
+              <input type="hidden" name="showInEmptyCart" value="on" />
+            ) : null}
+            <input type="hidden" name="heading" value={upCfg.heading || "You May Also Like"} />
             <input type="hidden" name="layout" value={upCfg.layout ?? "carousel"} />
             <input type="hidden" name="hasUpsellAutoplay" value="1" />
             {upCfg.autoplaySlider !== false ? <input type="hidden" name="autoplaySlider" value="on" /> : null}
@@ -817,6 +835,7 @@ export function WidgetInspectorPanel({
             {upCfg.hideIfInCart !== false ? <input type="hidden" name="hideIfInCart" value="on" /> : null}
             <input type="hidden" name="minCartDollars" value={((upCfg.minCartCents ?? 0) / 100).toFixed(2)} />
             <input type="hidden" name="maxItemsToShow" value={String(upCfg.maxItemsToShow ?? 4)} />
+            <input type="hidden" name="defaultOpen" value={upCfg.defaultOpen === false ? "false" : "true"} />
 
             <p className="cfg-card-desc" style={{ marginTop: 0 }}>
               <strong>Recommendations settings</strong> · Displays when cart is empty.
@@ -853,7 +872,7 @@ export function WidgetInspectorPanel({
 
       return (
         <>
-          <input type="hidden" name="productsJson" value="[]" />
+          <input type="hidden" name="productsJson" value={JSON.stringify(upsellProducts)} />
           <input type="hidden" name="emptyHeaderText" value={upCfg.emptyHeaderText ?? "Add your favourite items to your cart."} />
           {upCfg.enableShopNowButton ? <input type="hidden" name="enableShopNowButton" value="on" /> : null}
           <input type="hidden" name="shopNowText" value={upCfg.shopNowText ?? "Shop Now"} />
@@ -863,8 +882,114 @@ export function WidgetInspectorPanel({
           <input type="hidden" name="hasUpsellAutoplay" value="1" />
           <label className="icart-field">
             Section Heading
-            <input type="text" name="heading" defaultValue={upCfg.heading ?? "You May Also Like"} className="icart-input" onChange={(e) => emitLive({ heading: e.target.value })} />
+            <input type="text" name="heading" defaultValue={upCfg.heading || "You May Also Like"} className="icart-input" onChange={(e) => emitLive({ heading: e.target.value })} />
           </label>
+          <label className="icart-field">
+            Product Source
+            <select
+              name="sourceMode"
+              value={upsellSourceMode}
+              className="icart-select"
+              onChange={(e) => {
+                const nextMode = e.target.value === "manual" ? "manual" : "related";
+                setUpsellSourceMode(nextMode);
+                const nextEmpty = nextMode === "manual" ? upsellShowInEmptyCart : false;
+                if (nextMode !== "manual") setUpsellShowInEmptyCart(false);
+                emitLive({
+                  sourceMode: nextMode,
+                  showInEmptyCart: nextEmpty,
+                  products: upsellProducts,
+                });
+              }}
+            >
+              <option value="related">Related Products (auto from cart items)</option>
+              <option value="manual">Select Product List</option>
+            </select>
+          </label>
+          {upsellSourceMode === "manual" ? (
+            <div className="icart-field-stack" style={{ padding: "12px", borderRadius: "10px", border: "1px solid #e5e7eb", background: "#f9fafb" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ fontSize: "12.5px", fontWeight: 600, color: "#111827" }}>
+                  Selected Products ({upsellProducts.length})
+                </span>
+                <button
+                  type="button"
+                  className="icart-icon-btn"
+                  onClick={() => setUpsellPickerOpen(true)}
+                >
+                  {upsellProducts.length > 0 ? "Edit products" : "+ Select products"}
+                </button>
+              </div>
+              {upsellProducts.length === 0 ? (
+                <p className="cfg-card-desc" style={{ margin: 0 }}>
+                  No products selected yet. Choose products from your store to display in this section.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                  {upsellProducts.map((prod) => (
+                    <div
+                      key={prod.shopifyProductId}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        padding: "6px 8px",
+                        borderRadius: "8px",
+                        background: "#ffffff",
+                        border: "1px solid #e5e7eb",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                        {prod.imageUrl ? (
+                          <img
+                            src={prod.imageUrl}
+                            alt={prod.title}
+                            style={{ width: "30px", height: "30px", borderRadius: "6px", objectFit: "cover", flexShrink: 0 }}
+                          />
+                        ) : null}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#111827", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {prod.title}
+                          </div>
+                          <div style={{ fontSize: "11px", color: "#6b7280" }}>
+                            {formatMoneyCents(prod.priceCents, currencyCode)}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="icart-icon-btn"
+                        aria-label={`Remove ${prod.title}`}
+                        onClick={() => {
+                          const nextList = upsellProducts.filter(
+                            (p) => p.shopifyProductId !== prod.shopifyProductId,
+                          );
+                          setUpsellProducts(nextList);
+                          emitLive({ products: nextList });
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <label className="icart-check">
+                <input
+                  type="checkbox"
+                  name="showInEmptyCart"
+                  checked={upsellShowInEmptyCart}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setUpsellShowInEmptyCart(checked);
+                    emitLive({ showInEmptyCart: checked });
+                  }}
+                />
+                <span>Show selected products in empty cart</span>
+              </label>
+            </div>
+          ) : null}
           <div className="icart-grid-2">
             <label className="icart-field">
               Layout Style
@@ -899,12 +1024,28 @@ export function WidgetInspectorPanel({
               <input type="number" min="1" max="12" name="maxItemsToShow" defaultValue={upCfg.maxItemsToShow ?? 4} className="icart-input" onChange={(e) => emitLive({ maxItemsToShow: Math.max(1, Math.min(12, Number(e.target.value) || 4)) })} />
             </label>
           </div>
+          <label className="icart-field">
+            Default Accordion State
+            <select
+              name="defaultOpen"
+              defaultValue={upCfg.defaultOpen === false ? "false" : "true"}
+              className="icart-select"
+              onChange={(e) => emitLive({ defaultOpen: e.target.value !== "false" })}
+            >
+              <option value="true">Open by default</option>
+              <option value="false">Closed by default</option>
+            </select>
+          </label>
           <label className="icart-check">
             <input type="checkbox" name="hideIfInCart" defaultChecked={upCfg.hideIfInCart !== false} onChange={(e) => emitLive({ hideIfInCart: e.target.checked })} />
             <span>Hide item if already in cart</span>
           </label>
           <p className="cfg-card-desc" style={{ margin: "2px 0 0", padding: "10px 12px", borderRadius: "9px", border: "1px solid #e5e7eb", background: "#f9fafb" }}>
-            Related products are automatically fetched from Shopify for the items currently in the customer&apos;s cart (matching your theme&apos;s product page recommendations). Use <strong>Module enabled</strong> above to show or hide this section.
+            {upsellSourceMode === "manual" ? (
+              <>Displays your selected product list from the dashboard. Toggle <strong>Show selected products in empty cart</strong> above if you also want these products visible when the cart is empty.</>
+            ) : (
+              <>Related products are automatically fetched from Shopify for the items currently in the customer&apos;s cart (matching your theme&apos;s product page recommendations). Related products are not shown when the cart is empty.</>
+            )}
           </p>
         </>
       );
@@ -1048,6 +1189,18 @@ export function WidgetInspectorPanel({
             Discount apply button text
             <input type="text" name="applyButtonText" defaultValue={dbx.applyButtonText ?? "Apply"} className="icart-input" onChange={(e) => emitLive({ applyButtonText: e.target.value })} />
           </label>
+          <label className="icart-field">
+            Default Accordion State
+            <select
+              name="defaultOpen"
+              defaultValue={dbx.defaultOpen ? "true" : "false"}
+              className="icart-select"
+              onChange={(e) => emitLive({ defaultOpen: e.target.value === "true" })}
+            >
+              <option value="false">Closed by default</option>
+              <option value="true">Open by default</option>
+            </select>
+          </label>
         </>
       );
     }
@@ -1059,6 +1212,7 @@ export function WidgetInspectorPanel({
           <>
             <input type="hidden" name="hasTrustBarField" value="1" />
             <input type="hidden" name="hasPaymentGatewaysField" value="1" />
+            <input type="hidden" name="hasPaymentMarqueeField" value="1" />
             {widget.enabled && tb.showTrustBar !== false ? <input type="hidden" name="showTrustBar" value="on" /> : null}
             <input type="hidden" name="badgesText" value={tb.badgesText ?? "30-Day Money Back Guarantee"} />
             <input type="hidden" name="presetStyle" value={tb.presetStyle ?? "benefits_bar"} />
@@ -1069,6 +1223,37 @@ export function WidgetInspectorPanel({
               <input type="checkbox" name="showPaymentIcons" defaultChecked={tb.showPaymentIcons !== false} onChange={(e) => emitLive({ showPaymentIcons: e.target.checked })} />
               <span>Show express payment gateways in cart</span>
             </label>
+            <label className="icart-check">
+              <input type="checkbox" name="autoplayPaymentSlider" defaultChecked={tb.autoplayPaymentSlider !== false} onChange={(e) => emitLive({ autoplayPaymentSlider: e.target.checked })} />
+              <span>Autoplay marquee slider when many icons</span>
+            </label>
+            <div className="icart-grid-2">
+              <label className="icart-field">
+                Marquee Behavior
+                <select
+                  name="paymentMarqueeMode"
+                  defaultValue={tb.paymentMarqueeMode ?? "auto"}
+                  className="icart-select"
+                  onChange={(e) => emitLive({ paymentMarqueeMode: e.target.value })}
+                >
+                  <option value="auto">Auto marquee (&gt; 4 icons)</option>
+                  <option value="marquee">Always marquee slider</option>
+                  <option value="grid">Static grid (wrap rows)</option>
+                </select>
+              </label>
+              <label className="icart-field">
+                Marquee Speed (sec)
+                <input
+                  type="number"
+                  min={6}
+                  max={40}
+                  name="paymentMarqueeSpeedSec"
+                  defaultValue={tb.paymentMarqueeSpeedSec ?? 14}
+                  className="icart-input"
+                  onChange={(e) => emitLive({ paymentMarqueeSpeedSec: Math.max(6, Math.min(40, Number(e.target.value) || 14)) })}
+                />
+              </label>
+            </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <strong style={{ fontSize: "12px" }}>Payment gateways</strong>
               {EXPRESS_GATEWAYS.map((gw) => (
@@ -1088,6 +1273,10 @@ export function WidgetInspectorPanel({
         <>
           <input type="hidden" name="hasTrustBarField" value="1" />
           <input type="hidden" name="hasPaymentGatewaysField" value="1" />
+          <input type="hidden" name="hasPaymentMarqueeField" value="1" />
+          {tb.autoplayPaymentSlider !== false ? <input type="hidden" name="autoplayPaymentSlider" value="on" /> : null}
+          <input type="hidden" name="paymentMarqueeMode" value={tb.paymentMarqueeMode ?? "auto"} />
+          <input type="hidden" name="paymentMarqueeSpeedSec" value={String(tb.paymentMarqueeSpeedSec ?? 14)} />
           {gateways.map((gw) => (
             <input key={gw} type="hidden" name="paymentGateways" value={gw} />
           ))}
@@ -1155,8 +1344,13 @@ export function WidgetInspectorPanel({
                       emitLive({ emptyCartIcon: opt.id });
                     }}
                     style={{
-                      padding: "8px 6px",
-                      borderRadius: "6px",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "6px",
+                      padding: "10px 6px",
+                      borderRadius: "8px",
                       border: selected ? "1.5px solid #0a0a0a" : "1px solid #e5e5e5",
                       background: selected ? "#0a0a0a" : "#ffffff",
                       color: selected ? "#ffffff" : "#0a0a0a",
@@ -1166,7 +1360,8 @@ export function WidgetInspectorPanel({
                       textAlign: "center",
                     }}
                   >
-                    {opt.label}
+                    <EmptyCartGlyph icon={opt.id} customUrl={ci.emptyCartCustomIconUrl} size={18} />
+                    <span>{opt.label}</span>
                   </button>
                 );
               })}
@@ -1207,29 +1402,23 @@ export function WidgetInspectorPanel({
                       emptyCartIconColor: "",
                       emptyCartIconBgColor: "",
                       emptyCartBadgeBgColor: "",
-                      emptyCartCtaBgColor: "",
-                      emptyCartCtaTextColor: "",
                     });
                   }
                 }}
               />
-              <span>Customize empty cart colors (override cart theme)</span>
+              <span>Customize empty cart icon colors (override cart theme)</span>
             </label>
             {empCustomColorOn ? (
               <div className="icart-grid-2">
                 <ColorSwatchField label="Icon Color" name="emptyCartIconColor" defaultValue={ci.emptyCartIconColor || DEFAULT_CART_DESIGN.accentColor} onChange={(emptyCartIconColor) => emitLive({ emptyCartIconColor })} />
                 <ColorSwatchField label="Orbital Box Tint" name="emptyCartIconBgColor" defaultValue={ci.emptyCartIconBgColor || "#DDE5DB"} onChange={(emptyCartIconBgColor) => emitLive({ emptyCartIconBgColor })} />
                 <ColorSwatchField label="Center Circle Bg" name="emptyCartBadgeBgColor" defaultValue={ci.emptyCartBadgeBgColor || "#FFFFFF"} onChange={(emptyCartBadgeBgColor) => emitLive({ emptyCartBadgeBgColor })} />
-                <ColorSwatchField label="CTA Button Bg" name="emptyCartCtaBgColor" defaultValue={ci.emptyCartCtaBgColor || DEFAULT_CART_DESIGN.buttonBgColor} onChange={(emptyCartCtaBgColor) => emitLive({ emptyCartCtaBgColor })} />
-                <ColorSwatchField label="CTA Text Color" name="emptyCartCtaTextColor" defaultValue={ci.emptyCartCtaTextColor || DEFAULT_CART_DESIGN.buttonTextColor} onChange={(emptyCartCtaTextColor) => emitLive({ emptyCartCtaTextColor })} />
               </div>
             ) : (
               <>
                 <input type="hidden" name="emptyCartIconColor" value="" />
                 <input type="hidden" name="emptyCartIconBgColor" value="" />
                 <input type="hidden" name="emptyCartBadgeBgColor" value="#ffffff" />
-                <input type="hidden" name="emptyCartCtaBgColor" value="" />
-                <input type="hidden" name="emptyCartCtaTextColor" value="" />
               </>
             )}
           </div>
@@ -1271,7 +1460,7 @@ export function WidgetInspectorPanel({
                 <input
                   type="text"
                   name="emptyCartCta"
-                  defaultValue={ci.emptyCartCta ?? "Shop Now"}
+                  defaultValue={!ci.emptyCartCta || /^continue shopping$/i.test(ci.emptyCartCta.trim()) ? "Shop Now" : ci.emptyCartCta}
                   className="icart-input"
                   onChange={(e) => emitLive({ emptyCartCta: e.target.value })}
                 />
@@ -1299,6 +1488,35 @@ export function WidgetInspectorPanel({
                 onChange={(e) => emitLive({ emptyCartCtaUrl: e.target.value })}
               />
             </label>
+            <div className="icart-field">
+              <label
+                htmlFor="icart-empty-cta-radius"
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+              >
+                <span>Button Border Radius</span>
+                <strong style={{ fontSize: "12px", color: "#525252" }}>{empCtaRadius}px</strong>
+              </label>
+              <input
+                id="icart-empty-cta-radius"
+                type="range"
+                min={0}
+                max={99}
+                step={1}
+                name="emptyCartCtaRadiusPx"
+                value={empCtaRadius}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(99, Number(e.target.value) || 0));
+                  setEmpCtaRadius(val);
+                  emitLive({ emptyCartCtaRadiusPx: val });
+                }}
+                style={{ width: "100%", accentColor: "#0a0a0a", cursor: "pointer" }}
+              />
+            </div>
+            <div className="icart-grid-2">
+              <ColorSwatchField label="Button Bg Color" name="emptyCartCtaBgColor" defaultValue={ci.emptyCartCtaBgColor || DEFAULT_CART_DESIGN.buttonBgColor} onChange={(emptyCartCtaBgColor) => emitLive({ emptyCartCtaBgColor })} />
+              <ColorSwatchField label="Button Text Color" name="emptyCartCtaTextColor" defaultValue={ci.emptyCartCtaTextColor || DEFAULT_CART_DESIGN.buttonTextColor} onChange={(emptyCartCtaTextColor) => emitLive({ emptyCartCtaTextColor })} />
+              <ColorSwatchField label="Button Border Color" name="emptyCartCtaBorderColor" defaultValue={ci.emptyCartCtaBorderColor || ci.emptyCartCtaBgColor || DEFAULT_CART_DESIGN.buttonBgColor} onChange={(emptyCartCtaBorderColor) => emitLive({ emptyCartCtaBorderColor })} />
+            </div>
           </div>
 
           <div className="upcart-card">
@@ -1381,7 +1599,7 @@ export function WidgetInspectorPanel({
     tiered_rewards: { title: "Tiered Rewards", subtitle: "Set free shipping, discounts, and complimentary gift milestones for your cart drawer." },
     recommendations: { title: "Empty Cart", subtitle: "Customize empty cart icon, colors, copy, Shop Now CTA, and perks footer." },
     subscriptions: { title: "Subscriptions", subtitle: "Let shoppers switch cart items to subscribe & save plans.", subFeature: "enableSubscriptionUpgrade" },
-    upsells: { title: "You May Also Like", subtitle: "Show or hide automatic related products fetched for items in the cart." },
+    upsells: { title: "You May Also Like", subtitle: "Recommend related products or selected store products inside the cart." },
     addons: { title: "Add-ons", subtitle: "Enable terms acceptance and checkout upgrade options.", subFeature: "enableProductAddon" },
     discount_codes: { title: "Discount Codes", subtitle: "Customize the promo code input placeholder and button text." },
     express_payments: { title: "Express Payments", subtitle: "Control payment gateway display options.", subFeature: "showPaymentIcons" },
@@ -1402,6 +1620,8 @@ export function WidgetInspectorPanel({
             : true;
   const headerTitle = MODULE_META[activeModule]?.title ?? widget.title;
   const headerSubtitle = MODULE_META[activeModule]?.subtitle ?? "";
+  const isAlwaysOnModule = widget.widgetType === "CART_ITEMS";
+  const displayEnabled = isAlwaysOnModule ? true : effectiveEnabled;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -1409,37 +1629,41 @@ export function WidgetInspectorPanel({
         <div>
           <div className="upcart-mod-title-row">
             <h2 className="upcart-mod-title">{headerTitle}</h2>
-            <span className={`cfg-pill ${effectiveEnabled ? "cfg-pill-success" : "cfg-pill-muted"}`}>
-              {effectiveEnabled ? "Active" : "Disabled"}
-            </span>
+            {!isAlwaysOnModule ? (
+              <span className={`cfg-pill ${displayEnabled ? "cfg-pill-success" : "cfg-pill-muted"}`}>
+                {displayEnabled ? "Active" : "Disabled"}
+              </span>
+            ) : null}
           </div>
           {headerSubtitle ? <p className="upcart-mod-sub">{headerSubtitle}</p> : null}
         </div>
 
-        <Form method="post">
-          <input type="hidden" name="intent" value="toggle-widget" />
-          <input type="hidden" name="widgetId" value={widget.id} />
-          {subFeature ? <input type="hidden" name="subFeature" value={subFeature} /> : null}
-          <input type="hidden" name="nextEnabled" value={effectiveEnabled ? "false" : "true"} />
-          <div className="upcart-module-toggle-pill">
-            <span className="upcart-module-toggle-label">Module enabled</span>
-            <button
-              type="submit"
-              role="switch"
-              aria-checked={effectiveEnabled}
-              aria-label={`Toggle ${headerTitle}`}
-              className={`upcart-switch ${effectiveEnabled ? "is-on" : ""}`}
-              disabled={isBusy}
-            >
-              <span className="upcart-switch-thumb" />
-            </button>
-          </div>
-        </Form>
+        {!isAlwaysOnModule ? (
+          <Form method="post">
+            <input type="hidden" name="intent" value="toggle-widget" />
+            <input type="hidden" name="widgetId" value={widget.id} />
+            {subFeature ? <input type="hidden" name="subFeature" value={subFeature} /> : null}
+            <input type="hidden" name="nextEnabled" value={effectiveEnabled ? "false" : "true"} />
+            <div className="upcart-module-toggle-pill">
+              <span className="upcart-module-toggle-label">Module enabled</span>
+              <button
+                type="submit"
+                role="switch"
+                aria-checked={effectiveEnabled}
+                aria-label={`Toggle ${headerTitle}`}
+                className={`upcart-switch ${effectiveEnabled ? "is-on" : ""}`}
+                disabled={isBusy}
+              >
+                <span className="upcart-switch-thumb" />
+              </button>
+            </div>
+          </Form>
+        ) : null}
       </div>
 
       <Form
         id="icart-active-form"
-        key={`${activeModule}-${widget.id}-${effectiveEnabled}`}
+        key={`${activeModule}-${widget.id}-${displayEnabled}`}
         method="post"
         className="icart-field-stack"
       >
@@ -1447,7 +1671,7 @@ export function WidgetInspectorPanel({
         <input type="hidden" name="widgetId" value={widget.id} />
         <input type="hidden" name="widgetType" value={widget.widgetType} />
         <input type="hidden" name="title" value={widget.title} />
-        {widget.enabled || subFeature ? <input type="hidden" name="enabled" value="on" /> : null}
+        {widget.enabled || subFeature || isAlwaysOnModule ? <input type="hidden" name="enabled" value="on" /> : null}
 
         {widget.widgetType === "PROGRESS_BAR" || widget.widgetType === "HEADER" || widget.widgetType === "CART_ITEMS" ? (
           renderModuleFields()
@@ -1472,6 +1696,20 @@ export function WidgetInspectorPanel({
           onSave={(selection) => {
             updateTier(giftPickerTierIdx, selection);
             setGiftPickerTierIdx(null);
+          }}
+        />
+      ) : null}
+
+      {upsellPickerOpen ? (
+        <UpsellProductPickerModal
+          products={storeProducts}
+          currencyCode={currencyCode}
+          initialSelection={upsellProducts}
+          onClose={() => setUpsellPickerOpen(false)}
+          onSave={(selected) => {
+            setUpsellProducts(selected);
+            emitLive({ products: selected });
+            setUpsellPickerOpen(false);
           }}
         />
       ) : null}

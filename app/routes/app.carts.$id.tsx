@@ -218,10 +218,12 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       if (existing.status === "ACTIVE") await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
       return { ok: true, selectedWidgetId: widgetId, message: `${meta.label} ${nextEnabled ? "enabled" : "disabled"}.` };
     }
-    const updated = await scope.cartWidgets.update(widgetId, { enabled: nextEnabled });
-    if (!updated) return { error: "Module not found." };
+    const curPlain = existing.widgets.find((w) => w.id === widgetId);
+    if (!curPlain) return { error: "Module not found." };
+    const enforcedEnabled = curPlain.widgetType === "CART_ITEMS" ? true : nextEnabled;
+    await scope.cartWidgets.update(widgetId, { enabled: enforcedEnabled });
     if (existing.status === "ACTIVE") await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return { ok: true, selectedWidgetId: widgetId, message: nextEnabled ? "Module enabled." : "Module disabled (Draft)." };
+    return { ok: true, selectedWidgetId: widgetId, message: enforcedEnabled ? "Module enabled." : "Module disabled (Draft)." };
   }
 
   if (intent === "update-widget") {
@@ -310,7 +312,7 @@ const SIDEBAR_GROUPS: Array<{ title?: string; items: SidebarItem[] }> = [
       { key: "discounts", label: "Discounts", subtitle: "Manage automatic cart-level discount triggers and rules." },
       { key: "recommendations", label: "Empty Cart", subtitle: "Customize empty cart icon, colors, copy, Shop Now CTA, and perks footer.", widgetType: "CART_ITEMS" },
       { key: "subscriptions", label: "Subscriptions", subtitle: "Let shoppers switch cart items to subscribe & save plans.", widgetType: "CHECKOUT_ADDONS" },
-      { key: "upsells", label: "You May Also Like", subtitle: "Show or hide automatic related products fetched for items in the cart.", widgetType: "PRODUCT_UPSELL" },
+      { key: "upsells", label: "You May Also Like", subtitle: "Recommend related products or selected store products inside the cart.", widgetType: "PRODUCT_UPSELL" },
     ],
   },
   {
@@ -553,8 +555,9 @@ export default function VisualCartEditorPage() {
                     {grp.title ? <div className="upcart-nav-heading">{grp.title}</div> : null}
                     {grp.items.map((item) => {
                       const isSel = activeModule === item.key;
+                      const isAlwaysOnNav = item.key === "recommendations";
                       const disabled = isModuleDisabled(item);
-                      const showLiveDot = Boolean(item.widgetType && !disabled);
+                      const showLiveDot = Boolean(!isAlwaysOnNav && item.widgetType && !disabled);
                       return (
                         <button
                           key={item.key}
@@ -570,7 +573,7 @@ export default function VisualCartEditorPage() {
                           </span>
                           {showLiveDot ? (
                             <span className="upcart-nav-dot" title="Active" />
-                          ) : item.widgetType && disabled ? (
+                          ) : !isAlwaysOnNav && item.widgetType && disabled ? (
                             <span className="upcart-nav-dot is-off" title="Disabled" />
                           ) : null}
                         </button>

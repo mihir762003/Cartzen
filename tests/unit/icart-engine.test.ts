@@ -1476,7 +1476,7 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
             enabled: true,
             position: 3,
             config: {
-              heading: "Complete the look",
+              heading: "",
               layout: "carousel",
               products: [
                 { shopifyProductId: "gid://shopify/Product/10", title: "Ribbed Crew Socks", priceCents: 637, variants: [{ id: "gid://shopify/ProductVariant/101", title: "Default Title", priceCents: 637, availableForSale: true }] },
@@ -1784,6 +1784,8 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     ciFd.set("emptyCartCtaUrl", "/collections/gifts");
     ciFd.set("emptyCartCtaBgColor", "#AA1122");
     ciFd.set("emptyCartCtaTextColor", "#FFFFFF");
+    ciFd.set("emptyCartCtaBorderColor", "#112233");
+    ciFd.set("emptyCartCtaRadiusPx", "14");
     ciFd.set("showEmptyOrbitalDecor", "on");
     ciFd.set("showEmptyCartBanner", "on");
     ciFd.set("emptyCartBannerText", "CUSTOM EMPTY BANNER");
@@ -1862,6 +1864,8 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(html).toContain('href="/collections/gifts"');
     expect(html).toContain("VIP PERKS");
     expect(html).toContain("background:#AA1122");
+    expect(html).toContain("border:1.5px solid #112233");
+    expect(html).toContain("border-radius:14px");
 
     // Mobile drawer position: defaults to "drawer", supports "bottom" sheet
     expect(parseCartDesign({}).mobileDrawerPosition).toBe("drawer");
@@ -1997,5 +2001,299 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(realAddonHtml).toContain('<span class="ic-items-cnt">1 item</span>');
     expect(realAddonHtml).toContain("$34.99");
     expect(realAddonHtml).not.toContain('data-icart-key="k99"');
+
+    // Upsell accordion CSS & nav arrow classes for collapsed down-arrow behavior
+    expect(html).not.toContain("ic-up-arr is-prev");
+    const upHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          {
+            id: "w-up",
+            widgetType: "PRODUCT_UPSELL",
+            enabled: true,
+            position: 1,
+            config: {
+              heading: "You May Also Like",
+              layout: "carousel",
+              products: [
+                { shopifyProductId: "gid://shopify/Product/201", title: "Item A", priceCents: 1000, variants: [{ id: "gid://shopify/ProductVariant/301", title: "Default Title", priceCents: 1000, availableForSale: true }] },
+                { shopifyProductId: "gid://shopify/Product/202", title: "Item B", priceCents: 2000, variants: [{ id: "gid://shopify/ProductVariant/302", title: "Default Title", priceCents: 2000, availableForSale: true }] },
+              ],
+            },
+          },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: false },
+    );
+    expect(upHtml).toContain("ic-up-arr is-prev");
+    expect(upHtml).toContain("ic-up-arr is-next");
+    expect(upHtml).toContain('<div class="ic-up">');
+
+    // Admin validation and storefront defaultOpen for PRODUCT_UPSELL & DISCOUNT_BOX accordions
+    const upDefFd = new FormData();
+    upDefFd.set("title", "You May Also Like");
+    upDefFd.set("enabled", "on");
+    upDefFd.set("defaultOpen", "false");
+    const parsedUp = parseWidgetUpdateInput("PRODUCT_UPSELL", upDefFd);
+    expect(parsedUp.ok).toBe(true);
+    if (parsedUp.ok) expect(parsedUp.data.configJson.defaultOpen).toBe(false);
+
+    const dbDefFd = new FormData();
+    dbDefFd.set("title", "Discount Codes");
+    dbDefFd.set("enabled", "on");
+    dbDefFd.set("defaultOpen", "true");
+    const parsedDb = parseWidgetUpdateInput("DISCOUNT_BOX", dbDefFd);
+    expect(parsedDb.ok).toBe(true);
+    if (parsedDb.ok) expect(parsedDb.data.configJson.defaultOpen).toBe(true);
+
+    const defAccordionHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          {
+            id: "w-up",
+            widgetType: "PRODUCT_UPSELL",
+            enabled: true,
+            position: 1,
+            config: {
+              ...(parsedUp.ok ? parsedUp.data.configJson : {}),
+              products: [
+                { shopifyProductId: "gid://shopify/Product/201", title: "Item A", priceCents: 1000, variants: [{ id: "gid://shopify/ProductVariant/301", title: "Default Title", priceCents: 1000, availableForSale: true }] },
+              ],
+            },
+          },
+          {
+            id: "w-db",
+            widgetType: "DISCOUNT_BOX",
+            enabled: true,
+            position: 2,
+            config: parsedDb.ok ? parsedDb.data.configJson : {},
+          },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: null, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: null },
+    );
+    expect(defAccordionHtml).toContain('<div class="ic-up">');
+    expect(defAccordionHtml).not.toContain('<div class="ic-up is-open">');
+    expect(defAccordionHtml).toContain('<div class="icart-w-discount is-open">');
+
+    // Celebration __icartParty mounts stars & hearts on parent overlay (survives drw.innerHTML resets)
+    const partyStore: Record<string, string> = {};
+    const partySandbox: Record<string, unknown> = {
+      window: {},
+      document: {
+        documentElement: { lang: "en-US" },
+        createElement: () => {
+          const el: Record<string, unknown> = {
+            children: [] as unknown[],
+            className: "",
+            style: { cssText: "" },
+            innerHTML: "",
+            setAttribute: () => {},
+            appendChild(c: unknown) { (this.children as unknown[]).push(c); },
+            animate: () => {},
+            remove: () => {},
+            querySelector: () => null,
+          };
+          return el;
+        },
+      },
+      navigator: { language: "en-US" },
+      getComputedStyle: () => ({ position: "static" }),
+      sessionStorage: {
+        getItem: (k: string) => partyStore[k] ?? null,
+        setItem: (k: string, v: string) => { partyStore[k] = v; },
+      },
+      setTimeout,
+      Intl,
+    };
+    partySandbox.window = partySandbox;
+    vm.runInNewContext(sharedCode, partySandbox);
+    const parentEl: Record<string, unknown> = {
+      children: [] as unknown[],
+      style: {},
+      appendChild(c: unknown) { (this.children as unknown[]).push(c); },
+      querySelector: () => null,
+    };
+    const drwEl = {
+      parentElement: parentEl,
+      animate: () => {},
+      querySelector: () => null,
+    };
+    const partyFn = (partySandbox.window as { __icartParty: (ev: unknown, host: unknown) => void }).__icartParty;
+    partyFn({ unlocked: [{ id: "tier-shipping" }] }, drwEl);
+    expect((parentEl.children as unknown[]).length).toBe(1);
+    const layer = (parentEl.children as Array<{ children: Array<{ innerHTML: string }> }>)[0];
+    expect(layer.children.length).toBe(48);
+    expect(layer.children.some((c) => c.innerHTML.includes("M12 2l2.9 6.26"))).toBe(true); // star
+    expect(layer.children.some((c) => c.innerHTML.includes("M12 21.35"))).toBe(true); // heart
+
+    // EXPRESS CHECKOUT payment marquee when > 4 icons + admin autoplay settings
+    const mqFd = new FormData();
+    mqFd.set("title", "Trust Badges");
+    mqFd.set("enabled", "on");
+    mqFd.set("hasTrustBarField", "1");
+    mqFd.set("hasPaymentGatewaysField", "1");
+    mqFd.set("showPaymentIcons", "on");
+    for (const gw of ["Meta Pay", "Amazon Pay", "Apple Pay", "PayPal", "Shop Pay", "Google Pay"]) {
+      mqFd.append("paymentGateways", gw);
+    }
+    mqFd.set("hasPaymentMarqueeField", "1");
+    mqFd.set("autoplayPaymentSlider", "on");
+    mqFd.set("paymentMarqueeMode", "auto");
+    mqFd.set("paymentMarqueeSpeedSec", "12");
+    const parsedMq = parseWidgetUpdateInput("TRUST_BADGES", mqFd);
+    expect(parsedMq.ok).toBe(true);
+    if (!parsedMq.ok) return;
+    expect(parsedMq.data.configJson.autoplayPaymentSlider).toBe(true);
+    expect(parsedMq.data.configJson.paymentMarqueeMode).toBe("auto");
+    expect(parsedMq.data.configJson.paymentMarqueeSpeedSec).toBe(12);
+
+    const mqHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-tb", widgetType: "TRUST_BADGES", enabled: true, position: 2, config: parsedMq.data.configJson },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: null, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: null },
+    );
+    expect(mqHtml).toContain('class="ic-pp-mq" style="--ic-mq-dur:12s"');
+    expect(mqHtml).toContain('class="ic-pp-track"');
+    expect(mqHtml).toContain('class="ic-pp-grp" aria-hidden="true"');
+
+    // Disabling autoplay falls back to static grid even with 6 icons
+    const noMqHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-tb", widgetType: "TRUST_BADGES", enabled: true, position: 2, config: { ...parsedMq.data.configJson, autoplayPaymentSlider: false } },
+        ],
+      },
+      false,
+      { cart, cartLoading: false, pbEv, code: "", discOpen: null, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [], upIdx: 0, upOpen: null },
+    );
+    expect(noMqHtml).not.toContain('class="ic-pp-mq"');
+    expect(noMqHtml).toContain('<div class="ic-pp">');
+
+    // Custom PRODUCT_UPSELL heading, sourceMode (related vs manual), and Empty Cart display
+    const relFd = new FormData();
+    relFd.set("title", "You May Also Like");
+    relFd.set("enabled", "on");
+    relFd.set("heading", "Frequently Bought Together");
+    relFd.set("sourceMode", "related");
+    relFd.set("showInEmptyCart", "on"); // must be forced false when sourceMode is related
+    const parsedRel = parseWidgetUpdateInput("PRODUCT_UPSELL", relFd);
+    expect(parsedRel.ok).toBe(true);
+    if (!parsedRel.ok) return;
+    expect(parsedRel.data.configJson.heading).toBe("Frequently Bought Together");
+    expect(parsedRel.data.configJson.sourceMode).toBe("related");
+    expect(parsedRel.data.configJson.showInEmptyCart).toBe(false);
+
+    const manFd = new FormData();
+    manFd.set("title", "You May Also Like");
+    manFd.set("enabled", "on");
+    manFd.set("heading", "Store Favorites");
+    manFd.set("sourceMode", "manual");
+    manFd.set("showInEmptyCart", "on");
+    manFd.set(
+      "productsJson",
+      JSON.stringify([
+        {
+          shopifyProductId: "gid://shopify/Product/901",
+          title: "Manual Pick One",
+          handle: "manual-pick-one",
+          priceCents: 1500,
+          variants: [{ id: "gid://shopify/ProductVariant/9001", title: "Default Title", priceCents: 1500, availableForSale: true }],
+        },
+      ]),
+    );
+    const parsedMan = parseWidgetUpdateInput("PRODUCT_UPSELL", manFd);
+    expect(parsedMan.ok).toBe(true);
+    if (!parsedMan.ok) return;
+    expect(parsedMan.data.configJson.heading).toBe("Store Favorites");
+    expect(parsedMan.data.configJson.sourceMode).toBe("manual");
+    expect(parsedMan.data.configJson.showInEmptyCart).toBe(true);
+
+    // Populated cart with manual source renders custom heading & selected products (ignoring recs)
+    const manPopHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-up", widgetType: "PRODUCT_UPSELL", enabled: true, position: 2, config: parsedMan.data.configJson },
+        ],
+      },
+      false,
+      {
+        cart,
+        cartLoading: false,
+        pbEv: null,
+        code: "",
+        discOpen: false,
+        terms: false,
+        sel: {},
+        cmp: {},
+        money: (c: number) => H.moneyFmt(boot, c, cart),
+        timerStr: () => "10:00",
+        fx: 1,
+        trig: [],
+        upIdx: 0,
+        upOpen: true,
+        recs: [{ shopifyProductId: "gid://shopify/Product/888", title: "Auto Related Should Skip", priceCents: 900, variants: [{ id: "gid://shopify/ProductVariant/8881", title: "Default Title", priceCents: 900, availableForSale: true }] }],
+      },
+    );
+    expect(manPopHtml).toContain(">Store Favorites</h4>");
+    expect(manPopHtml).toContain("Manual Pick One");
+    expect(manPopHtml).not.toContain("Auto Related Should Skip");
+
+    // Empty cart shows manual products when showInEmptyCart=true, hides when false or when sourceMode=related
+    const emptyCartObj = { currency: "USD", item_count: 0, total_price: 0, original_total_price: 0, items: [] };
+    const manEmptyOnHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-up", widgetType: "PRODUCT_UPSELL", enabled: true, position: 2, config: parsedMan.data.configJson },
+        ],
+      },
+      false,
+      { cart: emptyCartObj, cartLoading: false, pbEv: null, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, emptyCartObj), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+    expect(manEmptyOnHtml).toContain(">Store Favorites</h4>");
+    expect(manEmptyOnHtml).toContain("Manual Pick One");
+
+    const manEmptyOffHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-up", widgetType: "PRODUCT_UPSELL", enabled: true, position: 2, config: { ...parsedMan.data.configJson, showInEmptyCart: false } },
+        ],
+      },
+      false,
+      { cart: emptyCartObj, cartLoading: false, pbEv: null, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, emptyCartObj), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: true },
+    );
+    expect(manEmptyOffHtml).not.toContain("Manual Pick One");
+
+    const relEmptyHtml = renderHtml(
+      {
+        design: {},
+        widgets: [
+          { id: "w-it", widgetType: "CART_ITEMS", enabled: true, position: 1, config: {} },
+          { id: "w-up", widgetType: "PRODUCT_UPSELL", enabled: true, position: 2, config: { ...parsedRel.data.configJson, showInEmptyCart: true, products: [{ shopifyProductId: "gid://shopify/Product/901", title: "Should Never Show Related Empty", priceCents: 1500, variants: [] }] } },
+        ],
+      },
+      false,
+      { cart: emptyCartObj, cartLoading: false, pbEv: null, code: "", discOpen: false, terms: false, sel: {}, cmp: {}, money: (c: number) => H.moneyFmt(boot, c, emptyCartObj), timerStr: () => "10:00", fx: 1, trig: [], upIdx: 0, upOpen: true, recs: [{ shopifyProductId: "gid://shopify/Product/777", title: "Related Empty Hidden", priceCents: 1200, variants: [] }] },
+    );
+    expect(relEmptyHtml).not.toContain("Frequently Bought Together");
+    expect(relEmptyHtml).not.toContain("Related Empty Hidden");
   });
 });
