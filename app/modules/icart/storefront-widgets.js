@@ -19,7 +19,6 @@
     const isEmptyCart = !visItems.length;
     const addonOn = addonLineQty > 0 || (cart.attributes?._icart_addon === "yes" && !isEmptyCart);
     const termsBlocked = Boolean(adW && adCfg.enableTermsCheckbox && !terms);
-    const hasFreeShip = Boolean(pbEv?.unlocked?.some((u) => u.rewardType === "FREE_SHIPPING"));
     const isGiftItem = (it) => it?.properties?._icart_gift === "true" || it?.properties?._icart_gift === true;
     let giftOrigSum = 0, giftFinalSum = 0;
     for (const it of cart.items || []) {
@@ -34,7 +33,28 @@
     const cartTotal = Number(cart.total_price || 0), origTotal = Number(cart.original_total_price || cartTotal);
     const shopifyTotalDisc = Math.max(0, Number(cart.total_discount || 0), origTotal - cartTotal);
     const paidShopifyDisc = Math.max(0, shopifyTotalDisc - giftAppliedDisc);
-    const extraDisc = paidShopifyDisc > 0 ? 0 : (pbEv ? pbEv.disc : 0);
+    let linePaidSub = 0, lineFinAll = 0;
+    for (const it of cart.items || []) {
+      const q = Number(it.quantity || 0);
+      const lf = Number(it.final_line_price ?? (Number(it.price || 0) * q));
+      lineFinAll += lf;
+      if (!isGiftItem(it) && !isAddonItem(it)) linePaidSub += lf;
+    }
+    const orderLevelShopifyDisc = Math.max(0, lineFinAll - cartTotal);
+    const paidSub = Math.max(0, pbEv && typeof pbEv.paidSub === "number" ? pbEv.paidSub : linePaidSub);
+    const effectivePaidSub = paidShopifyDisc > 0 ? Math.max(0, paidSub - orderLevelShopifyDisc) : paidSub;
+    const normCode = String(code || "").trim().toUpperCase();
+    const shopifyAppTitles = [
+      ...(cart.cart_level_discount_applications || []).map((a) => String(a?.title || a?.code || "").trim().toUpperCase()),
+      ...(cart.items || []).filter((it) => !isGiftItem(it)).flatMap((it) => (it.line_level_discount_allocations || []).map((a) => String(a.discount_application?.title || "").trim().toUpperCase())),
+    ].filter(Boolean);
+    const codeAppliedInShopify = Boolean(normCode && shopifyAppTitles.includes(normCode));
+    const trigEv = H.evalTriggered ? H.evalTriggered(trig, effectivePaidSub, codeAppliedInShopify ? "" : code, fx || 1, paidShopifyDisc > 0 ? 0 : (pbEv ? pbEv.disc : 0)) : null;
+    const hasFreeShip = Boolean(pbEv?.unlocked?.some((u) => u.rewardType === "FREE_SHIPPING") || trigEv?.freeShip);
+    const extraPbDisc = paidShopifyDisc > 0 ? 0 : (pbEv ? pbEv.disc : 0);
+    const extraAutoDisc = paidShopifyDisc > 0 ? 0 : (trigEv ? trigEv.autoDisc : 0);
+    const extraCodeDisc = codeAppliedInShopify ? 0 : (trigEv ? trigEv.codeDisc : 0);
+    const extraDisc = extraPbDisc + extraAutoDisc + extraCodeDisc;
     const disc = paidShopifyDisc + extraDisc;
     const addonExtraCents = addonLineSum === 0 && addonOn && adCfg.enableProductAddon && !isEmptyCart
       ? Math.round(Number(adCfg.productAddonPriceCents ?? 499) * (fx || 1))
@@ -191,7 +211,20 @@
         } else if (w.widgetType === "DISCOUNT_BOX") {
           if (isEmptyCart) continue;
           const isDOpen = Boolean((typeof discOpen === "boolean" ? discOpen : Boolean(c.defaultOpen)) || code);
-          bd += `<div class="icart-w-discount${isDOpen ? " is-open" : ""}">${btn("ic-dhd", `data-icart-disc-toggle="1" aria-expanded="${isDOpen}"`, `<span class="ic-dhd-l"><span class="ic-dhd-ic">${ICO.tag15 || ICO.tag}</span><span>Add a discount code</span></span><span class="ic-dhd-ch">${ICO.ch}</span>`)}<div class="ic-dbody"><div class="ic-dr"><input type="text" class="ic-inp" data-icart-discount-input="1" value="${esc(code)}" placeholder="${esc(c.placeholder || "Enter promo / discount code")}" />${btn("ic-db", 'data-icart-discount-apply="1"', esc(c.applyButtonText || "Apply"))}</div>${code ? `<div class="ic-da"><span>Code <strong>${esc(code)}</strong> applies at checkout</span>${btn("ic-rm", 'data-icart-discount-clear="1" aria-label="Clear"', "&times;")}</div>` : ""}</div></div>`;
+          const codeStatusHtml = code
+            ? (trigEv?.matchedCodeRule
+                ? (trigEv.matchedCodeUnlocked
+                    ? (trigEv.matchedCodeRule.rewardType === "FREE_SHIPPING"
+                        ? `Code <strong>${esc(code)}</strong> unlocked Free Shipping`
+                        : trigEv.matchedCodeAmountCents > 0
+                          ? `Code <strong>${esc(code)}</strong> applied (-${money(trigEv.matchedCodeAmountCents)})`
+                          : `Code <strong>${esc(code)}</strong> applies at checkout`)
+                    : `Add <strong>${money(trigEv.shortfallCents)}</strong> more to unlock <strong>${esc(code)}</strong>`)
+                : codeAppliedInShopify
+                  ? `Code <strong>${esc(code)}</strong> applied`
+                  : `Code <strong>${esc(code)}</strong> applies at checkout`)
+            : "";
+          bd += `<div class="icart-w-discount${isDOpen ? " is-open" : ""}">${btn("ic-dhd", `data-icart-disc-toggle="1" aria-expanded="${isDOpen}"`, `<span class="ic-dhd-l"><span class="ic-dhd-ic">${ICO.tag15 || ICO.tag}</span><span>Add a discount code</span></span><span class="ic-dhd-ch">${ICO.ch}</span>`)}<div class="ic-dbody"><div class="ic-dr"><input type="text" class="ic-inp" data-icart-discount-input="1" value="${esc(code)}" placeholder="${esc(c.placeholder || "Enter promo / discount code")}" />${btn("ic-db", 'data-icart-discount-apply="1"', esc(c.applyButtonText || "Apply"))}</div>${code ? `<div class="ic-da"><span>${codeStatusHtml}</span>${btn("ic-rm", 'data-icart-discount-clear="1" aria-label="Clear"', "&times;")}</div>` : ""}</div></div>`;
         } else if (w.widgetType === "TRUST_BADGES") {
           if (isEmptyCart) continue;
           const gws = Array.isArray(c.paymentGateways) && c.paymentGateways.length ? c.paymentGateways : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"];
@@ -214,13 +247,23 @@
         } else if (w.widgetType === "CHECKOUT_BUTTON") {
           if (isEmptyCart) continue;
           const lineDiscTitle = (cart.items || []).filter((it) => !isGiftItem(it)).flatMap((it) => it.line_level_discount_allocations || []).map((a) => a.discount_application?.title).find(Boolean) || "";
-          const tierItems = pbEv?.discItems || [];
-          const showStackedRows = tierItems.length > 1 && (extraDisc > 0 || Math.abs(paidShopifyDisc - (pbEv?.disc || 0)) <= 2);
-          const singleTierTitle = tierItems.length === 1 ? tierItems[0].title : "";
-          const activeCode = code || cart.cart_level_discount_applications?.[0]?.title || lineDiscTitle || (disc > 0 ? singleTierTitle || trig?.[0]?.code : "") || "";
-          const discRowsHtml = showStackedRows
-            ? tierItems.map((dIt) => `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(dIt.title)}</span></span><span class="ic-savtxt">-${money(dIt.amount)}</span></div>`).join("") + (code ? `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(code)}</span></span><span class="ic-savtxt">Code ready</span></div>` : "")
-            : (disc > 0 || code ? `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(activeCode || "Discount")}</span></span><span class="ic-savtxt">-${money(disc)}</span></div>` : "");
+          const tierItems = extraPbDisc > 0 ? (pbEv?.discItems || []) : [];
+          const autoItems = extraAutoDisc > 0 ? (trigEv?.autoItems || []) : [];
+          const codeItems = extraCodeDisc > 0 ? (trigEv?.codeItems || []) : [];
+          const allExtraItems = [...tierItems, ...autoItems, ...codeItems];
+          const activeCode = code || cart.cart_level_discount_applications?.[0]?.title || lineDiscTitle || (disc > 0 ? (pbEv?.discItems?.[0]?.title || trigEv?.autoItems?.[0]?.title || trig?.[0]?.code) : "") || "";
+          let discRowsHtml = "";
+          if (paidShopifyDisc > 0) {
+            discRowsHtml += `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(cart.cart_level_discount_applications?.[0]?.title || lineDiscTitle || "Shopify Discount")}</span></span><span class="ic-savtxt">-${money(paidShopifyDisc)}</span></div>`;
+            discRowsHtml += codeItems.map((cIt) => `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(cIt.title)}</span></span><span class="ic-savtxt">-${money(cIt.amount)}</span></div>`).join("");
+          } else if (allExtraItems.length > 0) {
+            discRowsHtml += allExtraItems.map((dIt) => `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(dIt.title)}</span></span><span class="ic-savtxt">-${money(dIt.amount)}</span></div>`).join("");
+          } else if (disc > 0 || code) {
+            discRowsHtml += `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(activeCode || "Discount")}</span></span><span class="ic-savtxt">-${money(disc)}</span></div>`;
+          }
+          if (code && !codeAppliedInShopify && !codeItems.length && !(paidShopifyDisc > 0 && normCode === String(cart.cart_level_discount_applications?.[0]?.title || lineDiscTitle || "").trim().toUpperCase()) && !trigEv?.shortfallCents) {
+            discRowsHtml += `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(code)}</span></span><span class="ic-savtxt">Code ready</span></div>`;
+          }
           const rawCont = c.continueShoppingText || "";
           const contTxt = !rawCont || /^continue shopping$/i.test(rawCont.trim()) ? "Continue Shopping" : rawCont;
           const rawCo = c.checkoutText || "";

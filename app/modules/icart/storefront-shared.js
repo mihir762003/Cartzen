@@ -196,7 +196,59 @@
       const tmplMsg = next.titleBeforeAchieving ? next.titleBeforeAchieving.replace(/\{AMOUNT\}/gi, amtOnly) : "";
       msg = tmplMsg || (unlocked.length ? `Unlocked ${unlocked[unlocked.length - 1].title}. Add ${remStr} for ${next.title}.` : `Add ${remStr} to unlock ${next.title}`);
     } else msg = pb.completionText || `${unlocked.map((t) => t.title).join(" & ")} Unlocked`;
-    return { tiers, unlocked, pct, msg, disc, discItems, addG, remG, fx };
+    return { tiers, unlocked, pct, msg, disc, discItems, addG, remG, fx, paidSub };
+  };
+
+  const evalTriggered = (trigList, paidSub, enteredCode, fx, existingDisc) => {
+    const active = (Array.isArray(trigList) ? trigList : []).filter((d) => d && d.status === "ACTIVE");
+    const normCode = String(enteredCode || "").trim().toUpperCase();
+    const rate = Number(fx || 1) || 1;
+    let runningDisc = Math.max(0, Math.round(Number(existingDisc || 0)));
+    let autoDisc = 0, codeDisc = 0, freeShip = false;
+    const autoItems = [], codeItems = [];
+    const methodOf = (d) => (d.applicationMethod === "AUTOMATIC" || d.applicationMethod === "CODE" ? d.applicationMethod : (d.rewardType === "FREE_GIFT" ? "AUTOMATIC" : "CODE"));
+    const calcAmt = (rule) => {
+      const rem = Math.max(0, paidSub - runningDisc);
+      if (rem <= 0) return 0;
+      let raw = 0;
+      if (rule.rewardType === "PERCENTAGE" && Number(rule.rewardValue) > 0) raw = Math.round((rem * Math.min(95, Number(rule.rewardValue))) / 100);
+      else if (rule.rewardType === "FIXED_AMOUNT" && Number(rule.rewardValue) > 0) raw = Math.round(Number(rule.rewardValue) * rate);
+      return Math.max(0, Math.min(rem, raw));
+    };
+    for (const rule of active) {
+      if (methodOf(rule) !== "AUTOMATIC") continue;
+      const minC = Math.round(Math.max(0, Number(rule.triggerMinCents || 0)) * rate);
+      if (paidSub <= 0 || paidSub < minC) continue;
+      if (rule.rewardType === "FREE_SHIPPING") { freeShip = true; continue; }
+      const amt = calcAmt(rule);
+      if (amt > 0) {
+        runningDisc += amt;
+        autoDisc += amt;
+        autoItems.push({ id: `trig-${rule.id}`, title: rule.title || rule.code || "Cart Discount", amount: amt, code: rule.code || "" });
+      }
+    }
+    let matchedCodeRule = null, matchedCodeUnlocked = false, shortfallCents = 0, matchedCodeAmountCents = 0;
+    if (normCode) {
+      matchedCodeRule = active.find((d) => methodOf(d) === "CODE" && String(d.code || "").trim().toUpperCase() === normCode) || null;
+      if (matchedCodeRule) {
+        const minC = Math.round(Math.max(0, Number(matchedCodeRule.triggerMinCents || 0)) * rate);
+        if (paidSub > 0 && paidSub >= minC) {
+          matchedCodeUnlocked = true;
+          if (matchedCodeRule.rewardType === "FREE_SHIPPING") freeShip = true;
+          else {
+            matchedCodeAmountCents = calcAmt(matchedCodeRule);
+            if (matchedCodeAmountCents > 0) {
+              runningDisc += matchedCodeAmountCents;
+              codeDisc += matchedCodeAmountCents;
+              codeItems.push({ id: `code-${matchedCodeRule.id}`, title: matchedCodeRule.code || matchedCodeRule.title || normCode, amount: matchedCodeAmountCents, code: matchedCodeRule.code || normCode });
+            }
+          }
+        } else {
+          shortfallCents = Math.max(0, minC - paidSub);
+        }
+      }
+    }
+    return { autoDisc, codeDisc, disc: autoDisc + codeDisc, autoItems, codeItems, freeShip, matchedCodeRule, matchedCodeUnlocked, shortfallCents, matchedCodeAmountCents };
   };
 
   const renderBubble = (ov, cart, isOpen) => {
@@ -822,7 +874,7 @@
 
   window.__icartSyncCount = syncCount;
   if (window.__icartG) window.__icartG.syncCount = syncCount;
-  window.__icartH = { esc, gid, fxRate, moneyFmt, timerFmt, timerPct, applyCss, designOf, vars, evalProgress, renderBubble, ICO, btn, rHeader, rTrust, rPay2, isAddon, syncCount };
+  window.__icartH = { esc, gid, fxRate, moneyFmt, timerFmt, timerPct, applyCss, designOf, vars, evalProgress, evalTriggered, renderBubble, ICO, btn, rHeader, rTrust, rPay2, isAddon, syncCount };
   window.__icartPay = payIco3;
   window.__icartParty = party;
   window.__icartOnWidgetsReady?.();

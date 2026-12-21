@@ -371,12 +371,21 @@ export interface StoreTriggeredDiscount {
   code: string;
   title: string;
   status: "DRAFT" | "ACTIVE";
+  applicationMethod?: "CODE" | "AUTOMATIC";
   triggerMinCents: number;
   rewardType: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_GIFT" | "FREE_SHIPPING";
   rewardValue: number;
   giftProductId?: string | null;
   giftTitle?: string | null;
   shopifyDiscountId?: string | null;
+  syncVersion?: number;
+}
+
+export function resolveTriggeredDiscountMethod(
+  d: Pick<StoreTriggeredDiscount, "applicationMethod" | "rewardType">,
+): "CODE" | "AUTOMATIC" {
+  if (d.rewardType === "FREE_GIFT") return "AUTOMATIC";
+  return d.applicationMethod === "AUTOMATIC" ? "AUTOMATIC" : "CODE";
 }
 
 export interface DiscountCombinations {
@@ -393,7 +402,7 @@ export interface ShopICartMeta {
 
 export const DEFAULT_SHOP_ICART_META: ShopICartMeta = {
   discountCombinations: {
-    productDiscounts: false,
+    productDiscounts: true,
     orderDiscounts: true,
     shippingDiscounts: true,
   },
@@ -408,11 +417,24 @@ export function parseShopICartMeta(raw: unknown): ShopICartMeta {
   const td = Array.isArray(o.triggeredDiscounts) ? o.triggeredDiscounts : [];
   return {
     discountCombinations: {
-      productDiscounts: Boolean(dc.productDiscounts),
+      productDiscounts: dc.productDiscounts === undefined ? true : Boolean(dc.productDiscounts),
       orderDiscounts: dc.orderDiscounts !== false,
       shippingDiscounts: dc.shippingDiscounts !== false,
     },
-    triggeredDiscounts: td as StoreTriggeredDiscount[],
+    triggeredDiscounts: td.map((item) => {
+      const rec = (item ?? {}) as Record<string, unknown>;
+      const rewardType = String(rec.rewardType || "PERCENTAGE") as StoreTriggeredDiscount["rewardType"];
+      const method = rewardType === "FREE_GIFT"
+        ? "AUTOMATIC"
+        : rec.applicationMethod === "AUTOMATIC"
+          ? "AUTOMATIC"
+          : "CODE";
+      return {
+        ...(rec as unknown as StoreTriggeredDiscount),
+        rewardType,
+        applicationMethod: method,
+      };
+    }),
     stickyCustomCss: typeof o.stickyCustomCss === "string" ? o.stickyCustomCss : "",
   };
 }
@@ -612,4 +634,125 @@ export function formatMoneyCents(
   } catch {
     return (cents / 100).toFixed(2);
   }
+}
+
+export interface EvaluatedTriggeredDiscountItem {
+  id: string;
+  code: string;
+  title: string;
+  method: "CODE" | "AUTOMATIC";
+  rewardType: StoreTriggeredDiscount["rewardType"];
+  amountCents: number;
+}
+
+export interface TriggeredDiscountsEvalResult {
+  appliedItems: EvaluatedTriggeredDiscountItem[];
+  totalDiscountCents: number;
+  freeShippingUnlocked: boolean;
+  matchedCodeRule: StoreTriggeredDiscount | null;
+  matchedCodeUnlocked: boolean;
+  shortfallCents: number;
+  matchedCodeAmountCents: number;
+}
+
+export function evaluateTriggeredDiscounts(params: {
+  discounts: StoreTriggeredDiscount[];
+  paidSubtotalCents: number;
+  enteredCode?: string | null;
+  existingDiscountCents?: number;
+  fxRate?: number;
+}): TriggeredDiscountsEvalResult {
+  const { discounts, paidSubtotalCents, enteredCode = "", existingDiscountCents = 0, fxRate = 1 } = params;
+  const active = (discounts || []).filter((d) => d.status === "ACTIVE");
+  const normEntered = String(enteredCode ?? "").trim().toUpperCase();
+
+  let runningDisc = Math.max(0, Math.round(existingDiscountCents));
+  let totalDiscountCents = 0;
+  let freeShippingUnlocked = false;
+  const appliedItems: EvaluatedTriggeredDiscountItem[] = [];
+
+  const calcAmt = (rule: StoreTriggeredDiscount) => {
+    const remaining = Math.max(0, paidSubtotalCents - runningDisc);
+    if (remaining <= 0) return 0;
+    let raw = 0;
+    if (rule.rewardType === "PERCENTAGE" && rule.rewardValue > 0) {
+      raw = Math.round((remaining * Math.min(95, Number(rule.rewardValue))) / 100);
+    } else if (rule.rewardType === "FIXED_AMOUNT" && rule.rewardValue > 0) {
+      raw = Math.round(Number(rule.rewardValue) * fxRate);
+    }
+    return Math.max(0, Math.min(remaining, raw));
+  };
+
+  for (const rule of active) {
+    if (resolveTriggeredDiscountMethod(rule) !== "AUTOMATIC") continue;
+    const minCents = Math.round(Math.max(0, Number(rule.triggerMinCents || 0)) * fxRate);
+    if (paidSubtotalCents < minCents || paidSubtotalCents <= 0) continue;
+    if (rule.rewardType === "FREE_SHIPPING") {
+      freeShippingUnlocked = true;
+      continue;
+    }
+    const amt = calcAmt(rule);
+    if (amt > 0) {
+      runningDisc += amt;
+      totalDiscountCents += amt;
+      appliedItems.push({
+        id: `trig-${rule.id}`,
+        code: rule.code,
+        title: rule.title || rule.code || "Cart Discount",
+        method: "AUTOMATIC",
+        rewardType: rule.rewardType,
+        amountCents: amt,
+      });
+    }
+  }
+
+  let matchedCodeRule: StoreTriggeredDiscount | null = null;
+  let matchedCodeUnlocked = false;
+  let shortfallCents = 0;
+  let matchedCodeAmountCents = 0;
+
+  if (normEntered) {
+    matchedCodeRule =
+      active.find(
+        (d) =>
+          resolveTriggeredDiscountMethod(d) === "CODE" &&
+          String(d.code || "").trim().toUpperCase() === normEntered,
+      ) ?? null;
+
+    if (matchedCodeRule) {
+      const minCents = Math.round(Math.max(0, Number(matchedCodeRule.triggerMinCents || 0)) * fxRate);
+      if (paidSubtotalCents > 0 && paidSubtotalCents >= minCents) {
+        matchedCodeUnlocked = true;
+        if (matchedCodeRule.rewardType === "FREE_SHIPPING") {
+          freeShippingUnlocked = true;
+        } else {
+          matchedCodeAmountCents = calcAmt(matchedCodeRule);
+          if (matchedCodeAmountCents > 0) {
+            runningDisc += matchedCodeAmountCents;
+            totalDiscountCents += matchedCodeAmountCents;
+            appliedItems.push({
+              id: `code-${matchedCodeRule.id}`,
+              code: matchedCodeRule.code,
+              title: matchedCodeRule.code || matchedCodeRule.title,
+              method: "CODE",
+              rewardType: matchedCodeRule.rewardType,
+              amountCents: matchedCodeAmountCents,
+            });
+          }
+        }
+      } else {
+        shortfallCents = Math.max(0, minCents - paidSubtotalCents);
+      }
+    }
+  }
+
+  return {
+    appliedItems,
+    totalDiscountCents,
+    freeShippingUnlocked,
+    matchedCodeRule,
+    matchedCodeUnlocked,
+    shortfallCents,
+    matchedCodeAmountCents,
+  };
 }

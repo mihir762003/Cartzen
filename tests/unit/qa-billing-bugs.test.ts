@@ -34,7 +34,12 @@ import {
   type PlanTierValue,
 } from "../../app/modules/entitlements/shared";
 import { DEFAULT_CART_DESIGN } from "../../app/modules/icart/shared";
-import { syncICartToStorefront } from "../../app/modules/icart/sync-icart.server";
+import {
+  deleteTriggeredDiscountRule,
+  ensureUnifiedDiscountSynced,
+  syncICartToStorefront,
+  toggleTriggeredDiscountRule,
+} from "../../app/modules/icart/sync-icart.server";
 import type { ShopScope } from "../../app/modules/tenancy/shop-scope.server";
 import { handleTrackEventRequest } from "../../app/modules/analytics/track.server";
 import { DiscountClass } from "../../extensions/cartzen-discount/generated/api";
@@ -70,9 +75,11 @@ function makeMockScope(overrides?: {
     code: string;
     title: string;
     status: "DRAFT" | "ACTIVE";
+    applicationMethod?: "CODE" | "AUTOMATIC";
     triggerMinCents: number;
     rewardType: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_GIFT" | "FREE_SHIPPING";
     rewardValue: number;
+    shopifyDiscountId?: string | null;
   }>;
   monthlyEventCount?: number;
 }) {
@@ -80,6 +87,7 @@ function makeMockScope(overrides?: {
   const templates = overrides?.templates ?? [];
   const recordedEvents: Array<Record<string, unknown>> = [];
   const updatedTemplates: Array<Record<string, unknown>> = [];
+  let currentTriggeredDiscounts = overrides?.triggeredDiscounts ?? [];
 
   const scope = {
     shopId: "shop_test_1",
@@ -119,9 +127,13 @@ function makeMockScope(overrides?: {
           orderDiscounts: true,
           shippingDiscounts: true,
         },
-        triggeredDiscounts: overrides?.triggeredDiscounts ?? [],
+        triggeredDiscounts: currentTriggeredDiscounts,
         stickyCustomCss: overrides?.stickyCustomCss ?? "",
       })),
+      update: vi.fn(async (patch: { triggeredDiscounts?: typeof currentTriggeredDiscounts }) => {
+        if (patch?.triggeredDiscounts) currentTriggeredDiscounts = patch.triggeredDiscounts;
+        return null;
+      }),
     },
     cartTemplates: {
       list: vi.fn(async () => templates),
@@ -450,6 +462,11 @@ describe("Confirmed Bug Regression Suite (BUG-001 to BUG-006)", () => {
                 automaticAppDiscount: { discountId: "gid://shopify/DiscountAutomaticNode/77" },
                 userErrors: [],
               },
+              discountCodeBasicCreate: {
+                codeDiscountNode: { id: "gid://shopify/DiscountCodeNode/88" },
+                userErrors: [],
+              },
+              codeDiscountNodeByCode: null,
               metafieldsSet: { metafields: [{ id: "m1" }], userErrors: [] },
             },
           }),
@@ -465,15 +482,26 @@ describe("Confirmed Bug Regression Suite (BUG-001 to BUG-006)", () => {
           code: "VIP20",
           title: "VIP $20 Off",
           status: "ACTIVE",
+          applicationMethod: "AUTOMATIC",
           triggerMinCents: 12000,
           rewardType: "FIXED_AMOUNT",
           rewardValue: 2000,
+        },
+        {
+          id: "td-code",
+          code: "WELCOME10",
+          title: "WELCOME10 · 30$ CART DRAWER",
+          status: "ACTIVE",
+          triggerMinCents: 3000,
+          rewardType: "PERCENTAGE",
+          rewardValue: 10,
         },
         {
           id: "td-draft",
           code: "DRAFT50",
           title: "Draft 50%",
           status: "DRAFT",
+          applicationMethod: "AUTOMATIC",
           triggerMinCents: 5000,
           rewardType: "PERCENTAGE",
           rewardValue: 50,
@@ -494,7 +522,9 @@ describe("Confirmed Bug Regression Suite (BUG-001 to BUG-006)", () => {
     });
 
     const res = await syncICartToStorefront(mockAdmin as never, scope, "gid://shopify/Shop/1");
-    expect(res.syncedDiscounts).toBe(1);
+    expect(res.syncedDiscounts).toBe(2);
+    const codeCreateCall = adminCalls.find((c) => c.query.includes("discountCodeBasicCreate"));
+    expect(codeCreateCall).toBeDefined();
     const fnMetaCall = adminCalls.find(
       (c) =>
         c.query.includes("metafieldsSet") &&
@@ -652,5 +682,174 @@ describe("Confirmed Bug Regression Suite (BUG-001 to BUG-006)", () => {
     expect(dashboardSrc).toContain("addonsRevenueCents");
     expect(dashboardSrc).toContain("storefrontPreviewUrl");
     expect(dashboardSrc).toContain("target=\"_blank\"");
+  });
+
+  it("toggles code discounts between ACTIVE and DRAFT (deactivating/activating in Shopify) and deletes cleanly", async () => {
+    const adminQueries: string[] = [];
+    const mockAdmin = {
+      graphql: vi.fn(async (query: string) => {
+        adminQueries.push(query);
+        return {
+          json: async () => ({
+            data: {
+              shopifyFunctions: { nodes: [] },
+              discountNodes: { nodes: [] },
+              discountCodeBasicUpdate: {
+                codeDiscountNode: { id: "gid://shopify/DiscountCodeNode/99" },
+                userErrors: [],
+              },
+              discountCodeDeactivate: { userErrors: [] },
+              discountCodeActivate: { userErrors: [] },
+              discountCodeDelete: { deletedCodeDiscountId: "gid://shopify/DiscountCodeNode/99" },
+              metafieldsSet: { metafields: [{ id: "m1" }], userErrors: [] },
+            },
+          }),
+        };
+      }),
+    };
+
+    const { scope } = makeMockScope({
+      planTier: "GROWTH",
+      triggeredDiscounts: [
+        {
+          id: "d-1",
+          code: "WELCOME10",
+          title: "30$ CART DRAWER",
+          status: "ACTIVE",
+          applicationMethod: "CODE",
+          triggerMinCents: 3000,
+          rewardType: "PERCENTAGE",
+          rewardValue: 10,
+          shopifyDiscountId: "gid://shopify/DiscountCodeNode/99",
+        },
+      ],
+    });
+
+    const draftRes = await toggleTriggeredDiscountRule(
+      mockAdmin as never,
+      scope,
+      "gid://shopify/Shop/1",
+      "d-1",
+    );
+    expect(draftRes.status).toBe("DRAFT");
+    expect(adminQueries.some((q) => q.includes("discountCodeDeactivate"))).toBe(true);
+    expect((await scope.icartMeta.get()).triggeredDiscounts[0].status).toBe("DRAFT");
+
+    const activeRes = await toggleTriggeredDiscountRule(
+      mockAdmin as never,
+      scope,
+      "gid://shopify/Shop/1",
+      "d-1",
+    );
+    expect(activeRes.status).toBe("ACTIVE");
+    expect(adminQueries.some((q) => q.includes("discountCodeActivate"))).toBe(true);
+    expect((await scope.icartMeta.get()).triggeredDiscounts[0].status).toBe("ACTIVE");
+
+    const delRes = await deleteTriggeredDiscountRule(
+      mockAdmin as never,
+      scope,
+      "gid://shopify/Shop/1",
+      "d-1",
+    );
+    expect(delRes.ok).toBe(true);
+    expect(adminQueries.some((q) => q.includes("discountCodeDelete"))).toBe(true);
+    expect((await scope.icartMeta.get()).triggeredDiscounts).toHaveLength(0);
+  });
+
+  it("forces productDiscounts combination on code discounts when Cartzen has active free gifts and upgrades stale syncVersion", async () => {
+    const codeCalls: Array<Record<string, unknown>> = [];
+    const mockAdmin = {
+      graphql: vi.fn(async (query: string, opts?: { variables?: Record<string, unknown> }) => {
+        if (query.includes("discountCodeBasicUpdate") && opts?.variables) {
+          codeCalls.push(opts.variables);
+        }
+        return {
+          json: async () => ({
+            data: {
+              shopifyFunctions: { nodes: [{ id: "gid://shopify/ShopifyFunction/1", apiType: "discount", title: "cartzen-discount" }] },
+              discountNodes: { nodes: [] },
+              discountAutomaticAppCreate: {
+                automaticAppDiscount: { discountId: "gid://shopify/DiscountAutomaticNode/77" },
+                userErrors: [],
+              },
+              discountCodeBasicUpdate: {
+                codeDiscountNode: { id: "gid://shopify/DiscountCodeNode/99" },
+                userErrors: [],
+              },
+              discountCodeActivate: { userErrors: [] },
+              metafieldsSet: { metafields: [{ id: "m1" }], userErrors: [] },
+            },
+          }),
+        };
+      }),
+    };
+
+    const { scope } = makeMockScope({
+      planTier: "GROWTH",
+      triggeredDiscounts: [
+        {
+          id: "d-welcome",
+          code: "WELCOME10",
+          title: "30$ CART DRAWER",
+          status: "ACTIVE",
+          applicationMethod: "CODE",
+          triggerMinCents: 3000,
+          rewardType: "PERCENTAGE",
+          rewardValue: 10,
+          shopifyDiscountId: "gid://shopify/DiscountCodeNode/99",
+        },
+      ],
+      templates: [
+        {
+          id: "t1",
+          name: "Main",
+          cartMode: "SLIDE_DRAWER",
+          status: "ACTIVE",
+          isDefault: true,
+          designJson: DEFAULT_CART_DESIGN,
+          widgets: [
+            {
+              id: "w-pb",
+              widgetType: "PROGRESS_BAR",
+              title: "Rewards Progress Bar",
+              position: 1,
+              enabled: true,
+              configJson: {
+                tiers: [
+                  {
+                    id: "t-gift",
+                    title: "Free Product",
+                    rewardType: "FREE_GIFT",
+                    thresholdType: "SUBTOTAL",
+                    thresholdValue: 20000,
+                    discountValue: 0,
+                    giftProductId: "gid://shopify/Product/123",
+                    giftVariantId: "gid://shopify/ProductVariant/456",
+                  },
+                ],
+              },
+            },
+          ],
+          discountSyncs: [
+            {
+              id: "s-1",
+              shopifyDiscountId: "gid://shopify/DiscountAutomaticNode/77",
+              syncKey: "cartzen-discount",
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await ensureUnifiedDiscountSynced(mockAdmin as never, scope, "gid://shopify/Shop/1");
+    expect(res.migrated).toBe(true);
+    expect(codeCalls).toHaveLength(1);
+    const basicInput = codeCalls[0].basicCodeDiscount as { combinesWith: Record<string, boolean> };
+    expect(basicInput.combinesWith).toEqual({
+      productDiscounts: true,
+      orderDiscounts: true,
+      shippingDiscounts: true,
+    });
+    expect((await scope.icartMeta.get()).triggeredDiscounts[0].syncVersion).toBe(2);
   });
 });

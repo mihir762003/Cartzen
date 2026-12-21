@@ -10,13 +10,16 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { checkTriggeredDiscountLimit } from "../modules/billing/billing.server";
 import {
   formatMoneyCents,
+  resolveTriggeredDiscountMethod,
   type ProgressBarWidgetConfig,
   type StoreTriggeredDiscount,
 } from "../modules/icart/shared";
 import {
   deleteICartAutomaticDiscounts,
+  deleteTriggeredDiscountRule,
   ensureUnifiedDiscountSynced,
   syncICartToStorefront,
+  toggleTriggeredDiscountRule,
 } from "../modules/icart/sync-icart.server";
 import { moneyToCents } from "../modules/icart/validation.server";
 import { fetchShopCurrency } from "../modules/products/shopify-products.server";
@@ -60,6 +63,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const code = String(formData.get("code") ?? "").trim().toUpperCase();
     const title = String(formData.get("title") ?? "").trim() || code;
     const rewardType = String(formData.get("rewardType") ?? "PERCENTAGE") as StoreTriggeredDiscount["rewardType"];
+    const rawMethod = String(formData.get("applicationMethod") ?? "CODE");
+    const applicationMethod: "CODE" | "AUTOMATIC" =
+      rewardType === "FREE_GIFT" || rawMethod === "AUTOMATIC" ? "AUTOMATIC" : "CODE";
     const triggerMinCents = moneyToCents(String(formData.get("triggerMin") ?? "75"));
     const rawVal = Number.parseFloat(String(formData.get("rewardValue") ?? "10")) || 10;
     const rewardValue =
@@ -75,7 +81,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       id: `disc-${Date.now().toString(36)}`,
       code,
       title,
-      status: String(formData.get("status") ?? "DRAFT") === "ACTIVE" ? "ACTIVE" : "DRAFT",
+      status: String(formData.get("status") ?? "ACTIVE") === "ACTIVE" ? "ACTIVE" : "DRAFT",
+      applicationMethod,
       triggerMinCents,
       rewardType,
       rewardValue,
@@ -83,29 +90,34 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await scope.icartMeta.update({
       triggeredDiscounts: [nextDiscount, ...meta.triggeredDiscounts],
     });
-    await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return { ok: true, message: `Created discount "${code}".` };
+    const sync = await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
+    if (!sync.ok && sync.warning) {
+      return { ok: true, message: `Created "${code}", Shopify sync note: ${sync.warning}` };
+    }
+    return {
+      ok: true,
+      message:
+        nextDiscount.status === "ACTIVE"
+          ? `Created & synced ${applicationMethod === "CODE" ? "Shopify discount code" : "automatic rule"} "${code}".`
+          : `Created draft discount "${code}".`,
+    };
   }
 
   if (intent === "toggle-discount") {
     const id = String(formData.get("id") ?? "");
-    const meta = await scope.icartMeta.get();
-    const updated = meta.triggeredDiscounts.map((d) =>
-      d.id === id ? { ...d, status: d.status === "ACTIVE" ? ("DRAFT" as const) : ("ACTIVE" as const) } : d,
-    );
-    await scope.icartMeta.update({ triggeredDiscounts: updated });
-    await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return { ok: true, message: "Discount status updated." };
+    const res = await toggleTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, id);
+    return {
+      ok: res.ok,
+      message: res.warning
+        ? `Discount ${res.status === "DRAFT" ? "moved to Draft" : "activated"} (${res.warning}).`
+        : `Discount ${res.status === "DRAFT" ? "moved to Draft & deactivated in Shopify" : "activated & synced to Shopify"}.`,
+    };
   }
 
   if (intent === "delete-discount") {
     const id = String(formData.get("id") ?? "");
-    const meta = await scope.icartMeta.get();
-    await scope.icartMeta.update({
-      triggeredDiscounts: meta.triggeredDiscounts.filter((d) => d.id !== id),
-    });
-    await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return { ok: true, message: "Discount deleted." };
+    await deleteTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, id);
+    return { ok: true, message: "Discount deleted from Cartzen and Shopify." };
   }
 
   if (intent === "save-combinations") {
@@ -199,22 +211,31 @@ export default function OffersAndDiscountsPage() {
       }),
   );
 
-  const triggeredRows = icartMeta.triggeredDiscounts.map((d) => ({
-    kind: "triggered" as const,
-    id: d.id,
-    isLive: d.status === "ACTIVE",
-    code: d.code,
-    subtitle: d.title,
-    triggerLabel: `Cart total (${formatMoneyCents(d.triggerMinCents, currencyCode)}+)`,
-    rewardLabel:
-      d.rewardType === "FREE_SHIPPING"
-        ? "Free shipping"
-        : d.rewardType === "FREE_GIFT"
-          ? "Free gift"
-          : d.rewardType === "PERCENTAGE"
-            ? `${d.rewardValue}% cart discount`
-            : `${formatMoneyCents(d.rewardValue, currencyCode)} off`,
-  }));
+  const triggeredRows = icartMeta.triggeredDiscounts.map((d) => {
+    const method = resolveTriggeredDiscountMethod(d);
+    const methodText =
+      method === "CODE"
+        ? d.shopifyDiscountId
+          ? "Promo Code · Shopify Synced"
+          : "Promo Code · Click Sync to Shopify"
+        : "Automatic (Cartzen Rewards)";
+    return {
+      kind: "triggered" as const,
+      id: d.id,
+      isLive: d.status === "ACTIVE",
+      code: d.code,
+      subtitle: `${d.title} (${methodText})`,
+      triggerLabel: `Cart total (${formatMoneyCents(d.triggerMinCents, currencyCode)}+)`,
+      rewardLabel:
+        d.rewardType === "FREE_SHIPPING"
+          ? "Free shipping"
+          : d.rewardType === "FREE_GIFT"
+            ? "Free gift"
+            : d.rewardType === "PERCENTAGE"
+              ? `${d.rewardValue}% cart discount`
+              : `${formatMoneyCents(d.rewardValue, currencyCode)} off`,
+    };
+  });
 
   const allRows = [...triggeredRows, ...tierRows];
   const liveRows = allRows.filter((r) => r.isLive);
@@ -446,10 +467,17 @@ export default function OffersAndDiscountsPage() {
                 <input type="number" name="rewardValue" defaultValue="10" step="0.01" className="upcart-carts-input" />
               </label>
               <label className="upcart-carts-field">
+                <span>Method</span>
+                <select name="applicationMethod" defaultValue="CODE" className="upcart-carts-select upcart-carts-select--full">
+                  <option value="CODE">Promo Code (Shopify Admin + Cart Code Box)</option>
+                  <option value="AUTOMATIC">Automatic (Cart Threshold Reward)</option>
+                </select>
+              </label>
+              <label className="upcart-carts-field">
                 <span>Status</span>
-                <select name="status" defaultValue="DRAFT" className="upcart-carts-select upcart-carts-select--full">
-                  <option value="DRAFT">Draft</option>
+                <select name="status" defaultValue="ACTIVE" className="upcart-carts-select upcart-carts-select--full">
                   <option value="ACTIVE">Live</option>
+                  <option value="DRAFT">Draft</option>
                 </select>
               </label>
               <div className="upcart-offers-create-submit-row">

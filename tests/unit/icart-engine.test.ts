@@ -4,9 +4,12 @@ import { evaluateProgressBar, filterEligibleUpsells, type SimCartLine } from "..
 import {
   DEFAULT_CART_FONT_FAMILY,
   GOOGLE_FONT_OPTIONS,
+  evaluateTriggeredDiscounts,
   parseCartDesign,
+  resolveTriggeredDiscountMethod,
   type ProductUpsellWidgetConfig,
   type ProgressBarWidgetConfig,
+  type StoreTriggeredDiscount,
 } from "../../app/modules/icart/shared";
 import { buildFunctionConfigFromTiers } from "../../app/modules/icart/sync-icart.server";
 import { parseCartDesignInput, parseWidgetUpdateInput } from "../../app/modules/icart/validation.server";
@@ -2448,5 +2451,82 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     );
     expect(scopeRes.status).toBe("missing_scope");
     expect(scopeRes.enabled).toBe(false);
+  });
+
+  it("evaluates promo CODE shortfalls, unlocks, AUTOMATIC rules, and avoids double discounting", () => {
+    const codeRule: StoreTriggeredDiscount = {
+      id: "d-welcome10",
+      title: "WELCOME10 · 30$ CART DRAWER",
+      code: "WELCOME10",
+      status: "ACTIVE",
+      applicationMethod: "CODE",
+      triggerMinCents: 3000,
+      rewardType: "PERCENTAGE",
+      rewardValue: 10,
+      giftProductId: null,
+      giftTitle: null,
+      shopifyDiscountId: null,
+    };
+    const autoRule: StoreTriggeredDiscount = {
+      id: "d-auto5",
+      title: "AUTO5",
+      code: "AUTO5",
+      status: "ACTIVE",
+      applicationMethod: "AUTOMATIC",
+      triggerMinCents: 5000,
+      rewardType: "FIXED_AMOUNT",
+      rewardValue: 500,
+      giftProductId: null,
+      giftTitle: null,
+      shopifyDiscountId: null,
+    };
+    const legacyGiftRule: StoreTriggeredDiscount = {
+      id: "d-gift",
+      title: "FREEGIFT",
+      code: "FREEGIFT",
+      status: "ACTIVE",
+      triggerMinCents: 10000,
+      rewardType: "FREE_GIFT",
+      rewardValue: 0,
+      giftProductId: "gid://shopify/Product/123",
+      giftTitle: "Gift",
+      shopifyDiscountId: null,
+    };
+
+    expect(resolveTriggeredDiscountMethod(codeRule)).toBe("CODE");
+    expect(resolveTriggeredDiscountMethod(legacyGiftRule)).toBe("AUTOMATIC");
+
+    // $10 subtotal with WELCOME10 ($30 min) -> locked with $20 shortfall
+    const lockedRes = evaluateTriggeredDiscounts({
+      discounts: [codeRule, autoRule],
+      paidSubtotalCents: 1000,
+      enteredCode: "welcome10",
+    });
+    expect(lockedRes.matchedCodeRule?.id).toBe("d-welcome10");
+    expect(lockedRes.matchedCodeUnlocked).toBe(false);
+    expect(lockedRes.shortfallCents).toBe(2000);
+    expect(lockedRes.totalDiscountCents).toBe(0);
+
+    // $40 subtotal with WELCOME10 ($30 min) -> unlocked ($4 off)
+    const unlockedCodeRes = evaluateTriggeredDiscounts({
+      discounts: [codeRule, autoRule],
+      paidSubtotalCents: 4000,
+      enteredCode: "WELCOME10",
+    });
+    expect(unlockedCodeRes.matchedCodeUnlocked).toBe(true);
+    expect(unlockedCodeRes.shortfallCents).toBe(0);
+    expect(unlockedCodeRes.matchedCodeAmountCents).toBe(400);
+    expect(unlockedCodeRes.totalDiscountCents).toBe(400);
+
+    // $60 subtotal with existing $10 tier discount -> AUTO5 ($5) + WELCOME10 (10% of remaining $45 = $4.50 -> 450c), never negative or double-counted
+    const stackedRes = evaluateTriggeredDiscounts({
+      discounts: [codeRule, autoRule],
+      paidSubtotalCents: 6000,
+      enteredCode: "WELCOME10",
+      existingDiscountCents: 1000,
+    });
+    expect(stackedRes.appliedItems.map((i) => i.code)).toEqual(["AUTO5", "WELCOME10"]);
+    expect(stackedRes.matchedCodeAmountCents).toBe(450);
+    expect(stackedRes.totalDiscountCents).toBe(950);
   });
 });

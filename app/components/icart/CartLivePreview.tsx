@@ -6,6 +6,7 @@ import { EditorIcon, EmptyCartGlyph } from "./EditorIcons";
 import { PaymentIconBadge } from "./PaymentIconBadge";
 import {
   cartFontStack,
+  evaluateTriggeredDiscounts,
   formatMoneyCents,
   parseCartDesign,
   type CartItemsWidgetConfig,
@@ -19,6 +20,7 @@ import {
   type HeaderWidgetConfig,
   type ProductUpsellWidgetConfig,
   type ProgressBarWidgetConfig,
+  type StoreTriggeredDiscount,
   type TrustBadgesWidgetConfig,
 } from "../../modules/icart/shared";
 
@@ -38,6 +40,7 @@ interface CartLivePreviewProps {
   widgets: PreviewWidget[];
   storeProducts?: CartUpsellProductSpec[];
   currencyCode?: string;
+  triggeredDiscounts?: StoreTriggeredDiscount[];
   selectedWidgetId?: string | null;
   activeModule?: EditorModuleKey;
   onSelectWidget?: (widgetId: string) => void;
@@ -83,6 +86,7 @@ export function CartLivePreview({
   widgets,
   storeProducts = [],
   currencyCode,
+  triggeredDiscounts = [],
   selectedWidgetId,
   activeModule,
   onSelectWidget,
@@ -288,10 +292,22 @@ export function CartLivePreview({
     return sum;
   }, 0);
 
-  const hasFreeShipping = Boolean(
-    progressEval?.unlockedTiers.some((u) => u.rewardType === "FREE_SHIPPING"),
+  const triggeredEval = useMemo(
+    () =>
+      evaluateTriggeredDiscounts({
+        discounts: triggeredDiscounts,
+        paidSubtotalCents: hasActiveLines ? baseSubtotalCents : 0,
+        enteredCode: appliedCode,
+        existingDiscountCents: progressEval?.discountCents ?? 0,
+      }),
+    [triggeredDiscounts, hasActiveLines, baseSubtotalCents, appliedCode, progressEval?.discountCents],
   );
-  const tierDiscountCents = progressEval?.discountCents ?? 0;
+
+  const hasFreeShipping = Boolean(
+    progressEval?.unlockedTiers.some((u) => u.rewardType === "FREE_SHIPPING") ||
+      triggeredEval.freeShippingUnlocked,
+  );
+  const tierDiscountCents = (progressEval?.discountCents ?? 0) + triggeredEval.totalDiscountCents;
   const estimatedTotalCents = Math.max(0, subtotalWithAddons - tierDiscountCents);
   const totalSavingsCents = compareAtSavingsCents + tierDiscountCents;
 
@@ -1283,7 +1299,38 @@ export function CartLivePreview({
                         {cfg.applyButtonText || "Apply"}
                       </button>
                     </div>
-                    {appliedCode ? <div style={{ fontSize: "11px", color: design.savingsTextColor ?? design.accentColor, marginTop: "6px" }}>Code <strong>{appliedCode}</strong> ready</div> : null}
+                    {appliedCode ? (
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color:
+                            triggeredEval.matchedCodeRule && !triggeredEval.matchedCodeUnlocked
+                              ? "#b45309"
+                              : (design.savingsTextColor ?? design.accentColor),
+                          marginTop: "6px",
+                        }}
+                      >
+                        {triggeredEval.matchedCodeRule ? (
+                          triggeredEval.matchedCodeUnlocked ? (
+                            <>
+                              Code <strong>{appliedCode}</strong> applied
+                              {triggeredEval.matchedCodeAmountCents > 0
+                                ? ` (-${formatMoneyCents(triggeredEval.matchedCodeAmountCents, currencyCode)})`
+                                : ""}
+                            </>
+                          ) : (
+                            <>
+                              Add <strong>{formatMoneyCents(triggeredEval.shortfallCents, currencyCode)}</strong> more to unlock{" "}
+                              <strong>{appliedCode}</strong> (min {formatMoneyCents(triggeredEval.matchedCodeRule.triggerMinCents, currencyCode)})
+                            </>
+                          )
+                        ) : (
+                          <>
+                            Code <strong>{appliedCode}</strong> ready
+                          </>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -1296,9 +1343,18 @@ export function CartLivePreview({
             if (!hasActiveLines) return null;
             const cfg = widget.configJson as unknown as CheckoutButtonWidgetConfig;
             const preTotalCents = estimatedTotalCents + totalSavingsCents;
+            const combinedBreakdown = [
+              ...(progressEval?.discountBreakdown ?? []),
+              ...triggeredEval.appliedItems.map((it) => ({
+                id: it.id,
+                title: it.title,
+                amountCents: it.amountCents,
+              })),
+            ];
+            const showUnmatchedCodeRow = Boolean(appliedCode && !triggeredEval.matchedCodeRule);
             const hasSummaryRows = Boolean(
-              progressEval?.discountBreakdown?.length ||
-                appliedCode ||
+              combinedBreakdown.length ||
+                showUnmatchedCodeRow ||
                 tierDiscountCents > 0 ||
                 hasFreeShipping ||
                 productAddonCents > 0,
@@ -1315,9 +1371,9 @@ export function CartLivePreview({
                 <div role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, padding: "17px 16px 24px", display: "flex", flexDirection: "column", gap: "8px", cursor: "pointer" }}>
                   {hasSummaryRows ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                      {progressEval?.discountBreakdown?.length ? (
+                      {combinedBreakdown.length ? (
                         <>
-                          {progressEval.discountBreakdown.map((item) => (
+                          {combinedBreakdown.map((item) => (
                             <div key={item.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
                               <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flex: 1 }}>
                                 <span style={{ color: design.savingsTextColor ?? "#144227", display: "inline-flex", flexShrink: 0 }}>
@@ -1332,7 +1388,7 @@ export function CartLivePreview({
                               </span>
                             </div>
                           ))}
-                          {appliedCode ? (
+                          {showUnmatchedCodeRow ? (
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
                               <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flex: 1 }}>
                                 <span style={{ color: design.savingsTextColor ?? "#144227", display: "inline-flex", flexShrink: 0 }}>
@@ -1348,7 +1404,7 @@ export function CartLivePreview({
                             </div>
                           ) : null}
                         </>
-                      ) : appliedCode || tierDiscountCents > 0 ? (
+                      ) : showUnmatchedCodeRow || tierDiscountCents > 0 ? (
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "12px", lineHeight: "18px", color: design.textColor }}>
                           <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flex: 1 }}>
                             <span style={{ color: design.savingsTextColor ?? "#144227", display: "inline-flex", flexShrink: 0 }}>

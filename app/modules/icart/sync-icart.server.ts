@@ -7,9 +7,11 @@ import {
 import type { ShopScope } from "../tenancy/shop-scope.server";
 import {
   parseCartDesign,
+  resolveTriggeredDiscountMethod,
   type CartDesignConfig,
   type CartModeValue,
   type CheckoutAddonsWidgetConfig,
+  type DiscountCombinations,
   type ProgressBarWidgetConfig,
   type ProgressTierSpec,
   type StoreTriggeredDiscount,
@@ -246,6 +248,403 @@ async function setFunctionConfigMetafield(
   return body.data?.metafieldsSet?.userErrors?.[0]?.message ?? null;
 }
 
+export async function deleteShopifyCodeDiscount(
+  admin: AdminGraphqlClient,
+  shopifyDiscountId?: string | null,
+): Promise<void> {
+  if (!shopifyDiscountId) return;
+  try {
+    await admin.graphql(
+      `#graphql
+      mutation ICartDeleteCodeDiscount($id: ID!) {
+        discountCodeDelete(id: $id) {
+          deletedCodeDiscountId
+        }
+      }`,
+      { variables: { id: shopifyDiscountId } },
+    );
+  } catch {
+    // Ignore if already deleted in Shopify Admin
+  }
+}
+
+async function findCodeDiscountIdByCode(
+  admin: AdminGraphqlClient,
+  code: string,
+): Promise<string | null> {
+  if (!code) return null;
+  try {
+    const res = await admin.graphql(
+      `#graphql
+      query ICartFindCodeDiscount($code: String!) {
+        codeDiscountNodeByCode(code: $code) {
+          id
+        }
+      }`,
+      { variables: { code } },
+    );
+    const body = (await res.json()) as {
+      data?: { codeDiscountNodeByCode?: { id?: string } | null };
+    };
+    return body.data?.codeDiscountNodeByCode?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function setShopifyCodeDiscountActiveState(
+  admin: AdminGraphqlClient,
+  id: string,
+  activate: boolean,
+): Promise<void> {
+  try {
+    if (activate) {
+      await admin.graphql(
+        `#graphql
+        mutation ICartActivateCodeDiscount($id: ID!) {
+          discountCodeActivate(id: $id) {
+            userErrors { message }
+          }
+        }`,
+        { variables: { id } },
+      );
+    } else {
+      await admin.graphql(
+        `#graphql
+        mutation ICartDeactivateCodeDiscount($id: ID!) {
+          discountCodeDeactivate(id: $id) {
+            userErrors { message }
+          }
+        }`,
+        { variables: { id } },
+      );
+    }
+  } catch {
+    // Ignore non-fatal status toggle failures
+  }
+}
+
+const CURRENT_CODE_SYNC_VERSION = 2;
+
+async function upsertSingleCodeDiscount(
+  admin: AdminGraphqlClient,
+  d: StoreTriggeredDiscount,
+  combinations: DiscountCombinations,
+  forceProductCombination = false,
+): Promise<{ shopifyDiscountId: string | null; warning?: string }> {
+  const code = String(d.code || "").trim().toUpperCase();
+  if (!code) return { shopifyDiscountId: d.shopifyDiscountId ?? null };
+  const title = String(d.title || code).trim() || code;
+  const startsAt = new Date(Date.now() - 60_000).toISOString();
+  const minSubtotal =
+    d.triggerMinCents > 0
+      ? { subtotal: { greaterThanOrEqualToSubtotal: (d.triggerMinCents / 100).toFixed(2) } }
+      : null;
+
+  const isFreeShipping = d.rewardType === "FREE_SHIPPING";
+  const combinesWith = {
+    productDiscounts: forceProductCombination || Boolean(combinations.productDiscounts),
+    orderDiscounts: Boolean(combinations.orderDiscounts),
+    shippingDiscounts: isFreeShipping ? false : Boolean(combinations.shippingDiscounts),
+  };
+
+  let existingId = d.shopifyDiscountId ?? null;
+  if (!existingId) {
+    existingId = await findCodeDiscountIdByCode(admin, code);
+  }
+
+  if (isFreeShipping) {
+    const freeShipInput = {
+      title,
+      code,
+      startsAt,
+      context: { all: "ALL" },
+      destination: { all: true },
+      combinesWith,
+      ...(minSubtotal ? { minimumRequirement: minSubtotal } : {}),
+    };
+
+    if (existingId) {
+      try {
+        const res = await admin.graphql(
+          `#graphql
+          mutation ICartUpdateFreeShippingCode(
+            $id: ID!
+            $freeShippingCodeDiscount: DiscountCodeFreeShippingInput!
+          ) {
+            discountCodeFreeShippingUpdate(
+              id: $id
+              freeShippingCodeDiscount: $freeShippingCodeDiscount
+            ) {
+              codeDiscountNode { id }
+              userErrors { message }
+            }
+          }`,
+          { variables: { id: existingId, freeShippingCodeDiscount: freeShipInput } },
+        );
+        const body = (await res.json()) as {
+          data?: {
+            discountCodeFreeShippingUpdate?: {
+              codeDiscountNode?: { id?: string } | null;
+              userErrors?: Array<{ message: string }>;
+            };
+          };
+        };
+        const updatedId = body.data?.discountCodeFreeShippingUpdate?.codeDiscountNode?.id ?? null;
+        if (updatedId) {
+          await setShopifyCodeDiscountActiveState(admin, updatedId, d.status === "ACTIVE");
+          return { shopifyDiscountId: updatedId };
+        }
+        const err = body.data?.discountCodeFreeShippingUpdate?.userErrors?.[0]?.message;
+        if (err && !/not found|does not exist/i.test(err)) {
+          return { shopifyDiscountId: existingId, warning: err };
+        }
+      } catch {
+        // Fall through to create
+      }
+    }
+
+    if (d.status !== "ACTIVE") {
+      return { shopifyDiscountId: null };
+    }
+
+    try {
+      const res = await admin.graphql(
+        `#graphql
+        mutation ICartCreateFreeShippingCode(
+          $freeShippingCodeDiscount: DiscountCodeFreeShippingInput!
+        ) {
+          discountCodeFreeShippingCreate(freeShippingCodeDiscount: $freeShippingCodeDiscount) {
+            codeDiscountNode { id }
+            userErrors { message }
+          }
+        }`,
+        { variables: { freeShippingCodeDiscount: freeShipInput } },
+      );
+      const body = (await res.json()) as {
+        data?: {
+          discountCodeFreeShippingCreate?: {
+            codeDiscountNode?: { id?: string } | null;
+            userErrors?: Array<{ message: string }>;
+          };
+        };
+      };
+      const createdId = body.data?.discountCodeFreeShippingCreate?.codeDiscountNode?.id ?? null;
+      const err = body.data?.discountCodeFreeShippingCreate?.userErrors?.[0]?.message;
+      return { shopifyDiscountId: createdId, ...(err ? { warning: err } : {}) };
+    } catch (e) {
+      return {
+        shopifyDiscountId: null,
+        warning: e instanceof Error ? e.message : "Failed to create Shopify free shipping code.",
+      };
+    }
+  }
+
+  const customerGetsValue =
+    d.rewardType === "FIXED_AMOUNT"
+      ? {
+          discountAmount: {
+            amount: (Math.max(100, Number(d.rewardValue || 100)) / 100).toFixed(2),
+            appliesOnEachItem: false,
+          },
+        }
+      : {
+          percentage: Math.min(0.95, Math.max(0.01, Number(d.rewardValue || 10) / 100)),
+        };
+
+  const basicInput = {
+    title,
+    code,
+    startsAt,
+    context: { all: "ALL" },
+    customerGets: {
+      value: customerGetsValue,
+      items: { all: true },
+    },
+    combinesWith,
+    ...(minSubtotal ? { minimumRequirement: minSubtotal } : {}),
+  };
+
+  if (existingId) {
+    try {
+      const res = await admin.graphql(
+        `#graphql
+        mutation ICartUpdateBasicCodeDiscount(
+          $id: ID!
+          $basicCodeDiscount: DiscountCodeBasicInput!
+        ) {
+          discountCodeBasicUpdate(id: $id, basicCodeDiscount: $basicCodeDiscount) {
+            codeDiscountNode { id }
+            userErrors { message }
+          }
+        }`,
+        { variables: { id: existingId, basicCodeDiscount: basicInput } },
+      );
+      const body = (await res.json()) as {
+        data?: {
+          discountCodeBasicUpdate?: {
+            codeDiscountNode?: { id?: string } | null;
+            userErrors?: Array<{ message: string }>;
+          };
+        };
+      };
+      const updatedId = body.data?.discountCodeBasicUpdate?.codeDiscountNode?.id ?? null;
+      if (updatedId) {
+        await setShopifyCodeDiscountActiveState(admin, updatedId, d.status === "ACTIVE");
+        return { shopifyDiscountId: updatedId };
+      }
+      const err = body.data?.discountCodeBasicUpdate?.userErrors?.[0]?.message;
+      if (err && !/not found|does not exist/i.test(err)) {
+        return { shopifyDiscountId: existingId, warning: err };
+      }
+    } catch {
+      // Fall through to create
+    }
+  }
+
+  if (d.status !== "ACTIVE") {
+    return { shopifyDiscountId: null };
+  }
+
+  try {
+    const res = await admin.graphql(
+      `#graphql
+      mutation ICartCreateBasicCodeDiscount(
+        $basicCodeDiscount: DiscountCodeBasicInput!
+      ) {
+        discountCodeBasicCreate(basicCodeDiscount: $basicCodeDiscount) {
+          codeDiscountNode { id }
+          userErrors { message }
+        }
+      }`,
+      { variables: { basicCodeDiscount: basicInput } },
+    );
+    const body = (await res.json()) as {
+      data?: {
+        discountCodeBasicCreate?: {
+          codeDiscountNode?: { id?: string } | null;
+          userErrors?: Array<{ message: string }>;
+        };
+      };
+    };
+    const createdId = body.data?.discountCodeBasicCreate?.codeDiscountNode?.id ?? null;
+    const err = body.data?.discountCodeBasicCreate?.userErrors?.[0]?.message;
+    return { shopifyDiscountId: createdId, ...(err ? { warning: err } : {}) };
+  } catch (e) {
+    return {
+      shopifyDiscountId: null,
+      warning: e instanceof Error ? e.message : "Failed to create Shopify discount code.",
+    };
+  }
+}
+
+async function syncTriggeredCodeDiscounts(
+  admin: AdminGraphqlClient,
+  scope: ShopScope,
+  discounts: StoreTriggeredDiscount[],
+  combinations: DiscountCombinations,
+  forceProductCombination = false,
+): Promise<{ updatedDiscounts: StoreTriggeredDiscount[]; syncedCount: number; warning?: string }> {
+  let changed = false;
+  let syncedCount = 0;
+  let firstWarning: string | undefined;
+  const nextList: StoreTriggeredDiscount[] = [];
+
+  for (const d of discounts) {
+    const method = resolveTriggeredDiscountMethod(d);
+    if (method !== "CODE") {
+      if (d.shopifyDiscountId) {
+        await deleteShopifyCodeDiscount(admin, d.shopifyDiscountId);
+        changed = true;
+        nextList.push({ ...d, shopifyDiscountId: null });
+      } else {
+        nextList.push(d);
+      }
+      continue;
+    }
+
+    const res = await upsertSingleCodeDiscount(
+      admin,
+      d,
+      combinations,
+      forceProductCombination,
+    );
+    if (res.warning && !firstWarning) firstWarning = res.warning;
+    if (res.shopifyDiscountId && d.status === "ACTIVE") syncedCount += 1;
+    const nextVersion = res.shopifyDiscountId ? CURRENT_CODE_SYNC_VERSION : d.syncVersion;
+    if (
+      res.shopifyDiscountId !== (d.shopifyDiscountId ?? null) ||
+      nextVersion !== d.syncVersion
+    ) {
+      changed = true;
+      nextList.push({
+        ...d,
+        shopifyDiscountId: res.shopifyDiscountId,
+        ...(nextVersion !== undefined ? { syncVersion: nextVersion } : {}),
+      });
+    } else {
+      nextList.push(d);
+    }
+  }
+
+  if (changed) {
+    await scope.icartMeta.update({ triggeredDiscounts: nextList });
+  }
+
+  return {
+    updatedDiscounts: nextList,
+    syncedCount,
+    ...(firstWarning ? { warning: firstWarning } : {}),
+  };
+}
+
+/** Toggle a triggered discount rule between ACTIVE and DRAFT and sync Shopify Admin + storefront. */
+export async function toggleTriggeredDiscountRule(
+  admin: AdminGraphqlClient,
+  scope: ShopScope,
+  shopShopifyGid: string | null | undefined,
+  discountId: string,
+): Promise<{ ok: boolean; status: "ACTIVE" | "DRAFT"; warning?: string | null }> {
+  const meta = await scope.icartMeta.get();
+  const target = meta.triggeredDiscounts.find((d) => d.id === discountId);
+  if (!target) {
+    return { ok: false, status: "DRAFT", warning: "Discount rule not found." };
+  }
+  const nextStatus: "ACTIVE" | "DRAFT" = target.status === "ACTIVE" ? "DRAFT" : "ACTIVE";
+  const updated = meta.triggeredDiscounts.map((d) =>
+    d.id === discountId ? { ...d, status: nextStatus } : d,
+  );
+  await scope.icartMeta.update({ triggeredDiscounts: updated });
+  const sync = await syncICartToStorefront(admin, scope, shopShopifyGid ?? undefined);
+  return {
+    ok: sync.ok,
+    status: nextStatus,
+    warning: sync.warning ?? null,
+  };
+}
+
+/** Delete a triggered discount rule from Shopify Admin + Cartzen store meta and re-sync storefront. */
+export async function deleteTriggeredDiscountRule(
+  admin: AdminGraphqlClient,
+  scope: ShopScope,
+  shopShopifyGid: string | null | undefined,
+  discountId: string,
+): Promise<{ ok: boolean; warning?: string | null }> {
+  const meta = await scope.icartMeta.get();
+  const target = meta.triggeredDiscounts.find((d) => d.id === discountId);
+  if (target?.shopifyDiscountId) {
+    await deleteShopifyCodeDiscount(admin, target.shopifyDiscountId);
+  } else if (target && resolveTriggeredDiscountMethod(target) === "CODE" && target.code) {
+    const existingId = await findCodeDiscountIdByCode(admin, target.code);
+    if (existingId) await deleteShopifyCodeDiscount(admin, existingId);
+  }
+  await scope.icartMeta.update({
+    triggeredDiscounts: meta.triggeredDiscounts.filter((d) => d.id !== discountId),
+  });
+  const sync = await syncICartToStorefront(admin, scope, shopShopifyGid ?? undefined);
+  return { ok: sync.ok, warning: sync.warning ?? null };
+}
+
 export async function syncICartToStorefront(
   admin: AdminGraphqlClient,
   scope: ShopScope,
@@ -301,8 +700,25 @@ export async function syncICartToStorefront(
     }
   }
 
-  for (const td of shopMeta.triggeredDiscounts) {
+  const hasCartzenProductDiscounts =
+    activeTiers.some((t) => t.rewardType === "FREE_GIFT") ||
+    shopMeta.triggeredDiscounts.some(
+      (td) => td.status === "ACTIVE" && td.rewardType === "FREE_GIFT",
+    );
+
+  const codeSync = await syncTriggeredCodeDiscounts(
+    admin,
+    scope,
+    shopMeta.triggeredDiscounts,
+    shopMeta.discountCombinations,
+    hasCartzenProductDiscounts,
+  );
+  if (codeSync.warning) warnings.push(codeSync.warning);
+  syncedDiscounts += codeSync.syncedCount;
+
+  for (const td of codeSync.updatedDiscounts) {
     if (td.status !== "ACTIVE") continue;
+    if (resolveTriggeredDiscountMethod(td) !== "AUTOMATIC") continue;
     activeTiers.push({
       id: `triggered-${td.id}`,
       title: td.title || td.code || "Triggered Reward",
@@ -536,7 +952,7 @@ export async function syncICartToStorefront(
           giftVariantId: fnConfig.gifts[0]?.giftVariantId ?? null,
           shopifyDiscountId: activeDiscountId,
         });
-        syncedDiscounts = 1;
+        syncedDiscounts += 1;
       }
     } catch (err) {
       warnings.push(
@@ -627,7 +1043,7 @@ export async function syncICartToStorefront(
     ]
       .filter(Boolean)
       .join("\n"),
-    triggeredDiscounts: shopMeta.triggeredDiscounts.filter(
+    triggeredDiscounts: codeSync.updatedDiscounts.filter(
       (d) => d.status === "ACTIVE",
     ),
   };
@@ -654,12 +1070,34 @@ export async function ensureUnifiedDiscountSynced(
   scope: ShopScope,
   shopShopifyGid?: string | null,
 ): Promise<{ migrated: boolean; warning?: string }> {
-  const activeTemplates = await scope.cartTemplates.listActive();
-  if (!activeTemplates.length) return { migrated: false };
+  const [activeTemplates, shopMeta] = await Promise.all([
+    scope.cartTemplates.listActive(),
+    scope.icartMeta.get(),
+  ]);
+  const hasUnsyncedCodeOffer = shopMeta.triggeredDiscounts.some(
+    (d) =>
+      d.status === "ACTIVE" &&
+      resolveTriggeredDiscountMethod(d) === "CODE" &&
+      (!d.shopifyDiscountId || (d.syncVersion ?? 0) < CURRENT_CODE_SYNC_VERSION),
+  );
+  if (!activeTemplates.length && !hasUnsyncedCodeOffer) return { migrated: false };
 
-  let needsSync = false;
+  let needsSync = hasUnsyncedCodeOffer;
   let hasUnifiedRow = false;
   const activeTiers: ProgressTierSpec[] = [];
+
+  for (const td of shopMeta.triggeredDiscounts) {
+    if (td.status !== "ACTIVE") continue;
+    if (resolveTriggeredDiscountMethod(td) !== "AUTOMATIC") continue;
+    activeTiers.push({
+      id: `triggered-${td.id}`,
+      title: td.title || td.code || "Triggered Reward",
+      thresholdType: "SUBTOTAL",
+      thresholdValue: Math.max(0, Number(td.triggerMinCents || 0)),
+      rewardType: td.rewardType,
+      discountValue: Number(td.rewardValue || 0),
+    });
+  }
 
   for (const tmpl of activeTemplates) {
     for (const s of tmpl.discountSyncs) {

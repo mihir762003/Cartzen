@@ -24,18 +24,22 @@ import { getShopEntitlements } from "../modules/entitlements/entitlements.server
 import {
   CART_STATUSES,
   DEFAULT_CART_DESIGN,
+  formatMoneyCents,
   GOOGLE_FONT_OPTIONS,
   normalizeGoogleFontFamily,
   parseCartDesign,
+  resolveTriggeredDiscountMethod,
   type CartDesignConfig,
   type CartUpsellProductSpec,
   type CartWidgetTypeValue,
 } from "../modules/icart/shared";
 import {
   deleteICartAutomaticDiscounts,
+  deleteTriggeredDiscountRule,
   ensureUnifiedDiscountSynced,
   setTemplatesStickyEnabled,
   syncICartToStorefront,
+  toggleTriggeredDiscountRule,
 } from "../modules/icart/sync-icart.server";
 import {
   parseCartDesignInput,
@@ -293,6 +297,29 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       ok: sync.ok,
       warning: sync.warning ?? null,
       message: sync.ok ? `Published "${existing.name}" to Storefront.` : `Published with note: ${sync.warning}`,
+    };
+  }
+
+  if (intent === "toggle-discount") {
+    const discountId = String(formData.get("discountId") ?? "");
+    const res = await toggleTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, discountId);
+    return {
+      ok: res.ok,
+      warning: res.warning ?? null,
+      message:
+        res.status === "DRAFT"
+          ? "Discount moved to Draft & deactivated in Shopify."
+          : "Discount activated & synced to Shopify.",
+    };
+  }
+
+  if (intent === "delete-discount") {
+    const discountId = String(formData.get("discountId") ?? "");
+    const res = await deleteTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, discountId);
+    return {
+      ok: true,
+      warning: res.warning ?? null,
+      message: "Discount deleted from Cartzen & Shopify.",
     };
   }
 
@@ -786,12 +813,49 @@ export default function VisualCartEditorPage() {
                     </div>
                   ) : (
                     <div className="icart-field-stack">
-                      {triggeredDiscounts.map((d) => (
-                        <div key={d.id} className="upcart-ladder-card">
-                          <strong>{d.code} · {d.title}</strong>
-                          <span className={`cfg-pill ${d.status === "ACTIVE" ? "cfg-pill-success" : "cfg-pill-muted"}`}>{d.status}</span>
-                        </div>
-                      ))}
+                      {triggeredDiscounts.map((d) => {
+                        const method = resolveTriggeredDiscountMethod(d);
+                        const rewardSummary =
+                          d.rewardType === "FREE_SHIPPING"
+                            ? "Free shipping"
+                            : d.rewardType === "FREE_GIFT"
+                              ? "Free gift"
+                              : d.rewardType === "PERCENTAGE"
+                                ? `${d.rewardValue}% off`
+                                : `${formatMoneyCents(d.rewardValue, currencyCode)} off`;
+                        return (
+                          <div key={d.id} className="upcart-ladder-card" style={{ cursor: "default", flexWrap: "wrap" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: "180px", flex: "1 1 200px" }}>
+                              <strong>{d.code} · {d.title}</strong>
+                              <span style={{ fontSize: "12px", color: "#525252" }}>
+                                {method === "CODE" ? "Promo Code" : "Automatic"} · {rewardSummary} · Min {formatMoneyCents(d.triggerMinCents, currencyCode)}
+                                {method === "CODE" ? (d.shopifyDiscountId ? " · Synced in Shopify Admin" : " · Pending Shopify sync") : " · Via Cartzen Rewards"}
+                              </span>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                              <span className={`cfg-pill ${d.status === "ACTIVE" ? "cfg-pill-success" : "cfg-pill-muted"}`}>{d.status}</span>
+                              <Form method="post">
+                                <input type="hidden" name="intent" value="toggle-discount" />
+                                <input type="hidden" name="discountId" value={d.id} />
+                                <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+                                  {d.status === "ACTIVE" ? "Move to Draft" : "Activate"}
+                                </button>
+                              </Form>
+                              <Form method="post">
+                                <input type="hidden" name="intent" value="delete-discount" />
+                                <input type="hidden" name="discountId" value={d.id} />
+                                <button
+                                  type="submit"
+                                  className="upcart-carts-btn-outline upcart-carts-btn-danger"
+                                  disabled={isBusy}
+                                >
+                                  Delete
+                                </button>
+                              </Form>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -870,6 +934,7 @@ export default function VisualCartEditorPage() {
               widgets={previewWidgets}
               storeProducts={storeProducts}
               currencyCode={currencyCode}
+              triggeredDiscounts={triggeredDiscounts}
               selectedWidgetId={activeWidget?.id ?? null}
               activeModule={activeModule}
               onSelectWidget={handleSelectWidgetFromPreview}
