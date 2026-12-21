@@ -1,6 +1,16 @@
 import { useState } from "react";
-import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useLoaderData } from "react-router";
+import type {
+  ActionFunctionArgs,
+  HeadersFunction,
+  LoaderFunctionArgs,
+} from "react-router";
+import {
+  Form,
+  useActionData,
+  useLoaderData,
+  useNavigation,
+  useSearchParams,
+} from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { ProFeatureGate } from "../components/shared/ProFeatureGate";
@@ -11,8 +21,13 @@ import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, scope } = await requireShop(request);
+  const url = new URL(request.url);
+  const days = url.searchParams.get("days") === "7" ? 7 : 30;
+  const cartId = url.searchParams.get("cartId") || "all";
+  const tabParam = url.searchParams.get("tab") === "test" ? "test" : "cart";
+
   const [summary, templates, entitlements, shopCurr] = await Promise.all([
-    scope.cartAnalytics.summary(),
+    scope.cartAnalytics.summary({ days, templateId: cartId }),
     scope.cartTemplates.list(),
     getShopEntitlements(scope),
     fetchShopCurrency(admin),
@@ -27,22 +42,105 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     summary,
     templates: templates.map((t) => ({ id: t.id, name: t.name, status: t.status })),
     checkoutRate,
+    days,
+    cartId,
+    initialTab: tabParam as "cart" | "test",
     currencyCode: shopCurr.currencyCode,
     canAdvancedAnalytics: entitlements.can("feature.advanced_analytics"),
   };
 };
 
-export default function CartAnalyticsPage() {
-  const { summary, templates, checkoutRate, currencyCode, canAdvancedAnalytics } =
-    useLoaderData<typeof loader>();
+export const action = async ({ request }: ActionFunctionArgs) => {
+  const { scope } = await requireShop(request);
+  const formData = await request.formData();
+  const intent = String(formData.get("intent") ?? "");
 
-  const [tab, setTab] = useState<"cart" | "test">("cart");
+  if (intent === "record-test-event") {
+    const rawType = String(formData.get("eventType") ?? "CART_OPEN");
+    const allowed = [
+      "CART_OPEN",
+      "UPSELL_CLICK",
+      "UPSELL_ADD",
+      "REWARD_UNLOCK",
+      "CHECKOUT_CLICK",
+    ] as const;
+    const eventType = allowed.includes(rawType as (typeof allowed)[number])
+      ? (rawType as (typeof allowed)[number])
+      : "CART_OPEN";
+    const templateIdRaw = String(formData.get("templateId") ?? "").trim();
+    const revenueDollars = Number.parseFloat(String(formData.get("revenueDollars") ?? "0")) || 0;
+    const isAddon = String(formData.get("channel") ?? "upsell") === "addon";
+    const created = await scope.cartAnalytics.recordEvent({
+      templateId: templateIdRaw && templateIdRaw !== "all" ? templateIdRaw : null,
+      eventType,
+      upsellProductId:
+        eventType === "UPSELL_ADD"
+          ? isAddon
+            ? "addon:test-priority-handling"
+            : "upsell:test-item"
+          : null,
+      revenueCents:
+        eventType === "UPSELL_ADD" ? Math.max(0, Math.round(revenueDollars * 100)) : 0,
+    });
+    return {
+      ok: true,
+      message: `Recorded ${created.eventType} test analytics event.`,
+    };
+  }
+
+  return { error: "Unsupported analytics action." };
+};
+
+function buildLinePath(values: number[], width: number, height: number, pad = 20): string {
+  if (values.length === 0) return `M ${pad} ${height - pad} L ${width - pad} ${height - pad}`;
+  const maxVal = Math.max(1, ...values);
+  const usableW = width - pad * 2;
+  const usableH = height - pad * 2;
+  const stepX = values.length > 1 ? usableW / (values.length - 1) : 0;
+  return values
+    .map((val, idx) => {
+      const x = Math.round(pad + idx * stepX);
+      const y = Math.round(height - pad - (val / maxVal) * usableH);
+      return `${idx === 0 ? "M" : "L"} ${x} ${y}`;
+    })
+    .join(" ");
+}
+
+export default function CartAnalyticsPage() {
+  const {
+    summary,
+    templates,
+    checkoutRate,
+    days,
+    cartId,
+    initialTab,
+    currencyCode,
+    canAdvancedAnalytics,
+  } = useLoaderData<typeof loader>();
+  const actionData = useActionData<typeof action>();
+  const navigation = useNavigation();
+  const isBusy = navigation.state === "submitting";
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [tab, setTab] = useState<"cart" | "test">(initialTab);
   const [search, setSearch] = useState("");
-  const [selectedCartId, setSelectedCartId] = useState<string>("all");
-  const [range, setRange] = useState("Last 30 days");
   const [showAddons, setShowAddons] = useState(true);
   const [showUpsells, setShowUpsells] = useState(true);
   const [showSubs, setShowSubs] = useState(true);
+
+  const selectedCartId = cartId;
+  const range = days === 7 ? "Last 7 days" : "Last 30 days";
+
+  const updateFilter = (patch: { days?: number; cartId?: string; tab?: "cart" | "test" }) => {
+    const next = new URLSearchParams(searchParams);
+    if (patch.days !== undefined) next.set("days", String(patch.days));
+    if (patch.cartId !== undefined) {
+      if (patch.cartId === "all") next.delete("cartId");
+      else next.set("cartId", patch.cartId);
+    }
+    if (patch.tab !== undefined) next.set("tab", patch.tab);
+    setSearchParams(next);
+  };
 
   const filteredTemplates = templates.filter((t) =>
     t.name.toLowerCase().includes(search.trim().toLowerCase()),
@@ -54,9 +152,32 @@ export default function CartAnalyticsPage() {
       ? "All carts"
       : templates.find((t) => t.id === selectedCartId)?.name ?? "All carts";
 
+  const visibleRevenueCents =
+    (showUpsells ? summary.upsellRevenueCents : 0) +
+    (showAddons ? summary.addonsRevenueCents : 0);
+
+  const revenueSeries = summary.dailySeries.map(
+    (d) =>
+      (showUpsells ? d.upsellRevenueCents : 0) +
+      (showAddons ? d.addonsRevenueCents : 0),
+  );
+  const opensSeries = summary.dailySeries.map((d) => d.cartOpens);
+  const checkoutSeries = summary.dailySeries.map((d) => d.checkoutClicks);
+
+  const revenuePath = buildLinePath(revenueSeries, 600, 120, 18);
+  const opensPath = buildLinePath(opensSeries, 600, 110, 16);
+  const checkoutPath = buildLinePath(checkoutSeries, 600, 110, 16);
+
   return (
     <div className="upcart-admin-shell">
       <main className="upcart-admin-main">
+        {actionData && "message" in actionData && actionData.message ? (
+          <s-banner tone="success" heading={actionData.message} />
+        ) : null}
+        {actionData && "error" in actionData && actionData.error ? (
+          <s-banner tone="critical" heading={actionData.error} />
+        ) : null}
+
         <header className="upcart-admin-header">
           <div>
             <h1 className="upcart-admin-h1">Analytics</h1>
@@ -70,7 +191,7 @@ export default function CartAnalyticsPage() {
                 aria-label="Reporting window"
                 className="upcart-carts-select"
                 value={range}
-                onChange={(e) => setRange(e.target.value)}
+                onChange={(e) => updateFilter({ days: e.target.value === "Last 7 days" ? 7 : 30 })}
               >
                 <option value="Last 30 days">Last 30 days</option>
                 <option value="Last 7 days">Last 7 days</option>
@@ -88,14 +209,20 @@ export default function CartAnalyticsPage() {
               <button
                 type="button"
                 className={`upcart-analytics-seg-btn ${tab === "cart" ? "is-active" : ""}`}
-                onClick={() => setTab("cart")}
+                onClick={() => {
+                  setTab("cart");
+                  updateFilter({ tab: "cart" });
+                }}
               >
                 Cart
               </button>
               <button
                 type="button"
                 className={`upcart-analytics-seg-btn ${tab === "test" ? "is-active" : ""}`}
-                onClick={() => setTab("test")}
+                onClick={() => {
+                  setTab("test");
+                  updateFilter({ tab: "test" });
+                }}
               >
                 Test
               </button>
@@ -114,7 +241,7 @@ export default function CartAnalyticsPage() {
               <button
                 type="button"
                 className={`upcart-analytics-nav-item ${selectedCartId === "all" ? "is-active" : ""}`}
-                onClick={() => setSelectedCartId("all")}
+                onClick={() => updateFilter({ cartId: "all" })}
               >
                 All carts
               </button>
@@ -128,7 +255,7 @@ export default function CartAnalyticsPage() {
                     key={t.id}
                     type="button"
                     className={`upcart-analytics-nav-item ${selectedCartId === t.id ? "is-active" : ""}`}
-                    onClick={() => setSelectedCartId(t.id)}
+                    onClick={() => updateFilter({ cartId: t.id })}
                   >
                     {t.name}
                   </button>
@@ -144,7 +271,7 @@ export default function CartAnalyticsPage() {
                     key={t.id}
                     type="button"
                     className={`upcart-analytics-nav-item ${selectedCartId === t.id ? "is-active" : ""}`}
-                    onClick={() => setSelectedCartId(t.id)}
+                    onClick={() => updateFilter({ cartId: t.id })}
                   >
                     {t.name}
                   </button>
@@ -154,14 +281,66 @@ export default function CartAnalyticsPage() {
           </aside>
 
           <div className="upcart-admin-stack">
-            <h2 className="upcart-analytics-selected-title">{selectedName}</h2>
+            <h2 className="upcart-analytics-selected-title">
+              {selectedName} · {range}
+            </h2>
+
+            {tab === "test" ? (
+              <section className="upcart-admin-card">
+                <h3 className="upcart-carts-section-title">Cart Event Tracking &amp; Attribution Verification</h3>
+                <p className="upcart-admin-sub">
+                  Record a verified analytics test event for the selected cart template and watch live funnel metrics update in PostgreSQL.
+                </p>
+                <Form method="post" className="upcart-admin-stack" style={{ marginTop: "12px" }}>
+                  <input type="hidden" name="intent" value="record-test-event" />
+                  <input type="hidden" name="templateId" value={selectedCartId} />
+                  <div className="upcart-admin-grid-2">
+                    <label className="upcart-carts-field">
+                      <span>Event Type</span>
+                      <select name="eventType" className="upcart-carts-select upcart-carts-select--full">
+                        <option value="CART_OPEN">CART_OPEN (Impression)</option>
+                        <option value="UPSELL_CLICK">UPSELL_CLICK</option>
+                        <option value="UPSELL_ADD">UPSELL_ADD (Revenue)</option>
+                        <option value="REWARD_UNLOCK">REWARD_UNLOCK</option>
+                        <option value="CHECKOUT_CLICK">CHECKOUT_CLICK (Conversion)</option>
+                      </select>
+                    </label>
+                    <label className="upcart-carts-field">
+                      <span>Channel (for UPSELL_ADD)</span>
+                      <select name="channel" className="upcart-carts-select upcart-carts-select--full">
+                        <option value="upsell">Upsell product</option>
+                        <option value="addon">Priority add-on</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="upcart-admin-grid-2">
+                    <label className="upcart-carts-field">
+                      <span>Attributed Revenue ({currencyCode})</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        name="revenueDollars"
+                        defaultValue="19.99"
+                        className="upcart-carts-input"
+                      />
+                    </label>
+                    <div style={{ display: "flex", alignItems: "flex-end" }}>
+                      <button type="submit" className="upcart-carts-btn-primary" disabled={isBusy}>
+                        Record test event
+                      </button>
+                    </div>
+                  </div>
+                </Form>
+              </section>
+            ) : null}
 
             <section className="upcart-admin-card">
               <div className="upcart-analytics-card-head">
                 <div>
-                  <div className="upcart-home-kpi-label">Revenue</div>
+                  <div className="upcart-home-kpi-label">Attributed Revenue ({range})</div>
                   <div className="upcart-analytics-big-num">
-                    {formatMoneyCents(showUpsells ? summary.upsellRevenueCents : 0, currencyCode)}
+                    {formatMoneyCents(visibleRevenueCents, currencyCode)}
                   </div>
                 </div>
                 <div className="upcart-analytics-chip-row">
@@ -170,14 +349,14 @@ export default function CartAnalyticsPage() {
                     onClick={() => setShowAddons((v) => !v)}
                     className={`upcart-analytics-chip ${showAddons ? "is-active" : ""}`}
                   >
-                    Add-ons {showAddons ? "✓" : ""}
+                    Add-ons ({formatMoneyCents(summary.addonsRevenueCents, currencyCode)}) {showAddons ? "✓" : ""}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowUpsells((v) => !v)}
                     className={`upcart-analytics-chip ${showUpsells ? "is-active" : ""}`}
                   >
-                    Upsells {showUpsells ? "✓" : ""}
+                    Upsells ({formatMoneyCents(summary.upsellRevenueCents, currencyCode)}) {showUpsells ? "✓" : ""}
                   </button>
                   <button
                     type="button"
@@ -188,11 +367,11 @@ export default function CartAnalyticsPage() {
                   </button>
                 </div>
               </div>
-              <svg viewBox="0 0 600 120" className="upcart-analytics-chart" aria-hidden="true">
-                <line x1="20" y1="20" x2="580" y2="20" stroke="#f0f0f0" />
-                <line x1="20" y1="60" x2="580" y2="60" stroke="#f0f0f0" />
-                <line x1="20" y1="100" x2="580" y2="100" stroke="#e5e5e5" />
-                <path d="M 20 100 L 140 94 L 260 88 L 380 92 L 500 72 L 580 68" fill="none" stroke="#0a0a0a" strokeWidth="2.2" />
+              <svg viewBox="0 0 600 120" className="upcart-analytics-chart" aria-label="Daily revenue trend">
+                <line x1="18" y1="18" x2="582" y2="18" stroke="#f0f0f0" />
+                <line x1="18" y1="60" x2="582" y2="60" stroke="#f0f0f0" />
+                <line x1="18" y1="102" x2="582" y2="102" stroke="#e5e5e5" />
+                <path d={revenuePath} fill="none" stroke="#0a0a0a" strokeWidth="2.2" />
               </svg>
             </section>
 
@@ -217,9 +396,9 @@ export default function CartAnalyticsPage() {
                   Rewards Unlocked: {summary.rewardUnlocks}
                 </span>
               </div>
-              <svg viewBox="0 0 600 110" className="upcart-analytics-chart-sm" aria-hidden="true">
-                <path d="M 20 92 C 110 85, 160 65, 220 75 C 280 85, 330 28, 390 45 C 450 62, 510 38, 580 54" fill="none" stroke="#0a0a0a" strokeWidth="2" />
-                <path d="M 20 95 C 120 88, 190 78, 260 62 C 330 46, 410 72, 580 48" fill="none" stroke="#737373" strokeWidth="1.75" strokeDasharray="4 4" />
+              <svg viewBox="0 0 600 110" className="upcart-analytics-chart-sm" aria-label="Daily impressions and checkouts trend">
+                <path d={opensPath} fill="none" stroke="#0a0a0a" strokeWidth="2" />
+                <path d={checkoutPath} fill="none" stroke="#737373" strokeWidth="1.75" strokeDasharray="4 4" />
               </svg>
             </section>
 

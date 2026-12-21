@@ -4,7 +4,7 @@ embedded = true
 name = "Cartzen"
 
 [access_scopes]
-scopes = "write_products,write_discounts,read_publications,write_publications"
+scopes = "write_products,write_discounts,read_publications,write_publications,read_themes"
 
 [webhooks]
 api_version = "2026-10"
@@ -23,6 +23,11 @@ api_version = "2026-10"
 
 [auth]
 redirect_urls = [ "https://example.com/auth/callback" ]
+
+[app_proxy]
+url = "https://example.com/apps/cartzen"
+subpath = "cartzen"
+prefix = "apps"
 
 [build]
 automatically_update_urls_on_dev = true

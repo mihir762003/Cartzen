@@ -69,7 +69,7 @@
           const ts = pbEv.tiers || [], allOk = ts.length > 0 && pbEv.unlocked.length >= ts.length;
           const barClr = c.barColor || "#144227", trkClr = c.trackColor || "#e6e9e7";
           const okIc = c.completeIconColor || barClr, noIc = c.incompleteIconColor || "#6b7280";
-          const nodeIc = (rt) => rt === "FREE_GIFT" ? (ICO.gf || ICO.ok) : rt === "FREE_SHIPPING" ? (ICO.truck || ICO.ok) : (ICO.tag || ICO.ok);
+          const nodeIc = (rt) => rt === "FREE_GIFT" ? (ICO.pbGift || ICO.gf || ICO.ok) : rt === "FREE_SHIPPING" ? (ICO.pbTruck || ICO.truck15 || ICO.truck || ICO.ok) : (ICO.pbTag || ICO.tag15 || ICO.tag || ICO.ok);
           bd += `<div class="ic-pb"><div class="ic-pb-top"><span class="ic-pb-ic" style="color:${esc(allOk ? okIc : barClr)}">${ICO.seal || ICO.ok}</span><div class="ic-pb-msg">${esc(pbEv.msg)}</div></div><div class="ic-pb-step"><div class="ic-pb-t" style="display:block;background:${esc(trkClr)}"><span class="ic-pb-f" style="display:block;width:${pbEv.pct}%;background:${esc(barClr)}"></span></div><div class="ic-pb-nodes" style="grid-template-columns:repeat(${Math.max(1, ts.length)},minmax(0,1fr))">${ts.map((t) => {
             const ok = pbEv.unlocked.some((u) => u.id === t.id);
             const sub = t.thresholdType === "QUANTITY" ? `${t.thresholdValue} item${t.thresholdValue === 1 ? "" : "s"}` : money(Math.round(Number(t.thresholdValue || 0) * (pbEv.fx || 1)));

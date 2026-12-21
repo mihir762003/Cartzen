@@ -684,7 +684,7 @@ export function CartLivePreview({
                   </div>
                 </div>
                 <div style={{ position: "relative" }}>
-                  <div style={{ position: "absolute", left: 0, right: 0, top: "13px", height: "6px", borderRadius: "9999px", background: trkClr, overflow: "hidden" }}>
+                  <div style={{ position: "absolute", left: 0, right: 0, top: "16px", height: "6px", borderRadius: "9999px", background: trkClr, overflow: "hidden" }}>
                     <div style={{ height: "100%", width: `${progressEval.progressPercent}%`, background: barClr, borderRadius: "9999px", transition: "width 0.25s ease" }} />
                   </div>
                   <div style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateColumns: `repeat(${Math.max(1, progressEval.tiers.length)}, minmax(0, 1fr))`, gap: "8px", paddingTop: "2px" }}>
@@ -701,8 +701,8 @@ export function CartLivePreview({
                       const descDisplay = !rawDesc ? formattedThresh : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
                       return (
                         <div key={tier.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: 0, minWidth: 0 }}>
-                          <span style={{ width: "28px", height: "28px", borderRadius: "9999px", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px #ffffff" }}>
-                            <EditorIcon name={iconName} size={12} />
+                          <span style={{ width: "34px", height: "34px", borderRadius: "9999px", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px #ffffff" }}>
+                            <EditorIcon name={iconName} size={22} />
                           </span>
                           <span style={{ fontSize: "12px", fontWeight: 500, color: design.headingColor, marginTop: "8px", lineHeight: "14px", letterSpacing: "0.3px" }}>
                             {tier.title}

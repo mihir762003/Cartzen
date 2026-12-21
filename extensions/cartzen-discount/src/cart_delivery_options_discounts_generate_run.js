@@ -38,9 +38,9 @@ export function cartDeliveryOptionsDiscountsGenerateRun(input) {
 
   const fxRate = parseFxRate(input);
   const metrics = partitionCartLines(input.cart?.lines || []);
-  const unlockedShipping = config.freeShippings.find((rule) =>
-    isRuleUnlocked(rule, metrics, fxRate),
-  );
+  const unlockedShipping = config.freeShippings
+    .filter((rule) => isRuleUnlocked(rule, metrics, fxRate))
+    .sort((a, b) => Number(b.thresholdCents || 0) - Number(a.thresholdCents || 0))[0];
   if (!unlockedShipping) {
     return { operations: [] };
   }

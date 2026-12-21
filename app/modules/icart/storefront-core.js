@@ -5,7 +5,7 @@
   }
   window.__icartBoot = true;
 
-  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: null, terms: false, addonErr: "", sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: null, lastUserIntentAt: 0, unloading: false, perfObs: false };
+  const S = { boot: null, cart: null, open: false, syncing: false, busy: 0, giftsChecked: false, refreshing: null, pendingRefresh: false, refreshSeq: 0, mutQ: Promise.resolve(), code: "", discOpen: null, terms: false, addonErr: "", sel: {}, cmp: {}, hnd: {}, recs: {}, tick: null, closeTimer: null, upIdx: 0, upTicks: 0, upOpen: null, lastUserIntentAt: 0, unloading: false, perfObs: false, trackedRewards: {} };
   const logErr = (e) => { window.__icartErr = e; };
   const json = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
   const H = () => window.__icartH;
@@ -14,6 +14,32 @@
   const overlayTmpl = (cfg) => (cfg ? cfg.slideDrawer || cfg.popupCart || null : null);
   const isActive = () => Boolean(S.boot && overlayTmpl(S.boot.config) && S.boot.interceptCartIcon !== false && !window.Shopify?.designMode);
   window.__icartIsOn = () => isActive() || S.open;
+  const track = (eventType, extra) => {
+    try {
+      if (!S.boot || window.Shopify?.designMode || !window.fetch) return;
+      const tmpl = overlayTmpl(S.boot.config) || S.boot.config?.fullCart;
+      const trackUrl = S.boot.trackUrl || "/apps/cartzen/track";
+      const body = JSON.stringify({
+        eventType,
+        templateId: tmpl?.id || null,
+        ...(extra || {}),
+      });
+      void (window.__icartOrigFetch || window.fetch)(trackUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body,
+      }).catch(() => 0);
+    } catch (e) {
+      logErr(e);
+    }
+  };
+  const openDrawer = () => {
+    const wasOpen = S.open;
+    S.open = true;
+    closeThemeDrawers();
+    if (!wasOpen) track("CART_OPEN");
+  };
 
   const syncLoading = () => {
     const on = S.busy > 0;
@@ -388,6 +414,15 @@
         root.style.display = "none";
       }
       if (S.open && !ctx.cartLoading && S.cart) {
+        if (Array.isArray(ctx.pbEv?.unlocked)) {
+          for (const u of ctx.pbEv.unlocked) {
+            const uid = u?.id || u?.title;
+            if (uid && !S.trackedRewards[uid]) {
+              S.trackedRewards[uid] = true;
+              track("REWARD_UNLOCK", { upsellProductId: String(uid) });
+            }
+          }
+        }
         if (!wasOpen) {
           window.setTimeout(() => { if (S.open) window.__icartParty?.(ctx.pbEv, drw); }, 320);
         } else {
@@ -471,7 +506,7 @@
         if (S.cart) syncThemeCount(S.cart);
         return;
       }
-      if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); S.open = true; closeThemeDrawers(); renderAll(); void refresh(true); return; }
+      if (t.closest("#icart-sticky-bubble")) { ev.preventDefault(); openDrawer(); renderAll(); void refresh(true); return; }
       const acc = t.closest("[data-icart-up-toggle]");
       if (acc) { ev.preventDefault(); S.upOpen = !isUpOpen(); S.upTicks = 0; const box = acc.closest(".ic-up"); if (box) { box.classList.toggle("is-open", S.upOpen); acc.setAttribute("aria-expanded", String(S.upOpen)); } return; }
       const dAcc = t.closest("[data-icart-disc-toggle]");
@@ -530,6 +565,13 @@
               add.textContent = "Sold out";
               return;
             }
+            const addedJson = await r.json().catch(() => null);
+            const firstAdded = Array.isArray(addedJson?.items) ? addedJson.items[0] : addedJson;
+            const addedPrice = Number(firstAdded?.final_line_price ?? firstAdded?.price ?? 0);
+            track("UPSELL_ADD", {
+              upsellProductId: String(id),
+              revenueCents: Number.isFinite(addedPrice) ? Math.max(0, Math.round(addedPrice)) : 0,
+            });
             await refresh(true);
           });
         }
@@ -557,6 +599,7 @@
           } catch (e) { logErr(e); }
           finally {
             setBusy(-1);
+            track("CHECKOUT_CLICK");
             const rootRaw = window.Shopify?.routes?.root || "/";
             const rootUrl = rootRaw.endsWith("/") ? rootRaw : `${rootRaw}/`;
             window.location.href = S.code.trim() ? `${rootUrl}checkout?discount=${encodeURIComponent(S.code.trim())}` : `${rootUrl}checkout`;
@@ -577,8 +620,7 @@
         const lk = (anchorMatch ? anchor : null) || t.closest(CART_TRIGGERS) || t.closest("cart-icon")?.closest("a,button") || path.find((n) => n instanceof Element && n.matches?.(CART_TRIGGERS));
         if (lk && !lk.closest("#CartDrawer,#cart-drawer,cart-drawer,.cart-drawer,.cart-drawer__dialog")) {
           ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); closeThemeDrawers();
-          S.open = true;
-          closeThemeDrawers();
+          openDrawer();
           renderAll();
           void refresh(true);
         }
@@ -620,6 +662,14 @@
                 ? `Add-on error: ${why}`
                 : "Add-on item could not be added for checkout. Open Cartzen Admin -> Save changes to publish Priority Handling.";
               await api(S.boot.cartUpdateUrl || "/cart/update", { attributes: { _icart_addon: "no" } });
+            } else {
+              const adItem = await addRes.json().catch(() => null);
+              const firstAd = Array.isArray(adItem?.items) ? adItem.items[0] : adItem;
+              const adRev = Number(firstAd?.final_line_price ?? firstAd?.price ?? 0);
+              track("UPSELL_ADD", {
+                upsellProductId: `addon:${adVid}`,
+                revenueCents: Number.isFinite(adRev) ? Math.max(0, Math.round(adRev)) : 0,
+              });
             }
           }
           await refresh(true);
@@ -637,8 +687,7 @@
         closeThemeDrawers();
         window.requestAnimationFrame(closeThemeDrawers);
         if (ov && H()?.designOf(ov).autoOpen) {
-          S.open = true;
-          closeThemeDrawers();
+          openDrawer();
           renderAll();
         }
         void refresh(true);
@@ -655,8 +704,7 @@
       if (!S.boot) reinit();
       if (!isActive() || S.open) return;
       if (Date.now() - S.lastUserIntentAt > 2500) return;
-      S.open = true;
-      closeThemeDrawers();
+      openDrawer();
       renderAll();
       void refresh(true);
     };

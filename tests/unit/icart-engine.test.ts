@@ -2337,4 +2337,116 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(relEmptyHtml).not.toContain("Frequently Bought Together");
     expect(relEmptyHtml).not.toContain("Related Empty Hidden");
   });
+
+  it("checks live (MAIN) theme app embed status with comment stripping and builds Customizer deep link", async () => {
+    const {
+      stripJsonComments,
+      parseThemeEmbedFromSettingsJson,
+      buildThemeEmbedDeepLink,
+      fetchLiveThemeEmbedStatus,
+    } = await import("../../app/modules/icart/theme-embed.server");
+
+    // Deep link targets live theme App embeds directly with activateAppId
+    const deepUrl = buildThemeEmbedDeepLink("mihir-store.myshopify.com", "6d609a7c1fe948222604f50c01f5a055");
+    expect(deepUrl).toBe(
+      "https://mihir-store.myshopify.com/admin/themes/current/editor?context=apps&template=index&activateAppId=6d609a7c1fe948222604f50c01f5a055%2Ficart-embed",
+    );
+
+    // Strips Shopify header comment cleanly without breaking URLs inside JSON strings
+    const rawSettingsOn = `/*
+ * ------------------------------------------------------------
+ * IMPORTANT: The contents of this file are auto-generated.
+ * ------------------------------------------------------------
+ */
+{
+  "current": {
+    "blocks": {
+      "999999": {
+        "type": "shopify://apps/cartzen/blocks/icart-embed/d9708364",
+        "disabled": false,
+        "settings": { "enable_icart": true }
+      }
+    }
+  }
+}`;
+    expect(stripJsonComments(rawSettingsOn)).toContain('"shopify://apps/cartzen/blocks/icart-embed/d9708364"');
+    expect(parseThemeEmbedFromSettingsJson(rawSettingsOn).enabled).toBe(true);
+
+    // Disabled in live theme -> returns enabled=false
+    const rawSettingsOff = JSON.stringify({
+      current: {
+        blocks: {
+          "999999": {
+            type: "shopify://apps/cartzen/blocks/icart-embed/d9708364",
+            disabled: true,
+            settings: { enable_icart: true },
+          },
+        },
+      },
+    });
+    expect(parseThemeEmbedFromSettingsJson(rawSettingsOff).enabled).toBe(false);
+
+    // Missing block (first install) -> returns enabled=false
+    expect(parseThemeEmbedFromSettingsJson(JSON.stringify({ current: { blocks: {} } })).enabled).toBe(false);
+
+    // fetchLiveThemeEmbedStatus queries MAIN theme & detects live on/off and missing_scope
+    const makeFakeAdmin = (jsonPayload: unknown) => ({
+      graphql: async () => ({
+        json: async () => jsonPayload,
+      }) as Response,
+    });
+
+    const offRes = await fetchLiveThemeEmbedStatus(
+      makeFakeAdmin({
+        data: {
+          themes: {
+            nodes: [
+              {
+                id: "gid://shopify/OnlineStoreTheme/123",
+                name: "Dawn",
+                role: "MAIN",
+                files: { nodes: [{ filename: "config/settings_data.json", body: { content: rawSettingsOff } }] },
+              },
+            ],
+          },
+        },
+      }),
+      "mihir-store.myshopify.com",
+      "6d609a7c1fe948222604f50c01f5a055",
+    );
+    expect(offRes.status).toBe("disabled");
+    expect(offRes.enabled).toBe(false);
+    expect(offRes.themeName).toBe("Dawn");
+
+    const onRes = await fetchLiveThemeEmbedStatus(
+      makeFakeAdmin({
+        data: {
+          themes: {
+            nodes: [
+              {
+                id: "gid://shopify/OnlineStoreTheme/123",
+                name: "Dawn",
+                role: "MAIN",
+                files: { nodes: [{ filename: "config/settings_data.json", body: { content: rawSettingsOn } }] },
+              },
+            ],
+          },
+        },
+      }),
+      "mihir-store.myshopify.com",
+      "6d609a7c1fe948222604f50c01f5a055",
+    );
+    expect(onRes.status).toBe("enabled");
+    expect(onRes.enabled).toBe(true);
+
+    const scopeRes = await fetchLiveThemeEmbedStatus(
+      makeFakeAdmin({
+        errors: [{ message: "Access denied for themes field. Required access: `read_themes` access scope." }],
+      }),
+      "mihir-store.myshopify.com",
+      "6d609a7c1fe948222604f50c01f5a055",
+    );
+    expect(scopeRes.status).toBe("missing_scope");
+    expect(scopeRes.enabled).toBe(false);
+  });
 });

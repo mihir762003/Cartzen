@@ -69,6 +69,7 @@ model Shop {
   cartWidgets     CartWidget[]
   discountSyncs   CartDiscountSync[]
   analyticsEvents CartAnalyticsEvent[]
+  supportTickets  SupportTicket[]
 }
 
 model Subscription {
@@ -162,6 +163,27 @@ model ShopMember {
   shop          Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   @@unique([shopId, shopifyUserId])
+}
+
+model SupportTicket {
+  id              String   @id @default(cuid())
+  shopId          String
+  ticketNumber    String   @unique
+  category        String   @default("BUG")
+  priority        String   @default("NORMAL")
+  subject         String
+  message         String
+  replyToEmail    String
+  pageUrl         String?
+  status          String   @default("OPEN")
+  deliveryMethod  String   @default("SMTP")
+  deliveryError   String?
+  diagnosticsJson Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  shop            Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt])
 }
 
 // Owned by @shopify/shopify-app-session-storage-prisma. Keep as the template defines it.

@@ -13,11 +13,13 @@ import {
 } from "../components/icart/CartLivePreview";
 import { ColorSwatchField } from "../components/icart/ColorSwatchField";
 import { EditorIcon } from "../components/icart/EditorIcons";
+import { ThemeEmbedBanner, useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
 import {
   WidgetInspectorPanel,
   type EditorModuleKey,
 } from "../components/icart/WidgetInspectorPanel";
 import { ProFeatureGate } from "../components/shared/ProFeatureGate";
+import { checkWidgetPlanLimits } from "../modules/billing/billing.server";
 import { getShopEntitlements } from "../modules/entitlements/entitlements.server";
 import {
   CART_STATUSES,
@@ -232,6 +234,14 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (!wt || !widgetId) return { error: "Missing module identifier." };
     const parsed = parseWidgetUpdateInput(wt, formData);
     if (!parsed.ok) return { error: Object.values(parsed.errors)[0] ?? "Invalid module settings." };
+    const quota = await checkWidgetPlanLimits(
+      scope,
+      wt,
+      parsed.data.configJson as Record<string, unknown>,
+    );
+    if (!quota.allowed) {
+      return Response.json({ error: quota.reason }, { status: 403 });
+    }
     await scope.cartWidgets.update(widgetId, {
       title: parsed.data.title,
       enabled: parsed.data.enabled,
@@ -340,6 +350,7 @@ export default function VisualCartEditorPage() {
   const isBusy = navigation.state === "submitting";
 
   const [activeModule, setActiveModule] = useState<EditorModuleKey>("tiered_rewards");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const templateRevisionKey = `${template.id}-${String(template.updatedAt)}`;
   const [liveConfigState, setLiveConfigState] = useState<{
@@ -352,6 +363,7 @@ export default function VisualCartEditorPage() {
     key: string;
     patch: Partial<CartDesignConfig>;
   }>({ key: templateRevisionKey, patch: {} });
+  const embedStatus = useThemeEmbedStatus();
   const liveDesignPatch =
     liveDesignState.key === templateRevisionKey ? liveDesignState.patch : {};
   const patchDesign = (patch: Partial<CartDesignConfig>) =>
@@ -433,7 +445,8 @@ export default function VisualCartEditorPage() {
     (actionData && "message" in actionData && actionData.message) ||
       (actionData && "error" in actionData && actionData.error) ||
       productsError ||
-      (syncWarning && !(actionData && "warning" in actionData && actionData.warning)),
+      (syncWarning && !(actionData && "warning" in actionData && actionData.warning)) ||
+      embedStatus.status !== "enabled",
   );
   const hasActiveForm =
     activeModule === "design" || activeModule === "settings" || Boolean(activeWidget);
@@ -452,6 +465,7 @@ export default function VisualCartEditorPage() {
           {syncWarning && !(actionData && "warning" in actionData && actionData.warning) ? (
             <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
           ) : null}
+          <ThemeEmbedBanner compact />
         </div>
       ) : null}
 
@@ -538,21 +552,38 @@ export default function VisualCartEditorPage() {
               <button
                 type="submit"
                 form={hasActiveForm ? "icart-active-form" : "icart-publish-form"}
-                className="upcart-btn-blue"
+                className="upcart-btn-blue upcart-btn-save"
                 disabled={isBusy}
               >
-                {isBusy ? "Saving..." : "Save changes"}
+                {isBusy ? "Saving..." : "Save"}
               </button>
             </div>
           </div>
 
-          <div className="upcart-editor-grid">
-            <aside className="upcart-sidebar">
+          <div className={`upcart-editor-grid ${sidebarCollapsed ? "is-sidebar-collapsed" : ""}`}>
+            <aside className={`upcart-sidebar ${sidebarCollapsed ? "is-collapsed" : ""}`}>
+              <div className="upcart-sidebar-top">
+                <span className="upcart-sidebar-top-label">Sections</span>
+                <button
+                  type="button"
+                  className="upcart-sidebar-toggle"
+                  onClick={() => setSidebarCollapsed((v) => !v)}
+                  aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+                  aria-expanded={!sidebarCollapsed}
+                  title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+                >
+                  <EditorIcon name="sidebar" size={14} />
+                </button>
+              </div>
               {SIDEBAR_GROUPS.map((grp, gIdx) => {
                 const isBottom = grp.title === "WORKSPACE";
                 return (
                   <div key={grp.title ?? `g-${gIdx}`} className={`upcart-nav-group ${isBottom ? "is-bottom" : ""}`}>
-                    {grp.title ? <div className="upcart-nav-heading">{grp.title}</div> : null}
+                    {grp.title ? (
+                      <div className="upcart-nav-heading" aria-hidden={sidebarCollapsed ? "true" : undefined}>
+                        <span className="upcart-nav-heading-text">{grp.title}</span>
+                      </div>
+                    ) : null}
                     {grp.items.map((item) => {
                       const isSel = activeModule === item.key;
                       const isAlwaysOnNav = item.key === "recommendations";
@@ -564,12 +595,14 @@ export default function VisualCartEditorPage() {
                           type="button"
                           className={`upcart-nav-item ${isSel ? "is-active" : ""}`}
                           onClick={() => setActiveModule(item.key)}
+                          title={item.label}
+                          aria-label={item.label}
                         >
                           <span className="upcart-nav-label">
                             <span className="upcart-nav-ico">
                               <EditorIcon name={item.key} size={15} />
                             </span>
-                            <span>{item.label}</span>
+                            <span className="upcart-nav-text">{item.label}</span>
                           </span>
                           {showLiveDot ? (
                             <span className="upcart-nav-dot" title="Active" />

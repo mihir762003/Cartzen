@@ -7,6 +7,11 @@ import type {
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
+import { ProFeatureGate } from "../components/shared/ProFeatureGate";
+import {
+  getShopEntitlements,
+  validateCustomCss,
+} from "../modules/entitlements/entitlements.server";
 import {
   DEFAULT_CART_DESIGN,
   parseCartDesign,
@@ -19,9 +24,10 @@ import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { scope } = await requireShop(request);
-  const [templates, icartMeta] = await Promise.all([
+  const [templates, icartMeta, entitlements] = await Promise.all([
     scope.cartTemplates.list(),
     scope.icartMeta.get(),
+    getShopEntitlements(scope),
   ]);
   const overlay =
     templates.find((t) => t.status === "ACTIVE") ??
@@ -31,6 +37,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     design: overlay ? parseCartDesign(overlay.designJson) : DEFAULT_CART_DESIGN,
     stickyCustomCss: icartMeta.stickyCustomCss,
+    canCustomCss: entitlements.can("feature.custom_css"),
     hasOverlay: Boolean(overlay),
   };
 };
@@ -41,6 +48,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = String(formData.get("intent") ?? "");
 
   if (intent === "save-sticky") {
+    const entitlements = await getShopEntitlements(scope);
     const enabled =
       formData.get("stickyCartEnabled") === "on" ||
       String(formData.get("stickyCartEnabled") ?? "") === "true";
@@ -51,7 +59,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const bdgTxt = String(formData.get("stickyCartBadgeTextColor") ?? "#ffffff");
     const pos = String(formData.get("stickyCartPosition") ?? "bottom-right") as StickyPosition;
     const dev = String(formData.get("stickyCartDevice") ?? "all") as StickyDevice;
-    const stickyCustomCss = String(formData.get("stickyCustomCss") ?? "");
+    const stickyCustomCssRaw = String(formData.get("stickyCustomCss") ?? "");
+    const hasCustomCss = formData.has("stickyCustomCss");
+
+    let validatedCss: string | undefined;
+    if (hasCustomCss) {
+      if (stickyCustomCssRaw.trim().length > 0 && !entitlements.can("feature.custom_css")) {
+        return Response.json(
+          { error: "Sticky Cart Custom CSS requires the Pro plan." },
+          { status: 403 },
+        );
+      }
+      if (entitlements.can("feature.custom_css")) {
+        const cssCheck = validateCustomCss(stickyCustomCssRaw);
+        if (!cssCheck.ok) {
+          return Response.json({ error: cssCheck.error }, { status: 400 });
+        }
+        validatedCss = cssCheck.css;
+      }
+    }
 
     const templates = await scope.cartTemplates.list();
     for (const t of templates) {
@@ -70,7 +96,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         } as unknown as Record<string, unknown>,
       });
     }
-    await scope.icartMeta.update({ stickyCustomCss });
+    if (validatedCss !== undefined) {
+      await scope.icartMeta.update({ stickyCustomCss: validatedCss });
+    }
     const sync = await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
     return {
       ok: sync.ok,
@@ -84,7 +112,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function StickyCartPage() {
-  const { design, stickyCustomCss } = useLoaderData<typeof loader>();
+  const { design, stickyCustomCss, canCustomCss } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isBusy = navigation.state === "submitting";
@@ -137,6 +165,9 @@ export default function StickyCartPage() {
       <main className="upcart-admin-main">
         {actionData && "message" in actionData && actionData.message ? (
           <s-banner tone="success" heading={actionData.message} />
+        ) : null}
+        {actionData && "error" in actionData && actionData.error ? (
+          <s-banner tone="critical" heading={actionData.error} />
         ) : null}
 
         <Form method="post" className="upcart-admin-stack">
@@ -252,16 +283,24 @@ export default function StickyCartPage() {
                 </div>
               </section>
 
-              <section className="upcart-admin-card">
-                <h2 className="upcart-carts-section-title">Custom CSS</h2>
-                <textarea
-                  name="stickyCustomCss"
-                  rows={4}
-                  defaultValue={stickyCustomCss}
-                  placeholder=".icart-sticky-bubble { box-shadow: ... }"
-                  className="upcart-admin-textarea"
+              {!canCustomCss ? (
+                <ProFeatureGate
+                  title="Sticky Cart Custom CSS"
+                  requiredPlan="Pro"
+                  description="Upgrade to the Pro plan in Settings to add custom CSS overrides to your sticky cart."
                 />
-              </section>
+              ) : (
+                <section className="upcart-admin-card">
+                  <h2 className="upcart-carts-section-title">Custom CSS</h2>
+                  <textarea
+                    name="stickyCustomCss"
+                    rows={4}
+                    defaultValue={stickyCustomCss}
+                    placeholder=".icart-sticky-bubble { box-shadow: ... }"
+                    className="upcart-admin-textarea"
+                  />
+                </section>
+              )}
             </div>
 
             <aside className="upcart-sticky-preview">

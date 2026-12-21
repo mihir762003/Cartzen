@@ -301,6 +301,19 @@ export async function syncICartToStorefront(
     }
   }
 
+  for (const td of shopMeta.triggeredDiscounts) {
+    if (td.status !== "ACTIVE") continue;
+    activeTiers.push({
+      id: `triggered-${td.id}`,
+      title: td.title || td.code || "Triggered Reward",
+      thresholdType: "SUBTOTAL",
+      thresholdValue: Math.max(0, Number(td.triggerMinCents || 0)),
+      rewardType: td.rewardType,
+      discountValue: Number(td.rewardValue || 0),
+      ...(td.giftProductId ? { giftProductId: td.giftProductId } : {}),
+    });
+  }
+
   const { config: fnConfig, discountClasses } =
     buildFunctionConfigFromTiers(activeTiers);
   const baseCombinesWith = {
@@ -608,7 +621,10 @@ export async function syncICartToStorefront(
     slideDrawer: compileTemplate(primaryDrawerTemplate),
     popupCart: null,
     fullCart: null,
-    customCss: [globalCssState.effectiveCss, shopMeta.stickyCustomCss]
+    customCss: [
+      globalCssState.effectiveCss,
+      allowCustomCss ? shopMeta.stickyCustomCss : "",
+    ]
       .filter(Boolean)
       .join("\n"),
     triggeredDiscounts: shopMeta.triggeredDiscounts.filter(

@@ -9,7 +9,7 @@ import { ensureShop } from "./lifecycle.server";
  * parameter, form field or header supplied by the browser.
  */
 export async function requireShop(request: Request) {
-  const { admin, session } = await authenticate.admin(request);
+  const { admin, session, billing } = await authenticate.admin(request);
 
   const shop = await ensureShop(db, session.shop, async () => {
     const response = await admin.graphql(
@@ -28,5 +28,5 @@ export async function requireShop(request: Request) {
     return id;
   });
 
-  return { admin, session, shop, scope: shopScope(db, shop.id) };
+  return { admin, session, billing, shop, scope: shopScope(db, shop.id) };
 }

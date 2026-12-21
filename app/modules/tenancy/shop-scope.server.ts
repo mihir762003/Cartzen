@@ -505,7 +505,23 @@ export function shopScope(db: PrismaClient, shopId: string) {
       },
     },
     cartAnalytics: {
-      summary: async () => {
+      summary: async (options?: { days?: number; templateId?: string | null }) => {
+        const days = options?.days === 7 ? 7 : 30;
+        const since = new Date();
+        since.setUTCHours(0, 0, 0, 0);
+        since.setUTCDate(since.getUTCDate() - (days - 1));
+
+        const templateId =
+          options?.templateId && options.templateId !== "all"
+            ? options.templateId
+            : null;
+
+        const baseWhere = {
+          shopId,
+          createdAt: { gte: since },
+          ...(templateId ? { templateId } : {}),
+        };
+
         const [
           cartOpens,
           upsellClicks,
@@ -515,38 +531,111 @@ export function shopScope(db: PrismaClient, shopId: string) {
           totalTemplates,
           activeTemplates,
           recentEvents,
-          revenueAgg,
+          upsellRevenueAgg,
+          addonsRevenueAgg,
+          periodEvents,
         ] = await Promise.all([
           db.cartAnalyticsEvent.count({
-            where: { shopId, eventType: "CART_OPEN" },
+            where: { ...baseWhere, eventType: "CART_OPEN" },
           }),
           db.cartAnalyticsEvent.count({
-            where: { shopId, eventType: "UPSELL_CLICK" },
+            where: { ...baseWhere, eventType: "UPSELL_CLICK" },
           }),
           db.cartAnalyticsEvent.count({
-            where: { shopId, eventType: "UPSELL_ADD" },
+            where: { ...baseWhere, eventType: "UPSELL_ADD" },
           }),
           db.cartAnalyticsEvent.count({
-            where: { shopId, eventType: "REWARD_UNLOCK" },
+            where: { ...baseWhere, eventType: "REWARD_UNLOCK" },
           }),
           db.cartAnalyticsEvent.count({
-            where: { shopId, eventType: "CHECKOUT_CLICK" },
+            where: { ...baseWhere, eventType: "CHECKOUT_CLICK" },
           }),
           db.cartTemplate.count({ where: { shopId } }),
           db.cartTemplate.count({ where: { shopId, status: "ACTIVE" } }),
           db.cartAnalyticsEvent.findMany({
-            where: { shopId },
+            where: baseWhere,
             orderBy: { createdAt: "desc" },
             take: 25,
             include: { template: { select: { id: true, name: true } } },
           }),
           db.cartAnalyticsEvent.aggregate({
-            where: { shopId, eventType: "UPSELL_ADD" },
+            where: {
+              ...baseWhere,
+              eventType: "UPSELL_ADD",
+              OR: [
+                { upsellProductId: null },
+                { NOT: { upsellProductId: { startsWith: "addon:" } } },
+              ],
+            },
             _sum: { revenueCents: true },
+          }),
+          db.cartAnalyticsEvent.aggregate({
+            where: {
+              ...baseWhere,
+              eventType: "UPSELL_ADD",
+              upsellProductId: { startsWith: "addon:" },
+            },
+            _sum: { revenueCents: true },
+          }),
+          db.cartAnalyticsEvent.findMany({
+            where: baseWhere,
+            orderBy: { createdAt: "asc" },
+            select: {
+              createdAt: true,
+              eventType: true,
+              revenueCents: true,
+              upsellProductId: true,
+            },
           }),
         ]);
 
+        const dayMap = new Map<
+          string,
+          {
+            date: string;
+            cartOpens: number;
+            checkoutClicks: number;
+            revenueCents: number;
+            upsellRevenueCents: number;
+            addonsRevenueCents: number;
+          }
+        >();
+        for (let i = 0; i < days; i += 1) {
+          const d = new Date(since);
+          d.setUTCDate(since.getUTCDate() + i);
+          const key = d.toISOString().slice(0, 10);
+          dayMap.set(key, {
+            date: key,
+            cartOpens: 0,
+            checkoutClicks: 0,
+            revenueCents: 0,
+            upsellRevenueCents: 0,
+            addonsRevenueCents: 0,
+          });
+        }
+        for (const ev of periodEvents) {
+          const key = ev.createdAt.toISOString().slice(0, 10);
+          const bucket = dayMap.get(key);
+          if (!bucket) continue;
+          if (ev.eventType === "CART_OPEN") bucket.cartOpens += 1;
+          if (ev.eventType === "CHECKOUT_CLICK") bucket.checkoutClicks += 1;
+          if (ev.eventType === "UPSELL_ADD") {
+            const rev = ev.revenueCents ?? 0;
+            bucket.revenueCents += rev;
+            if (ev.upsellProductId?.startsWith("addon:")) {
+              bucket.addonsRevenueCents += rev;
+            } else {
+              bucket.upsellRevenueCents += rev;
+            }
+          }
+        }
+
+        const upsellRevenueCents = upsellRevenueAgg._sum.revenueCents ?? 0;
+        const addonsRevenueCents = addonsRevenueAgg._sum.revenueCents ?? 0;
+
         return {
+          days,
+          templateId: templateId ?? "all",
           cartOpens,
           upsellClicks,
           upsellAdds,
@@ -554,9 +643,20 @@ export function shopScope(db: PrismaClient, shopId: string) {
           checkoutClicks,
           totalTemplates,
           activeTemplates,
-          upsellRevenueCents: revenueAgg._sum.revenueCents ?? 0,
+          upsellRevenueCents,
+          addonsRevenueCents,
+          totalRevenueCents: upsellRevenueCents + addonsRevenueCents,
+          dailySeries: Array.from(dayMap.values()),
           recentEvents,
         };
+      },
+      monthlyEventCount: async () => {
+        const monthStart = new Date();
+        monthStart.setUTCDate(1);
+        monthStart.setUTCHours(0, 0, 0, 0);
+        return db.cartAnalyticsEvent.count({
+          where: { shopId, createdAt: { gte: monthStart } },
+        });
       },
       recordEvent: (data: {
         templateId?: string | null;
@@ -573,6 +673,44 @@ export function shopScope(db: PrismaClient, shopId: string) {
             eventType: data.eventType,
             upsellProductId: data.upsellProductId ?? null,
             revenueCents: data.revenueCents ?? 0,
+          },
+        }),
+    },
+
+    supportTickets: {
+      list: (limit = 20) =>
+        db.supportTicket.findMany({
+          where: { shopId },
+          orderBy: { createdAt: "desc" },
+          take: Math.max(1, Math.min(50, limit)),
+        }),
+      create: (data: {
+        ticketNumber: string;
+        category: string;
+        priority: string;
+        subject: string;
+        message: string;
+        replyToEmail: string;
+        pageUrl?: string | null;
+        status: string;
+        deliveryMethod: string;
+        deliveryError?: string | null;
+        diagnosticsJson?: unknown;
+      }) =>
+        db.supportTicket.create({
+          data: {
+            shopId,
+            ticketNumber: data.ticketNumber,
+            category: data.category,
+            priority: data.priority,
+            subject: data.subject,
+            message: data.message,
+            replyToEmail: data.replyToEmail,
+            pageUrl: data.pageUrl ?? null,
+            status: data.status,
+            deliveryMethod: data.deliveryMethod,
+            deliveryError: data.deliveryError ?? null,
+            diagnosticsJson: (data.diagnosticsJson ?? Prisma.JsonNull) as Prisma.InputJsonValue,
           },
         }),
     },

@@ -11,9 +11,12 @@ import {
   useActionData,
   useLoaderData,
   useNavigation,
+  useSearchParams,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
+import { checkTotalCartLimit } from "../modules/billing/billing.server";
+import { ThemeEmbedBanner } from "../components/icart/ThemeEmbedStatus";
 import {
   CART_MODE_LABELS,
   CART_STATUSES,
@@ -31,12 +34,14 @@ import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, scope } = await requireShop(request);
+  const url = new URL(request.url);
+  const days = url.searchParams.get("days") === "7" ? 7 : 30;
   const [templates, summary, shopCurr] = await Promise.all([
     scope.cartTemplates.list(),
-    scope.cartAnalytics.summary(),
+    scope.cartAnalytics.summary({ days }),
     fetchShopCurrency(admin),
   ]);
-  return { templates, summary, currencyCode: shopCurr.currencyCode };
+  return { templates, summary, days, currencyCode: shopCurr.currencyCode };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -45,6 +50,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = String(formData.get("intent") ?? "");
 
   if (intent === "create") {
+    const quota = await checkTotalCartLimit(scope);
+    if (!quota.allowed) return Response.json({ error: quota.reason }, { status: 403 });
     const parsed = parseCartTemplateInput(formData);
     if (!parsed.ok) return { error: Object.values(parsed.errors)[0] ?? "Invalid cart input." };
     const created = await scope.cartTemplates.create({
@@ -83,6 +90,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   if (intent === "duplicate") {
+    const quota = await checkTotalCartLimit(scope);
+    if (!quota.allowed) return Response.json({ error: quota.reason }, { status: 403 });
     const id = String(formData.get("id") ?? "");
     const copy = await scope.cartTemplates.duplicate(id);
     if (!copy) return { error: "Cart template not found." };
@@ -103,13 +112,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function CartTemplatesListPage() {
-  const { templates, summary, currencyCode } = useLoaderData<typeof loader>();
+  const { templates, summary, days, currencyCode } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  const [, setSearchParams] = useSearchParams();
   const isBusy = navigation.state === "submitting";
   const [showCreate, setShowCreate] = useState(templates.length === 0);
   const [createStatus, setCreateStatus] = useState<string>("DRAFT");
-  const [range, setRange] = useState("Last 30 days");
+  const range = days === 7 ? "Last 7 days" : "Last 30 days";
 
   const liveCarts = templates.filter((t) => t.status === "ACTIVE");
   const draftCarts = templates.filter((t) => t.status !== "ACTIVE");
@@ -117,7 +127,10 @@ export default function CartTemplatesListPage() {
     summary.cartOpens > 0
       ? `${((summary.checkoutClicks / summary.cartOpens) * 100).toFixed(2)}%`
       : "0.00%";
-  const formattedRevenue = formatMoneyCents(summary.upsellRevenueCents, currencyCode);
+  const formattedRevenue = formatMoneyCents(
+    summary.totalRevenueCents ?? summary.upsellRevenueCents,
+    currencyCode,
+  );
 
   const openCreateForm = (defaultStatus: string) => {
     setCreateStatus(defaultStatus);
@@ -314,6 +327,7 @@ export default function CartTemplatesListPage() {
         {actionData && "error" in actionData && actionData.error ? (
           <s-banner tone="critical" heading={actionData.error} />
         ) : null}
+        <ThemeEmbedBanner />
 
         <div className="upcart-carts-page-header">
           <div className="upcart-carts-title-group">
@@ -327,7 +341,9 @@ export default function CartTemplatesListPage() {
                   aria-label="Reporting window"
                   className="upcart-carts-select"
                   value={range}
-                  onChange={(e) => setRange(e.target.value)}
+                  onChange={(e) => {
+                    setSearchParams({ days: e.target.value === "Last 7 days" ? "7" : "30" });
+                  }}
                 >
                   <option value="Last 30 days">Last 30 days</option>
                   <option value="Last 7 days">Last 7 days</option>

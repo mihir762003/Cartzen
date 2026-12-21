@@ -7,6 +7,7 @@ import type {
 import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
+import { checkTriggeredDiscountLimit } from "../modules/billing/billing.server";
 import {
   formatMoneyCents,
   type ProgressBarWidgetConfig,
@@ -52,6 +53,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   if (intent === "create-discount") {
+    const quota = await checkTriggeredDiscountLimit(scope);
+    if (!quota.allowed) {
+      return Response.json({ error: quota.reason }, { status: 403 });
+    }
     const code = String(formData.get("code") ?? "").trim().toUpperCase();
     const title = String(formData.get("title") ?? "").trim() || code;
     const rewardType = String(formData.get("rewardType") ?? "PERCENTAGE") as StoreTriggeredDiscount["rewardType"];

@@ -2,10 +2,45 @@ import "@shopify/shopify-app-react-router/adapters/node";
 import {
   ApiVersion,
   AppDistribution,
+  BillingInterval,
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
+import type { BillingConfigSubscriptionLineItemPlan } from "@shopify/shopify-api";
 import prisma from "./db.server";
+import { PAID_BILLING_PLANS } from "./modules/entitlements/shared";
+
+const billingConfig: Record<string, BillingConfigSubscriptionLineItemPlan> =
+  Object.fromEntries(
+    PAID_BILLING_PLANS.flatMap((plan): Array<[string, BillingConfigSubscriptionLineItemPlan]> => [
+      [
+        plan.billingPlanName,
+        {
+          trialDays: plan.trialDays,
+          lineItems: [
+            {
+              amount: plan.priceMonthlyUsd,
+              currencyCode: plan.currencyCode,
+              interval: BillingInterval.Every30Days,
+            },
+          ],
+        },
+      ],
+      [
+        plan.annualBillingPlanName,
+        {
+          trialDays: plan.trialDays,
+          lineItems: [
+            {
+              amount: plan.annualTotalUsd,
+              currencyCode: plan.currencyCode,
+              interval: BillingInterval.Annual,
+            },
+          ],
+        },
+      ],
+    ]),
+  );
 
 const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
@@ -16,6 +51,7 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
+  billing: billingConfig,
   future: {
     expiringOfflineAccessTokens: true,
   },

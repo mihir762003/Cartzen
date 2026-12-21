@@ -11,9 +11,11 @@ import {
   useActionData,
   useLoaderData,
   useNavigation,
+  useSearchParams,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
+import { ThemeEmbedBanner, useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
 import { formatMoneyCents } from "../modules/icart/shared";
 import {
   ensureUnifiedDiscountSynced,
@@ -24,6 +26,8 @@ import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, shop, scope } = await requireShop(request);
+  const url = new URL(request.url);
+  const days = url.searchParams.get("days") === "7" ? 7 : 30;
   let syncWarning: string | null = null;
   try {
     const migration = await ensureUnifiedDiscountSynced(admin, scope, shop.shopifyGid ?? null);
@@ -33,7 +37,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   }
   const [templates, summary, subscription, icartMeta, shopCurr] = await Promise.all([
     scope.cartTemplates.list(),
-    scope.cartAnalytics.summary(),
+    scope.cartAnalytics.summary({ days }),
     scope.subscription.get(),
     scope.icartMeta.get(),
     fetchShopCurrency(admin),
@@ -44,6 +48,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     currencyCode: shopCurr.currencyCode,
     templates,
     summary,
+    days,
     planTier: subscription.planTier,
     triggeredCount: icartMeta.triggeredDiscounts.length,
     syncWarning,
@@ -81,13 +86,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function ICartDashboard() {
-  const { currencyCode, templates, summary, triggeredCount, syncWarning } =
+  const { domain, currencyCode, templates, summary, days, triggeredCount, syncWarning } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isBusy = navigation.state === "submitting";
-  const [range, setRange] = useState("Last 30 days");
+  const range = days === 7 ? "Last 7 days" : "Last 30 days";
   const [guideOpen, setGuideOpen] = useState(true);
+  const embedStatus = useThemeEmbedStatus();
+  const storefrontPreviewUrl = domain ? `https://${domain}` : "#";
 
   const liveCarts = templates.filter((t) => t.status === "ACTIVE");
   const primaryCartId = liveCarts[0]?.id ?? templates[0]?.id ?? null;
@@ -99,49 +107,62 @@ export default function ICartDashboard() {
     t.widgets.some((w) => w.widgetType === "PROGRESS_BAR" && w.enabled),
   );
   const hasTriggered = triggeredCount > 0 || templates.some((t) => t.discountSyncs.length > 0);
-  const hasEmbed = templates.some((t) => Boolean(t.lastSyncedAt));
+  const hasEmbed = embedStatus.enabled;
   const hasActive = liveCarts.length > 0;
+  const isLiveFullyReady = hasEmbed && hasActive;
 
   const setupTasks = [
     {
       title: "Add upsells",
       badge: hasUpsell ? "Completed" : "Recommended",
       done: hasUpsell,
+      isError: false,
       desc: "Boost your AOV by adding high-converting upsell offers inside your cart drawer.",
       cta: "Add upsells",
       href: primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts",
+      external: false,
     },
     {
       title: "Add rewards",
       badge: hasRewards ? "Completed" : "Pending",
       done: hasRewards,
+      isError: false,
       desc: "Add a Tiered rewards bar to offer free shipping, percentage off, or auto free gifts.",
       cta: "Add rewards",
       href: primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts",
+      external: false,
     },
     {
       title: "Add triggered rewards",
       badge: hasTriggered ? "Completed" : "Pending",
       done: hasTriggered,
+      isError: false,
       desc: "Create triggered discount rules that automatically reward shoppers meeting cart thresholds.",
       cta: "Add triggered rewards",
       href: "/app/offers",
+      external: false,
     },
     {
       title: "App Embed Installation",
-      badge: hasEmbed ? "Completed" : "Pending",
+      badge: hasEmbed ? "Completed" : "Off on live theme",
       done: hasEmbed,
-      desc: "Sync and enable the Cartzen Slide Cart App Embed inside your Shopify theme settings.",
-      cta: "Install app embed",
-      href: "/app/settings",
+      isError: !hasEmbed,
+      desc: hasEmbed
+        ? `Cartzen Slide Cart app embed is turned on for live theme${embedStatus.themeName ? ` (${embedStatus.themeName})` : ""}.`
+        : "Turn on Cartzen Slide Cart in Customize -> App embeds for your live theme. Testing on a duplicate theme still works while live is off.",
+      cta: hasEmbed ? "Manage app embed" : "Turn on in App Settings",
+      href: embedStatus.deepLinkUrl || "/app/settings",
+      external: Boolean(embedStatus.deepLinkUrl),
     },
     {
       title: "Activate Cart Drawer",
       badge: hasActive ? "Completed" : "Pending",
       done: hasActive,
+      isError: false,
       desc: "Go to the cart editor and publish a live Slide Cart Drawer for your shoppers.",
       cta: "Activate Cart",
       href: "/app/carts",
+      external: false,
     },
   ];
   const completedCount = setupTasks.filter((t) => t.done).length;
@@ -162,14 +183,27 @@ export default function ICartDashboard() {
         {syncWarning ? (
           <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
         ) : null}
+        <ThemeEmbedBanner />
 
         <header className="upcart-home-header">
           <div className="upcart-home-title-block">
             <div className="upcart-home-title-row">
               <h1 className="upcart-home-h1">Welcome to Cartzen</h1>
-              <span className={`upcart-carts-pill ${hasActive ? "upcart-carts-pill--active" : "upcart-carts-pill--draft"}`}>
+              <span
+                className={`upcart-carts-pill ${
+                  !hasEmbed
+                    ? "upcart-carts-pill--error"
+                    : isLiveFullyReady
+                      ? "upcart-carts-pill--active"
+                      : "upcart-carts-pill--draft"
+                }`}
+              >
                 <span className="upcart-carts-pill-dot" aria-hidden="true" />
-                {hasActive ? "App embed active" : "Setup needed"}
+                {!hasEmbed
+                  ? "App embed off (Live theme)"
+                  : isLiveFullyReady
+                    ? "App embed active"
+                    : "Setup needed"}
               </span>
             </div>
             <p className="upcart-home-subtitle">
@@ -186,7 +220,11 @@ export default function ICartDashboard() {
                 aria-label="Reporting window"
                 className="upcart-carts-select"
                 value={range}
-                onChange={(e) => setRange(e.target.value)}
+                onChange={(e) => {
+                  const next = new URLSearchParams(searchParams);
+                  next.set("days", e.target.value === "Last 7 days" ? "7" : "30");
+                  setSearchParams(next);
+                }}
               >
                 <option value="Last 30 days">Last 30 days</option>
                 <option value="Last 7 days">Last 7 days</option>
@@ -215,7 +253,9 @@ export default function ICartDashboard() {
                   <span className="upcart-home-label-desktop">Add-ons revenue</span>
                   <span className="upcart-home-label-mobile">Add-ons</span>
                 </div>
-                <div className="upcart-home-kpi-val">{formatMoneyCents(0, currencyCode)}</div>
+                <div className="upcart-home-kpi-val">
+                  {formatMoneyCents(summary.addonsRevenueCents ?? 0, currencyCode)}
+                </div>
               </div>
               <span className="upcart-home-sparkline" aria-hidden="true" />
             </div>
@@ -303,9 +343,14 @@ export default function ICartDashboard() {
                             <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline">
                               Edit cart
                             </Link>
-                            <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline">
+                            <a
+                              href={storefrontPreviewUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="upcart-carts-btn-outline"
+                            >
                               Preview
-                            </Link>
+                            </a>
                           </div>
                         </td>
                       </tr>
@@ -354,9 +399,14 @@ export default function ICartDashboard() {
                       <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline upcart-home-mobile-action-btn">
                         Edit cart
                       </Link>
-                      <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline upcart-home-mobile-action-btn">
+                      <a
+                        href={storefrontPreviewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="upcart-carts-btn-outline upcart-home-mobile-action-btn"
+                      >
                         Preview
-                      </Link>
+                      </a>
                     </div>
                   </div>
                 ))}
@@ -399,12 +449,22 @@ export default function ICartDashboard() {
                 <div key={task.title} className="upcart-home-task-row">
                   <div className="upcart-home-task-main">
                     <div className="upcart-home-task-head">
-                      <Link to={task.href} className="upcart-home-task-title">
-                        {task.title}
-                      </Link>
+                      {task.external ? (
+                        <a href={task.href} target="_blank" rel="noopener noreferrer" className="upcart-home-task-title">
+                          {task.title}
+                        </a>
+                      ) : (
+                        <Link to={task.href} className="upcart-home-task-title">
+                          {task.title}
+                        </Link>
+                      )}
                       <span
                         className={`upcart-home-task-badge ${
-                          task.done ? "upcart-home-task-badge--done" : "upcart-home-task-badge--todo"
+                          task.done
+                            ? "upcart-home-task-badge--done"
+                            : task.isError
+                              ? "upcart-home-task-badge--error"
+                              : "upcart-home-task-badge--todo"
                         }`}
                       >
                         {task.badge}
@@ -412,13 +472,36 @@ export default function ICartDashboard() {
                     </div>
                     <p className="upcart-home-task-desc">{task.desc}</p>
                   </div>
-                  <Link to={task.href} className="upcart-carts-btn-outline upcart-home-task-cta">
-                    {task.cta}
-                  </Link>
+                  {task.external ? (
+                    <a
+                      href={task.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={task.isError ? "upcart-carts-btn-primary upcart-home-task-cta" : "upcart-carts-btn-outline upcart-home-task-cta"}
+                    >
+                      {task.cta}
+                    </a>
+                  ) : (
+                    <Link to={task.href} className="upcart-carts-btn-outline upcart-home-task-cta">
+                      {task.cta}
+                    </Link>
+                  )}
                 </div>
               ))}
             </div>
           ) : null}
+        </section>
+
+        <section className="upcart-admin-card" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            <h2 className="upcart-carts-section-title">Need help or found a bug?</h2>
+            <p className="upcart-admin-sub">
+              Email Cartzen Support directly from inside the app with automatic store diagnostics.
+            </p>
+          </div>
+          <Link to="/app/support" className="upcart-carts-btn-outline" style={{ textDecoration: "none" }}>
+            Open App Support
+          </Link>
         </section>
       </main>
     </div>
