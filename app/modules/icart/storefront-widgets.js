@@ -94,8 +94,10 @@
             const ok = pbEv.unlocked.some((u) => u.id === t.id);
             const sub = t.thresholdType === "QUANTITY" ? `${t.thresholdValue} item${t.thresholdValue === 1 ? "" : "s"}` : money(Math.round(Number(t.thresholdValue || 0) * (pbEv.fx || 1)));
             const rawDesc = String(t.rewardDescription || "").trim();
+            const normTitle = String(t.title || "").trim().toLowerCase();
             const isAutoMoneyDesc = t.thresholdType !== "QUANTITY" && /^Unlock at\s+(?:\$|[^\w\s]|USD|EUR|GBP|INR|CAD|AUD)/i.test(rawDesc);
-            const descTxt = !rawDesc || isAutoMoneyDesc ? (rawDesc ? `Unlock at ${sub}` : sub) : rawDesc;
+            const isDupTitle = Boolean(rawDesc && normTitle && rawDesc.toLowerCase() === normTitle);
+            const descTxt = !rawDesc || isDupTitle || isAutoMoneyDesc ? (isAutoMoneyDesc ? `Unlock at ${sub}` : sub) : rawDesc;
             return `<div class="ic-pb-node${ok ? " ok" : ""}"><span class="ic-pb-circle" style="background:${esc(ok ? okIc : noIc)}">${nodeIc(t.rewardType)}</span><span class="ic-pb-pt">${esc(t.title)}</span><span class="ic-pb-ps">${esc(descTxt)}</span></div>`;
           }).join("")}</div></div></div>`;
         } else if (w.widgetType === "COUNTDOWN_TIMER" && !isEmptyCart && tmCfg.position !== "after_products") {

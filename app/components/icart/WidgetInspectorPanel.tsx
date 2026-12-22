@@ -157,11 +157,8 @@ export function WidgetInspectorPanel({
         thresholdType: calcMode === "QUANTITY" ? "QUANTITY" : "SUBTOTAL",
         thresholdValue: calcMode === "QUANTITY" ? nextIdx + 2 : (nextIdx + 2) * 5000,
         discountValue: 0,
-        rewardDescription:
-          calcMode === "QUANTITY"
-            ? `Unlock at ${nextIdx + 2} items`
-            : `Unlock at ${formatMoneyCents((nextIdx + 2) * 5000, currencyCode)}`,
-        titleBeforeAchieving: "Add {AMOUNT} more to unlock Free Shipping",
+        rewardDescription: "",
+        titleBeforeAchieving: "",
       },
     ];
     setTiers(next);
@@ -522,7 +519,17 @@ export function WidgetInspectorPanel({
                       <input
                         type="text"
                         className="icart-input"
-                        value={activeTier.rewardDescription ?? activeTier.title}
+                        value={
+                          activeTier.rewardDescription &&
+                          activeTier.rewardDescription.trim().toLowerCase() !== activeTier.title.trim().toLowerCase()
+                            ? activeTier.rewardDescription
+                            : ""
+                        }
+                        placeholder={
+                          activeTier.thresholdType === "QUANTITY"
+                            ? `${activeTier.thresholdValue} item${activeTier.thresholdValue === 1 ? "" : "s"}`
+                            : formatMoneyCents(activeTier.thresholdValue, currencyCode)
+                        }
                         onChange={(e) => updateTier(activeTierIdx, { rewardDescription: e.target.value })}
                       />
                     </label>
@@ -534,7 +541,7 @@ export function WidgetInspectorPanel({
                       type="text"
                       className="icart-input"
                       value={activeTier.titleBeforeAchieving ?? ""}
-                      placeholder="Add {AMOUNT} more to unlock Free Shipping"
+                      placeholder={`Add {AMOUNT} more to unlock ${activeTier.title || "this reward"}`}
                       onChange={(e) => updateTier(activeTierIdx, { titleBeforeAchieving: e.target.value })}
                     />
                     <span className="upcart-helper-text">

@@ -45,7 +45,7 @@ html.icart-drawer-open,html.icart-drawer-open body{overflow:hidden!important;ove
 .ic-pb-nodes{position:relative;z-index:1;display:grid;gap:8px;padding-top:2px}
 .ic-pb-node{display:flex;flex-direction:column;align-items:center;text-align:center;padding:0;min-width:0}
 .ic-pb-circle{width:34px;height:34px;border-radius:9999px;border:0;color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff;transition:transform .2s ease}
-.ic-pb-circle svg{width:23px!important;height:23px!important;min-width:23px;min-height:23px;max-width:none!important;max-height:none!important;display:block;flex-shrink:0}
+.ic-pb-circle svg{width:18px;height:18px;display:block;flex-shrink:0}
 .ic-pb-pt{font-size:12px;font-weight:500;color:var(--icart-heading,#191c1b);margin-top:8px;line-height:14px;letter-spacing:.3px}
 .ic-pb-ps{font-size:12px;font-weight:500;color:var(--icart-text,#414942);margin-top:0;line-height:16px}
 .ic-pb-node.ok .ic-pb-ps{color:var(--icart-accent,#144227)}
@@ -245,7 +245,7 @@ html.icart-drawer-open,html.icart-drawer-open body{overflow:hidden!important;ove
   .ic-pb-step{gap:4px}
   .ic-pb-t{top:13.5px;height:5px}
   .ic-pb-circle{width:28px;height:28px}
-  .ic-pb-circle svg{width:19px!important;height:19px!important;min-width:19px;min-height:19px}
+  .ic-pb-circle svg{width:18px;height:18px}
   .ic-pb-pt{font-size:11px;line-height:13px;margin-top:4px}
   .ic-pb-ps{font-size:10.5px;line-height:13px}
   .ic-items-hd{font-size:11px}

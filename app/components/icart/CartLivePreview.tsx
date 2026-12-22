@@ -708,13 +708,15 @@ export function CartLivePreview({
                       const unlocked = progressEval.unlockedTiers.some((u) => u.id === tier.id);
                       const iconName = tier.rewardType === "FREE_GIFT" ? "gift" : tier.rewardType === "FREE_SHIPPING" ? "truck" : "tag";
                       const rawDesc = String(tier.rewardDescription ?? "").trim();
+                      const normTitle = String(tier.title ?? "").trim().toLowerCase();
                       const formattedThresh = tier.thresholdType === "QUANTITY"
                         ? `${tier.thresholdValue} item${tier.thresholdValue === 1 ? "" : "s"}`
                         : formatMoneyCents(tier.thresholdValue, currencyCode);
                       const isAutoMoneyDesc =
                         tier.thresholdType !== "QUANTITY" &&
                         /^Unlock at\s+(?:\$|[^\w\s]|USD|EUR|GBP|INR|CAD|AUD)/i.test(rawDesc);
-                      const descDisplay = !rawDesc ? formattedThresh : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
+                      const isDuplicateTitle = Boolean(rawDesc && normTitle && rawDesc.toLowerCase() === normTitle);
+                      const descDisplay = !rawDesc || isDuplicateTitle ? formattedThresh : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
                       return (
                         <div key={tier.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: 0, minWidth: 0 }}>
                           <span style={{ width: "34px", height: "34px", borderRadius: "9999px", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px #ffffff" }}>
