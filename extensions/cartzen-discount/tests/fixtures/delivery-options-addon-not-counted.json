@@ -1,0 +1,69 @@
+{
+  "payload": {
+    "export": "cart-delivery-options-discounts-generate-run",
+    "target": "cart.delivery-options.discounts.generate.run",
+    "input": {
+      "presentmentCurrencyRate": "1.0",
+      "discount": {
+        "discountClasses": [
+          "SHIPPING"
+        ],
+        "metafield": {
+          "jsonValue": {
+            "gifts": [],
+            "orderDiscounts": [],
+            "freeShippings": [
+              {
+                "id": "s",
+                "title": "Free Shipping",
+                "thresholdType": "SUBTOTAL",
+                "thresholdCents": 10000
+              }
+            ]
+          }
+        }
+      },
+      "cart": {
+        "lines": [
+          {
+            "id": "gid://shopify/CartLine/1",
+            "quantity": 1,
+            "attribute": null,
+            "addon": null,
+            "cost": {
+              "subtotalAmount": {
+                "amount": "95.00"
+              }
+            }
+          },
+          {
+            "id": "gid://shopify/CartLine/2",
+            "quantity": 1,
+            "attribute": null,
+            "addon": {
+              "value": "true"
+            },
+            "cost": {
+              "subtotalAmount": {
+                "amount": "10.00"
+              }
+            }
+          }
+        ],
+        "deliveryGroups": [
+          {
+            "id": "gid://shopify/CartDeliveryGroup/1",
+            "deliveryOptions": [
+              {
+                "deliveryMethodType": "SHIPPING"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "output": {
+      "operations": []
+    }
+  }
+}

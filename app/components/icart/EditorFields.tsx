@@ -1,4 +1,23 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+/** Prevent background page/pane scrolling while a modal dialog is open. */
+export function useModalScrollLock() {
+  useEffect(() => {
+    const docEl = document.documentElement;
+    const body = document.body;
+    const prevDocOverflow = docEl.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevDocOverscroll = docEl.style.overscrollBehavior;
+    docEl.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    docEl.style.overscrollBehavior = "none";
+    return () => {
+      docEl.style.overflow = prevDocOverflow;
+      body.style.overflow = prevBodyOverflow;
+      docEl.style.overscrollBehavior = prevDocOverscroll;
+    };
+  }, []);
+}
 
 interface RangeFieldProps {
   label: string;

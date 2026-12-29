@@ -2,6 +2,7 @@ import type { CartAnalyticsEventType, PrismaClient } from "@prisma/client";
 
 import db from "../../db.server";
 import { authenticate } from "../../shopify.server";
+import { getShopEntitlements } from "../entitlements/entitlements.server";
 import { shopScope } from "../tenancy/shop-scope.server";
 
 const ALLOWED_EVENTS: readonly CartAnalyticsEventType[] = [
@@ -87,6 +88,12 @@ export async function handleTrackEventRequest(
   const revenueCents = Number.isFinite(revenueCentsRaw)
     ? Math.max(0, Math.min(100_000_000, Math.round(revenueCentsRaw)))
     : 0;
+
+  // Plan limit: past it, events are accepted but not stored.
+  const limit = (await getShopEntitlements(scope)).plan.limits.monthlyTrackedEvents;
+  if (limit !== null && (await scope.cartAnalytics.monthlyEventCount()) >= limit) {
+    return Response.json({ ok: true, skipped: "monthly-event-limit" });
+  }
 
   const record = await scope.cartAnalytics.recordEvent({
     templateId: resolvedTemplateId,

@@ -6,6 +6,7 @@ import type {
 } from "react-router";
 import { Form, Link, redirect, useActionData, useLoaderData, useNavigate, useNavigation, useSubmit } from "react-router";
 import { z } from "zod";
+import { TitleBar } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import {
@@ -30,15 +31,16 @@ import {
   CART_WIDGET_TYPES,
   defaultWidgetConfig,
   DEFAULT_CART_DESIGN,
-  formatMoneyCents,
   GOOGLE_FONT_OPTIONS,
   normalizeGoogleFontFamily,
   parseCartDesign,
   resolveTriggeredDiscountMethod,
+  SUBSCRIPTIONS_AVAILABLE,
   type CartDesignConfig,
   type CartUpsellProductSpec,
   type CartWidgetTypeValue,
 } from "../modules/icart/shared";
+import { formatMoneyCents } from "../components/shared/money";
 import {
   applyWidgetToggle,
   DRAWER_WIDGET_TYPES,
@@ -65,6 +67,7 @@ import {
 } from "../modules/icart/validation.server";
 import {
   fetchShopCurrency,
+  fetchShopifyProductsByIds,
   fetchStoreProductsDetailed,
 } from "../modules/products/shopify-products.server";
 import { requireShop } from "../modules/shops/require-shop.server";
@@ -148,6 +151,43 @@ const editorPayload = z.object({
 });
 
 const SHARED_WIDGET_FIELDS: Partial<Record<EditorModuleKey, string[]>> = {
+  recommendations: [
+    "showCompareAtPrice",
+    "allowVariantChange",
+    "showSubtotalSavings",
+    "showQuantitySelector",
+    "showUnitPrice",
+    "imageSizePx",
+    "itemSpacingPx",
+    "itemTextColor",
+    "itemSecondaryColor",
+  ],
+  empty_cart: [
+    "emptyCartText",
+    "emptyCartSubtext",
+    "emptyCartCta",
+    "showEmptyCta",
+    "emptyCartCtaAction",
+    "emptyCartCtaUrl",
+    "emptyCartCtaBgColor",
+    "emptyCartCtaTextColor",
+    "emptyCartCtaBorderColor",
+    "emptyCartCtaRadiusPx",
+    "emptyCartIcon",
+    "emptyCartCustomIconUrl",
+    "emptyCartIconColor",
+    "emptyCartIconBgColor",
+    "emptyCartBadgeBgColor",
+    "showEmptyOrbitalDecor",
+    "showEmptyCartBanner",
+    "emptyCartBannerText",
+    "showEmptyPerks",
+    "emptyPerksHeading",
+    "emptyCartProducts",
+    "emptyCartProductsHeading",
+    "emptyCartAutoplay",
+    "emptyCartAutoplayIntervalSec",
+  ],
   trust_badges: ["badgesText", "presetStyle", "badgeImageUrl", "position", "badges", "belowCheckout", "badgeBackgroundColor", "badgeTextColor", "badgeIconSizePx", "badgeTextSizePx"],
   express_payments: ["paymentGateways", "autoplayPaymentSlider", "paymentMarqueeMode", "paymentMarqueeSpeedSec"],
   notes: ["enableOrderNote", "noteTitle", "orderNotePlaceholder", "notePlacement"],
@@ -285,6 +325,43 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       if (quotaChecks.has(type)) {
         const quota = await checkWidgetPlanLimits(scope, type, widget.configJson);
         if (!quota.allowed) return { error: quota.reason };
+      }
+      if (type === "PROGRESS_BAR" && widget.enabled) {
+        const tiers = Array.isArray(
+          (widget.configJson as { tiers?: unknown[] } | undefined)?.tiers,
+        )
+          ? ((widget.configJson as {
+              tiers: Array<{
+                rewardType?: string;
+                giftProductId?: string | null;
+                giftVariantId?: string | null;
+                giftTitle?: string | null;
+              }>;
+            }).tiers)
+          : [];
+        const giftProductIds = tiers
+          .filter((tier) => tier.rewardType === "FREE_GIFT" && tier.giftProductId)
+          .map((tier) => String(tier.giftProductId));
+        if (giftProductIds.length > 0) {
+          const giftLookup = await fetchShopifyProductsByIds(admin, giftProductIds);
+          for (const tier of tiers) {
+            if (tier.rewardType !== "FREE_GIFT" || !tier.giftProductId) continue;
+            const prod = giftLookup.get(tier.giftProductId);
+            if (!prod) continue;
+            const matchingVariant = tier.giftVariantId
+              ? prod.variants.find((v) => v.id === tier.giftVariantId)
+              : null;
+            const isSoldOut = matchingVariant
+              ? matchingVariant.availableForSale === false
+              : prod.variants.length > 0 &&
+                prod.variants.every((v) => v.availableForSale === false);
+            if (isSoldOut) {
+              return {
+                error: `Sold out product "${tier.giftTitle || prod.title}" cannot be selected as a Free Gift. Please choose an in-stock product.`,
+              };
+            }
+          }
+        }
       }
       widgetUpdates.push({
         id: draft.data.added.includes(type) ? undefined : widget.id,
@@ -491,6 +568,9 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   if (intent === "toggle-discount") {
     const discountId = String(formData.get("discountId") ?? "");
     const res = await toggleTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, discountId);
+    if (!res.ok && res.warning) {
+      return { ok: false, error: res.warning };
+    }
     return {
       ok: res.ok,
       warning: res.warning ?? null,
@@ -549,7 +629,13 @@ const ADDITIONAL_MODULES: SidebarItem[] = [
   { key: "settings", label: "Cart settings" },
 ];
 
-const EDITOR_MODULES = [...DRAWER_MODULES, ...FOOTER_MODULES, ...ADDITIONAL_MODULES,
+const EMPTY_CART_MODULE: SidebarItem = {
+  key: "empty_cart",
+  label: "Empty cart",
+  widgetType: "CART_ITEMS",
+};
+
+const EDITOR_MODULES = [...DRAWER_MODULES, EMPTY_CART_MODULE, ...FOOTER_MODULES, ...ADDITIONAL_MODULES,
   { key: "subscriptions", label: "Subscriptions", widgetType: "CHECKOUT_ADDONS", toggle: true, subFeature: "enableSubscriptionUpgrade" } satisfies SidebarItem,
 ];
 
@@ -597,8 +683,6 @@ export default function VisualCartEditorPage() {
   const [editRevision, setEditRevision] = useState(0);
   const [dirtySections, setDirtySections] = useState<string[]>([]);
   const [compactView, setCompactView] = useState<"settings" | "preview">("settings");
-  const [cartActionsRevision, setCartActionsRevision] = useState(0);
-  const closeCartActions = () => setCartActionsRevision((revision) => revision + 1);
   const [liveConfig, setLiveConfig] = useState<Record<string, Record<string, unknown>>>({});
   const [liveDesign, setLiveDesign] = useState<Partial<CartDesignConfig>>({});
   const [added, setAdded] = useState<CartWidgetTypeValue[]>([]);
@@ -796,6 +880,7 @@ export default function VisualCartEditorPage() {
           <input type="hidden" name="stickyCartPosition" value={design.stickyCartPosition} />
           <input type="hidden" name="stickyCartBgColor" value={design.stickyCartBgColor} />
           <input type="hidden" name="stickyCartIconStyle" value={design.stickyCartIconStyle ?? "bag"} />
+          <input type="hidden" name="stickyCartCustomIconUrl" value={design.stickyCartCustomIconUrl ?? ""} />
           <input type="hidden" name="stickyCartIconColor" value={design.stickyCartIconColor ?? "#ffffff"} />
           <input type="hidden" name="stickyCartBadgeBgColor" value={design.stickyCartBadgeBgColor ?? "#111827"} />
           <input type="hidden" name="stickyCartBadgeTextColor" value={design.stickyCartBadgeTextColor ?? "#ffffff"} />
@@ -1058,7 +1143,7 @@ export default function VisualCartEditorPage() {
     const expanded = activeModule === item.key;
     const widget = widgetFor(item);
     const type = item.widgetType;
-    const orderIndex = type && !inline ? displayedBodyOrder.indexOf(type) : -1;
+    const orderIndex = type && !inline && item.key !== "empty_cart" ? displayedBodyOrder.indexOf(type) : -1;
     const movable = Boolean(widget && orderIndex >= 0);
     return (
       <section key={item.key} className="cartzen-editor-module" data-expanded={expanded} data-inline={inline} data-footer-style={item.key === "footer_style" || undefined}
@@ -1171,44 +1256,66 @@ export default function VisualCartEditorPage() {
 
   return (
     <div className="cartzen-config-editor" ref={editorRef}>
-      <div className="cartzen-editor-toolbar">
-        <div className="cartzen-editor-brand">
-          <span><EditorIcon name="cart" size={15} /></span>
-          <strong>Cartzen</strong>
-        </div>
-        <div className="cartzen-editor-actions">
-          {saveControls}
-          <s-button commandFor="cartzen-cart-actions" icon="menu-horizontal" accessibilityLabel="Cart actions" disabled={isBusy || undefined} />
-          <s-popover key={cartActionsRevision} id="cartzen-cart-actions" inlineSize="220px">
-            <s-box padding="small">
-              <s-stack gap="small">
-                <s-button variant="tertiary" onClick={() => {
-                  setDraftSticky(!design.stickyCartEnabled);
-                  closeCartActions();
-                }}>
-                  {design.stickyCartEnabled ? "Hide floating icon" : "Show floating icon"}
-                </s-button>
-                <s-button variant="tertiary" onClick={() => {
-                  setResetDesign(true);
-                  setDraftSticky(undefined);
-                  setLiveDesign({});
-                  setDirtySections((previous) => previous.filter((section) => section !== "design"));
-                  setDesignRevision((revision) => revision + 1);
-                  closeCartActions();
-                }}>Apply default theme</s-button>
-                <s-divider />
-                <Form method="post" onSubmit={(event) => {
-                  if (window.confirm(`Delete “${template.name}”?`)) closeCartActions();
-                  else event.preventDefault();
-                }}>
-                  <input type="hidden" name="intent" value="delete-cart" />
-                  <s-button type="submit" variant="tertiary" tone="critical" disabled={isBusy || undefined}>Delete cart</s-button>
-                </Form>
-              </s-stack>
-            </s-box>
-          </s-popover>
-        </div>
-      </div>
+      <TitleBar title={template.name}>
+        <button
+          type="button"
+          variant="breadcrumb"
+          onClick={() => {
+            if (canLeaveEditor()) navigate("/app/carts");
+          }}
+        >
+          Carts
+        </button>
+        <button
+          type="button"
+          variant="primary"
+          disabled={!hasEdits || isBusy}
+          onClick={saveEditor}
+        >
+          {saving ? "Saving…" : "Save"}
+        </button>
+        <button
+          type="button"
+          disabled={!hasEdits || isBusy}
+          onClick={discardEdits}
+        >
+          Discard changes
+        </button>
+        <section {...({ label: "Cart actions" } as Record<string, string>)}>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => setDraftSticky(!design.stickyCartEnabled)}
+          >
+            {design.stickyCartEnabled ? "Hide floating icon" : "Show floating icon"}
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => {
+              setResetDesign(true);
+              setDraftSticky(undefined);
+              setLiveDesign({});
+              setDirtySections((previous) => previous.filter((section) => section !== "design"));
+              setDesignRevision((revision) => revision + 1);
+            }}
+          >
+            Apply default theme
+          </button>
+          <button
+            type="button"
+            {...({ tone: "critical" } as Record<string, string>)}
+            disabled={isBusy}
+            onClick={() => {
+              if (window.confirm(`Delete “${template.name}”?`)) {
+                void submit({ intent: "delete-cart" }, { method: "post" });
+              }
+            }}
+          >
+            Delete cart
+          </button>
+        </section>
+      </TitleBar>
 
       <div className="cartzen-editor-view-switch cartzen-editor-segment" role="group" aria-label="Editor view">
         <button type="button" aria-pressed={compactView === "settings"} onClick={() => setCompactView("settings")}>Settings</button>
@@ -1268,6 +1375,8 @@ export default function VisualCartEditorPage() {
               ].map((item) => renderModule(item))}
             </div>
 
+            {renderModule(EMPTY_CART_MODULE)}
+
             <section className="cartzen-editor-module" data-expanded={footerOpen}>
               <div className="cartzen-editor-module-header">
                 <h2>
@@ -1286,7 +1395,7 @@ export default function VisualCartEditorPage() {
               </div>
             </section>
 
-            {EDITOR_MODULES.filter((item) => item.key === "subscriptions").map((item) => renderModule(item))}
+            {EDITOR_MODULES.filter((item) => SUBSCRIPTIONS_AVAILABLE && item.key === "subscriptions").map((item) => renderModule(item))}
             {ADDITIONAL_MODULES.map((item) => renderModule(item))}
             {availableModules.length ? (
               <div className="cartzen-editor-add-module">
@@ -1320,6 +1429,7 @@ export default function VisualCartEditorPage() {
           currencyCode={currencyCode}
           triggeredDiscounts={triggeredDiscounts}
           selectedWidgetId={activeWidget?.id ?? null}
+          isEditingEmptyCart={activeModule === "empty_cart"}
           onSelectWidget={handleSelectWidgetFromPreview}
           templatePicker={(
             <select className="cartzen-editor-pill" aria-label="Switch cart template" value={template.id} disabled={isBusy} onChange={(event) => {

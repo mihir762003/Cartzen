@@ -4,7 +4,7 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
+import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { ThemeEmbedBanner, useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
@@ -266,273 +266,263 @@ export default function SupportPage() {
     : "Direct Email + Fallback";
 
   return (
-    <div className="upcart-admin-shell">
-      <main className="upcart-admin-main upcart-support-main">
-        <header className="upcart-support-header">
-          <div className="upcart-support-title-row">
-            <h1 className="upcart-admin-h1">App Support</h1>
-            <span className="upcart-support-pill">Email Support</span>
-          </div>
-          <p className="upcart-admin-sub">
-            Report bugs, storefront cart issues, or setup questions directly from Cartzen Admin with store diagnostics attached.
-          </p>
-        </header>
+    <s-page heading="Support" inlineSize="large">
+      <ThemeEmbedBanner />
 
-        <ThemeEmbedBanner />
+      {actionData && "error" in actionData && actionData.error ? (
+        <s-banner tone="critical" heading={actionData.error} />
+      ) : null}
 
-        {actionData && "error" in actionData && actionData.error ? (
-          <s-banner tone="critical" heading={actionData.error} />
-        ) : null}
+      {actionData && "message" in actionData && actionData.message ? (
+        <s-banner tone="success" heading={actionData.message} />
+      ) : null}
 
-        {actionData && "message" in actionData && actionData.message ? (
-          <s-banner tone="success" heading={actionData.message} />
-        ) : null}
+      {actionData && "warning" in actionData && actionData.warning ? (
+        <s-banner tone="warning" heading={actionData.warning}>
+          <s-stack direction="inline" gap="small" alignItems="center">
+            {actionData.mailtoUrl ? (
+              <s-button href={actionData.mailtoUrl} variant="primary" icon="external">
+                Open in Email App
+              </s-button>
+            ) : null}
+            <s-button variant="secondary" onClick={handleCopyReport}>
+              {copiedReport ? "Copied Report" : "Copy Bug Report"}
+            </s-button>
+          </s-stack>
+        </s-banner>
+      ) : null}
 
-        {actionData && "warning" in actionData && actionData.warning ? (
-          <div className="upcart-support-fallback-card" role="status">
-            <p className="upcart-support-fallback-text">{actionData.warning}</p>
-            <div className="upcart-support-fallback-actions">
-              {actionData.mailtoUrl ? (
-                <a
-                  href={actionData.mailtoUrl}
-                  className="upcart-support-submit-btn"
-                  style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
-                >
-                  Open in Email App
-                </a>
-              ) : null}
-              <button
-                type="button"
-                className="upcart-support-mini-btn"
-                onClick={handleCopyReport}
-              >
-                {copiedReport ? "Copied Report" : "Copy Bug Report"}
-              </button>
-            </div>
-          </div>
-        ) : null}
+      <div className="cartzen-polaris-split">
+        <s-section accessibilityLabel="Report a Bug or Contact Support">
+          <s-stack gap="base">
+            <s-stack gap="small-100">
+              <s-heading>Report a bug or contact support</s-heading>
+              <s-text color="subdued">
+                Tell us what happened and where you noticed the issue. Store diagnostics can be attached automatically.
+              </s-text>
+            </s-stack>
 
-        <div className="upcart-support-layout">
-          <section className="upcart-support-card">
-            <div className="upcart-support-card-head">
-              <h2 className="upcart-support-card-title">Report a Bug or Contact Support</h2>
-              <p className="upcart-support-card-sub">
-                Tell us what happened and where you noticed the issue. Your message and store context help us resolve bugs quickly.
-              </p>
-            </div>
-
-            <Form method="post" className="upcart-support-form">
+            <Form method="post">
               <input type="hidden" name="intent" value="send-support-mail" />
+              <s-stack gap="base">
+                <div className="cartzen-polaris-grid-2">
+                  <label className="cartzen-polaris-field">
+                    <span>Issue category</span>
+                    <select name="category" defaultValue="BUG" className="cartzen-polaris-select">
+                      {SUPPORT_CATEGORIES.map((cat) => (
+                        <option key={cat.value} value={cat.value}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-              <div className="upcart-support-form-grid">
-                <label className="upcart-support-field">
-                  <span>Issue category</span>
-                  <select name="category" defaultValue="BUG" className="upcart-support-input">
-                    {SUPPORT_CATEGORIES.map((cat) => (
-                      <option key={cat.value} value={cat.value}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Priority</span>
+                    <select name="priority" defaultValue="NORMAL" className="cartzen-polaris-select">
+                      {SUPPORT_PRIORITIES.map((prio) => (
+                        <option key={prio.value} value={prio.value}>
+                          {prio.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
 
-                <label className="upcart-support-field">
-                  <span>Priority</span>
-                  <select name="priority" defaultValue="NORMAL" className="upcart-support-input">
-                    {SUPPORT_PRIORITIES.map((prio) => (
-                      <option key={prio.value} value={prio.value}>
-                        {prio.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+                <div className="cartzen-polaris-grid-2">
+                  <label className="cartzen-polaris-field">
+                    <span>Your reply-to email</span>
+                    <input
+                      type="email"
+                      name="replyToEmail"
+                      required
+                      defaultValue={defaultEmail}
+                      placeholder="you@yourstore.com"
+                      className="cartzen-polaris-input"
+                    />
+                  </label>
 
-              <div className="upcart-support-form-grid">
-                <label className="upcart-support-field">
-                  <span>Your reply-to email</span>
-                  <input
-                    type="email"
-                    name="replyToEmail"
-                    required
-                    defaultValue={defaultEmail}
-                    placeholder="you@yourstore.com"
-                    className="upcart-support-input"
-                  />
-                </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Page / Storefront URL (optional)</span>
+                    <input
+                      type="text"
+                      name="pageUrl"
+                      defaultValue={`https://${domain}`}
+                      placeholder={`https://${domain}`}
+                      className="cartzen-polaris-input"
+                    />
+                  </label>
+                </div>
 
-                <label className="upcart-support-field">
-                  <span>Page / Storefront URL (optional)</span>
+                <label className="cartzen-polaris-field">
+                  <span>Subject</span>
                   <input
                     type="text"
-                    name="pageUrl"
-                    defaultValue={`https://${domain}`}
-                    placeholder={`https://${domain}`}
-                    className="upcart-support-input"
+                    name="subject"
+                    required
+                    minLength={4}
+                    maxLength={140}
+                    placeholder="Example: Free gift not unlocking at $100 threshold"
+                    className="cartzen-polaris-input"
                   />
                 </label>
-              </div>
 
-              <label className="upcart-support-field">
-                <span>Subject</span>
-                <input
-                  type="text"
-                  name="subject"
-                  required
-                  minLength={4}
-                  maxLength={140}
-                  placeholder="Example: Free gift not unlocking at $100 threshold"
-                  className="upcart-support-input"
-                />
-              </label>
+                <label className="cartzen-polaris-field">
+                  <span>Issue description &amp; steps to reproduce</span>
+                  <textarea
+                    name="message"
+                    required
+                    minLength={10}
+                    maxLength={5000}
+                    rows={5}
+                    placeholder={`1. Where did the issue happen (Admin or Storefront)?\n2. What steps trigger the bug?\n3. What did you expect vs what happened?`}
+                    className="cartzen-polaris-textarea"
+                  />
+                </label>
 
-              <label className="upcart-support-field">
-                <span>Issue description &amp; steps to reproduce</span>
-                <textarea
-                  name="message"
-                  required
-                  minLength={10}
-                  maxLength={5000}
-                  rows={5}
-                  placeholder={`1. Where did the issue happen (Admin or Storefront)?\n2. What steps trigger the bug?\n3. What did you expect vs what happened?`}
-                  className="upcart-support-textarea"
-                />
-              </label>
-
-              <label className="upcart-support-check">
-                <input type="checkbox" name="includeDiagnostics" defaultChecked />
-                <span>
-                  Attach store diagnostics automatically (store domain, plan tier, active cart count, and theme embed status)
-                </span>
-              </label>
-
-              <div className="upcart-support-submit-row">
-                <button
-                  type="submit"
-                  className="upcart-support-submit-btn"
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? "Sending Support Request..." : "Send Support Request"}
-                </button>
-                <span className="upcart-support-sla">
-                  Typical response: within 24 hours (Mon–Fri)
-                </span>
-              </div>
-            </Form>
-          </section>
-
-          <aside className="upcart-support-aside">
-            <section className="upcart-support-card">
-              <div className="upcart-support-row-head">
-                <h2 className="upcart-support-card-title">Support Delivery</h2>
-                <span className="upcart-support-pill">Active</span>
-              </div>
-
-              <div className="upcart-support-meta-rows">
-                <div className="upcart-support-meta-row">
-                  <span className="upcart-support-meta-k">Support channel</span>
-                  <strong className="upcart-support-meta-v">{channelLabel}</strong>
-                </div>
-                <div className="upcart-support-meta-row">
-                  <span className="upcart-support-meta-k">Support inbox</span>
-                  <strong className="upcart-support-meta-mono">{inboxLabel}</strong>
-                </div>
-              </div>
-
-              <div className="upcart-support-selfcheck">
-                <div className="upcart-support-selfcheck-title">
-                  Quick self-checks before sending
-                </div>
-                <p className="upcart-support-selfcheck-desc">
-                  If your drawer is not appearing on your storefront, verify your Theme App Embed or test rewards in Testing Mode first.
-                </p>
-                <div className="upcart-support-selfcheck-actions">
-                  <Link to="/app" className="upcart-support-mini-btn">
-                    Run Setup Health
-                  </Link>
-                  <Link
-                    to={primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts"}
-                    className="upcart-support-mini-btn"
-                  >
-                    Open Testing Mode
-                  </Link>
-                </div>
-              </div>
-            </section>
-
-            <section className="upcart-support-card">
-              <div className="upcart-support-row-head">
-                <h2 className="upcart-support-card-title">Attached Store Context</h2>
-                <span className="upcart-support-muted-label">Auto-included</span>
-              </div>
-
-              <div className="upcart-support-kv-list">
-                <div className="upcart-support-kv">
-                  <span>Store</span>
-                  <strong className="upcart-support-meta-mono">{domain}</strong>
-                </div>
-                <div className="upcart-support-kv">
-                  <span>Plan</span>
-                  <span className="upcart-support-pill upcart-support-pill--mono">{planTier}</span>
-                </div>
-                <div className="upcart-support-kv">
-                  <span>Cart drawers</span>
-                  <strong className="upcart-support-meta-mono">
-                    {activeCartCount} active / {totalCartCount} total
-                  </strong>
-                </div>
-                <div className="upcart-support-kv">
-                  <span>Theme embed</span>
-                  <span
-                    className={`upcart-support-embed-pill ${
-                      embedStatus.enabled ? "is-on" : "is-off"
-                    }`}
-                  >
-                    {embedStatus.enabled ? "On" : "Off"}
+                <label className="cartzen-polaris-check">
+                  <input type="checkbox" name="includeDiagnostics" defaultChecked />
+                  <span>
+                    Attach store diagnostics automatically (store domain, plan tier, active cart count, and theme embed status)
                   </span>
-                </div>
-              </div>
-            </section>
+                </label>
 
-            {tickets.length > 0 ? (
-              <section className="upcart-support-card">
-                <h2 className="upcart-support-card-title">Recent Support Tickets</h2>
-                <div className="upcart-support-ticket-list">
-                  {tickets.map((ticket) => (
-                    <div key={ticket.id} className="upcart-support-ticket-item">
-                      <div className="upcart-support-ticket-top">
-                        <span className="upcart-support-ticket-id">{ticket.ticketNumber}</span>
-                        <span
-                          className={`upcart-carts-pill ${
-                            ticket.status === "SENT" || ticket.status === "RESOLVED"
-                              ? "upcart-carts-pill--active"
-                              : ticket.status === "FAILED"
-                                ? "upcart-carts-pill--error"
-                                : "upcart-carts-pill--draft"
-                          }`}
-                        >
-                          {ticket.status}
-                        </span>
-                      </div>
-                      <div className="upcart-support-ticket-subj">{ticket.subject}</div>
-                      <div className="upcart-support-ticket-meta">
-                        {getCategoryLabel(ticket.category)} · {getPriorityLabel(ticket.priority)} ·{" "}
-                        {new Date(ticket.createdAt).toLocaleDateString("en-GB", {
-                          timeZone: "UTC",
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    loading={isSubmitting || undefined}
+                    disabled={isSubmitting || undefined}
+                  >
+                    {isSubmitting ? "Sending Support Request..." : "Send support request"}
+                  </s-button>
+                  <s-text color="subdued">Typical response: within 24 hours (Mon–Fri)</s-text>
+                </s-stack>
+              </s-stack>
+            </Form>
+          </s-stack>
+        </s-section>
+
+        <s-stack gap="base">
+          <s-section accessibilityLabel="Support Delivery">
+            <s-stack gap="base">
+              <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+                <s-heading>Support delivery</s-heading>
+                <s-badge tone="success">Active</s-badge>
+              </s-stack>
+
+              <s-stack gap="small-200">
+                <div className="cartzen-polaris-kv-row">
+                  <s-text color="subdued">Support channel</s-text>
+                  <s-text type="strong">{channelLabel}</s-text>
                 </div>
-              </section>
-            ) : null}
-          </aside>
-        </div>
-      </main>
-    </div>
+                <div className="cartzen-polaris-kv-row">
+                  <s-text color="subdued">Support inbox</s-text>
+                  <s-text type="strong">{inboxLabel}</s-text>
+                </div>
+              </s-stack>
+
+              <s-box background="subdued" borderRadius="base" padding="base">
+                <s-stack gap="small">
+                  <s-heading>Quick self-checks</s-heading>
+                  <s-text color="subdued">
+                    If your drawer isn&apos;t showing on your storefront, verify your Theme App Embed or test rewards in Cart Editor first.
+                  </s-text>
+                  <s-stack direction="inline" gap="small">
+                    <s-button href="/app" variant="secondary">
+                      Setup health
+                    </s-button>
+                    <s-button
+                      href={primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts"}
+                      variant="secondary"
+                    >
+                      Open cart editor
+                    </s-button>
+                  </s-stack>
+                </s-stack>
+              </s-box>
+            </s-stack>
+          </s-section>
+
+          <s-section accessibilityLabel="Attached Store Context">
+            <s-stack gap="base">
+              <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+                <s-heading>Attached store context</s-heading>
+                <s-text color="subdued">Auto-included</s-text>
+              </s-stack>
+
+              <s-stack gap="small-200">
+                <div className="cartzen-polaris-kv-row">
+                  <s-text color="subdued">Store</s-text>
+                  <s-text type="strong">{domain}</s-text>
+                </div>
+                <s-divider />
+                <div className="cartzen-polaris-kv-row">
+                  <s-text color="subdued">Plan</s-text>
+                  <s-badge tone="neutral">{planTier}</s-badge>
+                </div>
+                <s-divider />
+                <div className="cartzen-polaris-kv-row">
+                  <s-text color="subdued">Cart drawers</s-text>
+                  <s-text type="strong">
+                    {activeCartCount} active / {totalCartCount} total
+                  </s-text>
+                </div>
+                <s-divider />
+                <div className="cartzen-polaris-kv-row">
+                  <s-text color="subdued">Theme embed</s-text>
+                  <s-badge tone={embedStatus.enabled ? "success" : "critical"}>
+                    {embedStatus.enabled ? "On" : "Off"}
+                  </s-badge>
+                </div>
+              </s-stack>
+            </s-stack>
+          </s-section>
+
+          {tickets.length > 0 ? (
+            <s-section accessibilityLabel="Recent Support Tickets">
+              <s-stack gap="base">
+                <s-heading>Recent support tickets</s-heading>
+                <s-stack gap="small">
+                  {tickets.map((ticket) => (
+                    <s-box key={ticket.id} background="subdued" borderRadius="base" padding="base">
+                      <s-stack gap="small-100">
+                        <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+                          <s-text type="strong">{ticket.ticketNumber}</s-text>
+                          <s-badge
+                            tone={
+                              ticket.status === "SENT" || ticket.status === "RESOLVED"
+                                ? "success"
+                                : ticket.status === "FAILED"
+                                  ? "critical"
+                                  : "neutral"
+                            }
+                          >
+                            {ticket.status}
+                          </s-badge>
+                        </s-stack>
+                        <s-text type="strong">{ticket.subject}</s-text>
+                        <s-text color="subdued">
+                          {getCategoryLabel(ticket.category)} · {getPriorityLabel(ticket.priority)} ·{" "}
+                          {new Date(ticket.createdAt).toLocaleDateString("en-GB", {
+                            timeZone: "UTC",
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </s-text>
+                      </s-stack>
+                    </s-box>
+                  ))}
+                </s-stack>
+              </s-stack>
+            </s-section>
+          ) : null}
+        </s-stack>
+      </div>
+
+      <div className="cartzen-polaris-spacer" aria-hidden="true" />
+    </s-page>
   );
 }
 

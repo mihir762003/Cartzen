@@ -39,6 +39,7 @@ import {
   ensureUnifiedDiscountSynced,
   syncICartToStorefront,
   toggleTriggeredDiscountRule,
+  validateDiscountActivationEligibility,
 } from "../../app/modules/icart/sync-icart.server";
 import type { ShopScope } from "../../app/modules/tenancy/shop-scope.server";
 import { handleTrackEventRequest } from "../../app/modules/analytics/track.server";
@@ -604,7 +605,9 @@ describe("Confirmed Bug Regression Suite (BUG-001 to BUG-006)", () => {
         ),
         findMany: vi.fn(async () => [{ id: "tmpl-live" }]),
       },
+      subscription: { findUnique: vi.fn(async () => null) },
       cartAnalyticsEvent: {
+        count: vi.fn(async () => 0),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) =>
           scope.cartAnalytics.recordEvent(data as never),
         ),
@@ -851,5 +854,88 @@ describe("Confirmed Bug Regression Suite (BUG-001 to BUG-006)", () => {
       shippingDiscounts: true,
     });
     expect((await scope.icartMeta.get()).triggeredDiscounts[0].syncVersion).toBe(2);
+  });
+
+  it("blocks activating/creating live discounts when limit is hit or Shopify automatic capacity is full, and unlocks after drafting or deleting old one", async () => {
+    const cleanAdmin = {
+      graphql: vi.fn(async () => ({
+        json: async () => ({
+          data: {
+            discountNodes: { nodes: [] },
+            discountCodeBasicCreate: { codeDiscountNode: { id: "gid://shopify/DiscountCodeNode/202" }, userErrors: [] },
+            discountCodeDeactivate: { userErrors: [] },
+            discountCodeActivate: { userErrors: [] },
+            metafieldsSet: { metafields: [{ id: "m1" }], userErrors: [] },
+          },
+        }),
+      })),
+    };
+
+    const { scope } = makeMockScope({
+      planTier: "FREE",
+      triggeredDiscounts: [
+        {
+          id: "d-live",
+          code: "FIRST10",
+          title: "10% Off",
+          status: "ACTIVE",
+          applicationMethod: "CODE",
+          triggerMinCents: 5000,
+          rewardType: "PERCENTAGE",
+          rewardValue: 10,
+          shopifyDiscountId: "gid://shopify/DiscountCodeNode/201",
+        },
+        {
+          id: "d-draft",
+          code: "SECOND15",
+          title: "15% Off",
+          status: "DRAFT",
+          applicationMethod: "CODE",
+          triggerMinCents: 7500,
+          rewardType: "PERCENTAGE",
+          rewardValue: 15,
+        },
+      ],
+    });
+
+    // Free plan allows 1 active rule: activating d-draft is blocked while d-live is ACTIVE
+    const blocked = await toggleTriggeredDiscountRule(cleanAdmin as never, scope, "gid://shopify/Shop/1", "d-draft");
+    expect(blocked.ok).toBe(false);
+    expect(blocked.status).toBe("DRAFT");
+    expect(blocked.warning).toMatch(/Draft or Delete/i);
+
+    // Move d-live to Draft -> frees slot, now d-draft can be activated!
+    const drafted = await toggleTriggeredDiscountRule(cleanAdmin as never, scope, "gid://shopify/Shop/1", "d-live");
+    expect(drafted.ok).toBe(true);
+    expect(drafted.status).toBe("DRAFT");
+
+    const activated = await toggleTriggeredDiscountRule(cleanAdmin as never, scope, "gid://shopify/Shop/1", "d-draft");
+    expect(activated.ok).toBe(true);
+    expect(activated.status).toBe("ACTIVE");
+
+    // Shopify 5/5 active app automatic discount limit reached on a GROWTH shop without Cartzen Rewards
+    const fullShopifyAdmin = {
+      graphql: vi.fn(async () => ({
+        json: async () => ({
+          data: {
+            discountNodes: {
+              nodes: [1, 2, 3, 4, 5].map((i) => ({
+                id: `gid://shopify/DiscountAutomaticNode/${i}`,
+                discount: { __typename: "DiscountAutomaticApp", title: `Other App ${i}` },
+              })),
+            },
+          },
+        }),
+      })),
+    };
+    const growthShop = makeMockScope({ planTier: "GROWTH", triggeredDiscounts: [] }).scope;
+    const shopifyBlocked = await validateDiscountActivationEligibility(fullShopifyAdmin as never, growthShop, {
+      code: "AUTO10",
+      applicationMethod: "AUTOMATIC",
+    });
+    expect(shopifyBlocked.allowed).toBe(false);
+    if (!shopifyBlocked.allowed) {
+      expect(shopifyBlocked.reason).toMatch(/5\/5 app discounts/);
+    }
   });
 });

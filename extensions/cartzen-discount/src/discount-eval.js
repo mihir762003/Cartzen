@@ -1,7 +1,7 @@
 /**
  * Shared Cartzen discount evaluation logic for cart line/order and delivery targets.
- * Separates `_icart_gift` lines from paid lines so free gifts never inflate thresholds
- * and never receive percentage/fixed order discounts.
+ * Separates `_icart_gift` and `_icart_addon` lines from paid lines so they never inflate
+ * thresholds and never receive percentage/fixed order discounts.
  */
 
 export function extractGidId(value) {
@@ -33,11 +33,14 @@ export function parseDiscountConfig(discount) {
 
 export function partitionCartLines(lines) {
   const giftLines = [];
+  const addonLines = [];
   const paidLines = [];
 
   for (const line of lines || []) {
     if (line?.attribute?.value === "true") {
       giftLines.push(line);
+    } else if (line?.addon?.value === "true") {
+      addonLines.push(line);
     } else {
       paidLines.push(line);
     }
@@ -54,7 +57,7 @@ export function partitionCartLines(lines) {
   }
 
   const paidSubtotalCents = Math.round(paidSubtotalMajor * 100);
-  return { giftLines, paidLines, paidSubtotalMajor, paidSubtotalCents, paidQuantity };
+  return { giftLines, addonLines, paidLines, paidSubtotalMajor, paidSubtotalCents, paidQuantity };
 }
 
 export function parseFxRate(input) {
@@ -86,7 +89,11 @@ export function buildStackedOrderDiscount(orderDiscounts, metrics, fxRate) {
     if (rule.valueType === "PERCENTAGE") {
       const pct = Math.min(95, Math.max(0, Number(rule.value || 0)));
       if (pct <= 0) continue;
-      rawCents = Math.round((metrics.paidSubtotalCents * pct) / 100);
+      // Automatic offers apply to what is left after earlier rewards, as the cart shows it.
+      const base = String(rule.id).startsWith("triggered-")
+        ? metrics.paidSubtotalCents - totalSavingsCents
+        : metrics.paidSubtotalCents;
+      rawCents = Math.round((base * pct) / 100);
     } else if (rule.valueType === "FIXED_AMOUNT") {
       rawCents = Math.round(Math.max(0, Number(rule.value || 0)) * fxRate);
     }

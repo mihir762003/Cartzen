@@ -8,9 +8,9 @@ import {
   Form,
   redirect,
   useActionData,
+  useFetcher,
   useLoaderData,
   useNavigation,
-  useRevalidator,
   useSearchParams,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -19,13 +19,14 @@ import { useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
 import { checkTotalCartLimit } from "../modules/billing/billing.server";
 import {
   CART_REPORTING_WINDOWS,
-  formatMoneyCents,
   parseCartReportingDays,
 } from "../modules/icart/shared";
+import { formatMoneyCents } from "../components/shared/money";
 import {
   ensureUnifiedDiscountSynced,
   syncICartToStorefront,
 } from "../modules/icart/sync-icart.server";
+import { fetchLiveThemeEmbedStatus } from "../modules/icart/theme-embed.server";
 import { fetchShopCurrency } from "../modules/products/shopify-products.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 
@@ -91,6 +92,47 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     };
   }
 
+  if (intent === "check-embed-status") {
+    const apiKey = process.env.SHOPIFY_API_KEY || "";
+    const freshStatus = await fetchLiveThemeEmbedStatus(admin, shop.domain, apiKey);
+    const themeLabel = freshStatus.themeName ? ` "${freshStatus.themeName}"` : "";
+
+    if (freshStatus.enabled) {
+      return {
+        ok: true,
+        warning: false,
+        embedCheck: freshStatus,
+        message: `Theme embed is enabled on live theme${themeLabel}! Storefront setup is complete.`,
+      };
+    }
+
+    if (freshStatus.status === "missing_scope") {
+      return {
+        ok: false,
+        warning: true,
+        embedCheck: freshStatus,
+        message:
+          "Cannot verify theme embed automatically because read_themes permission is missing. Open Theme editor to confirm Cartzen is toggled ON and saved.",
+      };
+    }
+
+    if (freshStatus.status === "disabled") {
+      return {
+        ok: false,
+        warning: true,
+        embedCheck: freshStatus,
+        message: `Checked live theme${themeLabel}: Cartzen app embed is still OFF. Click "Open theme editor", turn ON Cartzen under App embeds, press Save in Shopify, then click Check status again.`,
+      };
+    }
+
+    return {
+      ok: false,
+      warning: true,
+      embedCheck: freshStatus,
+      message: freshStatus.error || "Could not verify live theme embed status right now.",
+    };
+  }
+
   return { error: "Unsupported dashboard action." };
 };
 
@@ -98,13 +140,22 @@ export default function ICartDashboard() {
   const { domain, currencyCode, templates, summary, days, syncWarning } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
+  const embedFetcher = useFetcher<typeof action>();
   const navigation = useNavigation();
-  const revalidator = useRevalidator();
   const [searchParams, setSearchParams] = useSearchParams();
   const [cartFilter, setCartFilter] = useState<"all" | "ACTIVE" | "DRAFT">(
     "all",
   );
-  const embedStatus = useThemeEmbedStatus();
+  const ctxEmbedStatus = useThemeEmbedStatus();
+  const embedStatus =
+    embedFetcher.data && "embedCheck" in embedFetcher.data && embedFetcher.data.embedCheck
+      ? embedFetcher.data.embedCheck
+      : ctxEmbedStatus;
+  const isCheckingEmbed = embedFetcher.state !== "idle";
+  const embedCheckMessage =
+    embedFetcher.data && "embedCheck" in embedFetcher.data ? embedFetcher.data.message : null;
+  const embedCheckWarning =
+    embedFetcher.data && "embedCheck" in embedFetcher.data ? Boolean(embedFetcher.data.warning) : false;
   const storefrontPreviewUrl = `https://${domain}`;
   const publishedCart = templates.find((cart) => cart.status === "ACTIVE");
   const setupCart = publishedCart ?? templates[0];
@@ -124,10 +175,10 @@ export default function ICartDashboard() {
   );
   const isCreating = navigation.formData?.get("intent") === "quick-create";
   const metrics = [
-    { label: "Cart views", value: summary.cartOpens.toLocaleString() },
+    { label: "Cart views", value: summary.cartOpens.toLocaleString("en-US") },
     {
       label: "Checkout clicks",
-      value: summary.checkoutClicks.toLocaleString(),
+      value: summary.checkoutClicks.toLocaleString("en-US"),
     },
     {
       label: "Upsell revenue",
@@ -136,7 +187,7 @@ export default function ICartDashboard() {
     },
     {
       label: "Rewards unlocked",
-      value: summary.rewardUnlocks.toLocaleString(),
+      value: summary.rewardUnlocks.toLocaleString("en-US"),
     },
   ];
 
@@ -148,6 +199,12 @@ export default function ICartDashboard() {
 
   return (
     <s-page heading="Dashboard" inlineSize="large">
+      {embedCheckMessage ? (
+        <s-banner
+          tone={embedCheckWarning ? "warning" : "success"}
+          heading={embedCheckMessage}
+        />
+      ) : null}
       {actionData && "message" in actionData && actionData.message ? (
         <s-banner
           tone={actionData.warning ? "warning" : "success"}
@@ -253,14 +310,23 @@ export default function ICartDashboard() {
                   )}
                   {!embedStatus.enabled ? (
                     <s-button
-                      variant="tertiary"
-                      onClick={() => revalidator.revalidate()}
-                      loading={revalidator.state !== "idle" || undefined}
+                      variant="secondary"
+                      disabled={isCheckingEmbed || undefined}
+                      loading={isCheckingEmbed || undefined}
+                      onClick={() =>
+                        embedFetcher.submit(
+                          { intent: "check-embed-status" },
+                          { method: "post" },
+                        )
+                      }
                     >
-                      Check status
+                      {isCheckingEmbed ? "Checking status..." : "Check status"}
                     </s-button>
                   ) : null}
                 </s-stack>
+                {embedCheckMessage && !embedStatus.enabled ? (
+                  <s-text color="subdued">{embedCheckMessage}</s-text>
+                ) : null}
               </s-stack>
             </div>
           </s-stack>
@@ -400,7 +466,7 @@ export default function ICartDashboard() {
                 </s-stack>
               </div>
               {visibleCarts.length > 0 ? (
-                <ul className="cartzen-dashboard-carts" role="list">
+                <ul className="cartzen-dashboard-carts">
                   {visibleCarts.map((cart) => (
                     <li key={cart.id}>
                       <s-divider />

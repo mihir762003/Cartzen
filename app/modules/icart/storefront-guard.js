@@ -4,7 +4,8 @@
   const DRAWER_Q = 'dialog[open],cart-drawer-component[open],cart-drawer[open],cart-drawer.active,cart-drawer.is-open,#cart-drawer[open],#CartDrawer.is-open,#CartDrawer.active,.cart-drawer.active,.cart-drawer.is-open,.drawer.active,.drawer.is-open,[class*="cart-drawer" i][open],[data-cart-drawer][open],[data-cart-drawer].is-open,[data-cart-drawer].active,[popover]:popover-open';
 
   const isCartEl = (el) => {
-    if (!el || el.closest?.("#icart-root,.icart-full-cart-mount")) return false;
+    // Never treat the page itself or Cartzen's own nodes as a theme drawer ("icart-drawer-open" on <html> matches cart + open).
+    if (!el || el === document.documentElement || el === document.body || el.closest?.("#icart-root,#icart-sticky-bubble,.icart-full-cart-mount")) return false;
     const host = el.getRootNode?.()?.host;
     if (host && isCartEl(host)) return true;
     const cls = typeof el.className === "string" ? el.className : "";
@@ -27,7 +28,8 @@
   const shouldBlock = (el, forceCart = false) => (window.__icartIsOn ? window.__icartIsOn() : domActive()) && (forceCart ? !el?.closest?.("#icart-root,.icart-full-cart-mount") : isCartEl(el));
 
   const closeEl = (el) => {
-    try { el.close?.(); el.hidePopover?.(); el.removeAttribute?.("open"); el.classList?.remove("active", "is-open", "is-active", "is-visible", "open", "opened"); } catch (e) { log(e); }
+    // hidePopover() throws on non-popover elements, which would skip the class cleanup below.
+    try { el.close?.(); if (el.matches?.("[popover]:popover-open")) el.hidePopover(); el.removeAttribute?.("open"); el.classList?.remove("active", "is-open", "is-active", "is-visible", "open", "opened"); } catch (e) { log(e); }
   };
 
   const closeAll = () => {
@@ -168,7 +170,7 @@
       const mo = new window.MutationObserver((ms) => {
         for (const m of ms) {
           const el = m.target;
-          if (el instanceof Element && shouldBlock(el) && (el.hasAttribute("open") || /\b(active|is-open|open)\b/.test(typeof el.className === "string" ? el.className : ""))) {
+          if (el instanceof Element && shouldBlock(el) && (el.hasAttribute("open") || /(^|\s)(active|is-open|open)(\s|$)/.test(typeof el.className === "string" ? el.className : ""))) {
             closeEl(el);
             window.__icartOnBlockedDrawer?.();
           }

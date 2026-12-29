@@ -1,0 +1,86 @@
+{
+  "payload": {
+    "export": "cart-lines-discounts-generate-run",
+    "target": "cart.lines.discounts.generate.run",
+    "input": {
+      "presentmentCurrencyRate": "1.0",
+      "discount": {
+        "discountClasses": [
+          "ORDER"
+        ],
+        "metafield": {
+          "jsonValue": {
+            "gifts": [],
+            "orderDiscounts": [
+              {
+                "id": "tier",
+                "title": "tier",
+                "thresholdType": "SUBTOTAL",
+                "thresholdCents": 5000,
+                "valueType": "PERCENTAGE",
+                "value": 10
+              },
+              {
+                "id": "triggered-x",
+                "title": "triggered-x",
+                "thresholdType": "SUBTOTAL",
+                "thresholdCents": 5000,
+                "valueType": "PERCENTAGE",
+                "value": 10
+              }
+            ],
+            "freeShippings": []
+          }
+        }
+      },
+      "cart": {
+        "lines": [
+          {
+            "id": "gid://shopify/CartLine/1",
+            "quantity": 1,
+            "attribute": null,
+            "addon": null,
+            "cost": {
+              "subtotalAmount": {
+                "amount": "100.00"
+              }
+            },
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "id": "gid://shopify/ProductVariant/1",
+              "product": {
+                "id": "gid://shopify/Product/1"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "output": {
+      "operations": [
+        {
+          "orderDiscountsAdd": {
+            "candidates": [
+              {
+                "message": "tier + triggered-x",
+                "targets": [
+                  {
+                    "orderSubtotal": {
+                      "excludedCartLineIds": []
+                    }
+                  }
+                ],
+                "value": {
+                  "fixedAmount": {
+                    "amount": "19.00"
+                  }
+                }
+              }
+            ],
+            "selectionStrategy": "FIRST"
+          }
+        }
+      ]
+    }
+  }
+}

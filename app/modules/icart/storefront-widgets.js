@@ -3,10 +3,9 @@
     const H = window.__icartH;
     if (!H) return "";
     const { esc, gid, ICO, btn, rHeader, rTrust, rPay2 } = H;
-    const { cart, cartLoading, pbEv, code, discOpen, terms, sel, cmp, money, timerStr, fx, trig, upIdx, upOpen, recs, showUpsells, addonErr } = ctx;
+    const { cart, cartLoading, pbEv, code, discOpen, terms, sel, cmp, money, timerStr, fx, trig, upIdx, upOpen, recs, showUpsells, addonErr, err, variants, codeBad } = ctx;
     const widgets = (tmpl.widgets || []).filter((w) => w.enabled !== false).sort((a, b) => (a.position || 0) - (b.position || 0));
     const dsn = tmpl.design || {}, adW = widgets.find((w) => w.widgetType === "CHECKOUT_ADDONS"), adCfg = adW?.config || {};
-    const subOn = cart.attributes?._icart_subscribe === "yes";
     const adVid = adCfg.productAddonVariantId ? gid(adCfg.productAddonVariantId) : "";
     const isAddonItem = (it) => (H.isAddon ? H.isAddon(it, adVid) : Boolean(it?.properties?._icart_addon === "true" || it?.properties?._icart_addon === true || (adVid && String(it.variant_id) === adVid)));
     let addonLineSum = 0, addonLineQty = 0;
@@ -67,11 +66,11 @@
       if (!tmW) return "";
       const tpl = tmCfg.messageTemplate || "Your cart is reserved for {{time}}";
       const hCls = tmCfg.height === "slim" ? "is-slim" : tmCfg.height === "thick" ? "is-thick" : "";
-      const sty = `${tmCfg.bgColor ? `background:${esc(tmCfg.bgColor)};` : ""}${tmCfg.borderColor ? `border-color:${esc(tmCfg.borderColor)};` : ""}font-size:${Number(tmCfg.fontSizePx || 12.5)}px`;
-      const parts = tpl.split(/\{\{time\}\}|\{TIMER\}/);
+      const sty = `${tmCfg.bgColor ? `background:${esc(tmCfg.bgColor)};` : ""}${tmCfg.borderColor ? `border-color:${esc(tmCfg.borderColor)};` : ""}font-size:${Number(tmCfg.fontSizePx || 12.5)}px;${/^#[0-9a-f]{6}$/i.test(tmCfg.textColor || "") ? `--ic-timer-text:${esc(tmCfg.textColor)};` : ""}`;
+      const parts = tpl.split(/\{\{timer?\}\}|\{TIMER\}/);
       const leadTxt = (parts.length > 1 ? parts[0] : tpl).trim() || "Your cart is reserved for";
       const pct = H.timerPct ? H.timerPct(tmCfg.minutes) : 85;
-      return `<div class="ic-tm ${hCls}" style="${sty}"><div class="ic-tm-row"><div class="ic-tm-l"><span class="ic-tm-ic" aria-hidden="true">${ICO.clk}</span><span class="ic-tm-txt">${esc(leadTxt)}</span></div><span class="ic-tm-pill" data-icart-timer-mins="${esc(tmCfg.minutes ?? 10)}" data-icart-timer-tpl="{TIMER}">${esc(timerStr(tmCfg.minutes))}</span></div><div class="ic-tm-trk" aria-hidden="true"><div class="ic-tm-bar" data-icart-timer-bar="${esc(tmCfg.minutes ?? 10)}" style="width:${pct}%"></div></div></div>`;
+      return `<div class="ic-tm ${hCls}${tmCfg.appearance === "flip" ? " is-flip" : ""}" style="${sty}"><div class="ic-tm-row"><div class="ic-tm-l"><span class="ic-tm-ic" aria-hidden="true">${ICO.clk}</span><span class="ic-tm-txt">${esc(leadTxt)}</span></div><span class="ic-tm-pill" data-icart-timer-mins="${esc(tmCfg.minutes ?? 10)}" data-icart-timer-tpl="{TIMER}">${esc(timerStr(tmCfg.minutes))}</span>${parts[1]?.trim() ? `<span>${esc(parts[1].trim())}</span>` : ""}</div><div class="ic-tm-trk" aria-hidden="true"><div class="ic-tm-bar" data-icart-timer-bar="${esc(tmCfg.minutes ?? 10)}" style="width:${pct}%"></div></div></div>`;
     };
 
     const rawItemCnt = Number(cart.item_count || (cart.items || []).reduce((s, i) => s + Number(i.quantity || 1), 0));
@@ -79,6 +78,27 @@
     const ciW = widgets.find((w) => w.widgetType === "CART_ITEMS"), ciCfg = ciW?.config || {};
     const empBanOn = ciCfg.showEmptyCartBanner !== false;
     const empBanTxt = ciCfg.emptyCartBannerText || (pbEv?.tiers?.length ? "FREE SHIPPING & GIFTS UNLOCK AS YOU SHOP!" : "");
+    const renderUpCards = (list, isSl, idx, ctaLbl, showBadge) => {
+      const isAv = (v) => v && v.availableForSale !== false;
+      const items = isSl && list.length > 1 ? [...list, list[0], list[1 % list.length]] : list;
+      return items.map((p) => {
+        const vs = (p.variants || []).filter(isAv), vid = sel[p.shopifyProductId] && vs.some((x) => x.id === sel[p.shopifyProductId]) ? sel[p.shopifyProductId] : vs[0]?.id || p.shopifyProductId, v = vs.find((x) => x.id === vid) || vs[0];
+        const mMul = p._nativeFx ? 1 : (fx || 1);
+        const img = v?.imageUrl || p.imageUrl || "", pr = Math.round(Number(v?.priceCents ?? p.priceCents ?? 0) * mMul), cmpP = Math.round(Number(v?.compareAtPriceCents ?? p.compareAtPriceCents ?? 0) * mMul);
+        const offPct = cmpP > pr ? Math.round(((cmpP - pr) / cmpP) * 100) : 0;
+        const varCtrl = vs.length > 1
+          ? `<select class="ic-usel" data-icart-upsell-prod="${esc(p.shopifyProductId)}">${vs.map((o) => `<option value="${esc(o.id)}"${o.id === vid ? " selected" : ""}>${esc(o.title)}</option>`).join("")}</select>`
+          : vs.length === 1 && vs[0].title && vs[0].title !== "Default Title"
+            ? `<span class="ic-usel-static">${esc(vs[0].title)}</span>`
+            : "";
+        const card = `<div class="icart-upsell-card"><div class="ic-uwrap">${offPct > 0 && showBadge ? `<span class="ic-ubdg">${offPct}% OFF</span>` : ""}${img ? `<img class="ic-uimg" src="${esc(img)}" alt="${esc(p.title)}" />` : '<div class="ic-uimg"></div>'}</div><div class="ic-uinfo"><div class="ic-un">${esc(p.title)}</div><div class="ic-upx"><span>${money(pr)}</span>${cmpP > pr ? ` <span class="ic-cmp">${money(cmpP)}</span>` : ""}</div><div class="ic-uact">${varCtrl}${btn("ic-uadd", `data-icart-add-variant="${esc(gid(vid))}"`, esc(ctaLbl || "+ Add"))}</div></div></div>`;
+        return isSl ? `<div class="ic-up-sl${list.length <= 1 ? " is-single" : ""}">${card}</div>` : card;
+      }).join("");
+    };
+    const orderNote = (placement) =>
+      !isEmptyCart && adCfg.enableOrderNote === true && (adCfg.notePlacement || "top_footer") === placement
+        ? `<label class="icart-order-note is-${placement}"><span class="icart-note-hd"><span class="icart-note-ic" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M11.333 2a1.886 1.886 0 1 1 2.667 2.667L5.333 13.333 1.333 14.667l1.334-4L11.333 2Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>${esc(adCfg.noteTitle || "Order notes")}</span></span><textarea data-icart-note aria-label="${esc(adCfg.noteTitle || "Order notes")}" rows="2" placeholder="${esc(adCfg.orderNotePlaceholder || "Add delivery instructions or gift message...")}">${esc(cart.note || "")}</textarea></label>`
+        : "";
     let hd = "", bd = "", ft = "", tbTop = "", tbBot = "";
     for (const w of widgets) {
       try {
@@ -90,7 +110,9 @@
           const barClr = c.barColor || "#144227", trkClr = c.trackColor || "#e6e9e7";
           const okIc = c.completeIconColor || barClr, noIc = c.incompleteIconColor || "#6b7280";
           const nodeIc = (rt) => rt === "FREE_GIFT" ? (ICO.pbGift || ICO.gf || ICO.ok) : rt === "FREE_SHIPPING" ? (ICO.pbTruck || ICO.truck15 || ICO.truck || ICO.ok) : (ICO.pbTag || ICO.tag15 || ICO.tag || ICO.ok);
-          bd += `<div class="ic-pb"><div class="ic-pb-top"><span class="ic-pb-ic" style="color:${esc(allOk ? okIc : barClr)}">${ICO.seal || ICO.ok}</span><div class="ic-pb-msg">${esc(pbEv.msg)}</div></div><div class="ic-pb-step"><div class="ic-pb-t" style="display:block;background:${esc(trkClr)}"><span class="ic-pb-f" style="display:block;width:${pbEv.pct}%;background:${esc(barClr)}"></span></div><div class="ic-pb-nodes" style="grid-template-columns:repeat(${Math.max(1, ts.length)},minmax(0,1fr))">${ts.map((t) => {
+          const icSz = Number(c.iconSizePx);
+          const icStyle = Number.isFinite(icSz) && icSz !== 34 ? ` style="--ic-pb-size:${Math.min(56, Math.max(20, icSz))}px"` : "";
+          bd += `<div class="ic-pb"${icStyle}${c.appearance ? ` data-progress-style="${esc(c.appearance)}"` : ""}><div class="ic-pb-top"><span class="ic-pb-ic" style="color:${esc(allOk ? okIc : barClr)}">${ICO.seal || ICO.ok}</span><div class="ic-pb-msg">${esc(pbEv.msg)}</div></div><div class="ic-pb-step"><div class="ic-pb-t" style="display:block;background:${esc(trkClr)}"><span class="ic-pb-f" style="display:block;width:${pbEv.pct}%;background:${esc(barClr)}"></span></div><div class="ic-pb-nodes" style="grid-template-columns:repeat(${Math.max(1, ts.length)},minmax(0,1fr))">${ts.map((t) => {
             const ok = pbEv.unlocked.some((u) => u.id === t.id);
             const sub = t.thresholdType === "QUANTITY" ? `${t.thresholdValue} item${t.thresholdValue === 1 ? "" : "s"}` : money(Math.round(Number(t.thresholdValue || 0) * (pbEv.fx || 1)));
             const rawDesc = String(t.rewardDescription || "").trim();
@@ -98,9 +120,9 @@
             const isAutoMoneyDesc = t.thresholdType !== "QUANTITY" && /^Unlock at\s+(?:\$|[^\w\s]|USD|EUR|GBP|INR|CAD|AUD)/i.test(rawDesc);
             const isDupTitle = Boolean(rawDesc && normTitle && rawDesc.toLowerCase() === normTitle);
             const descTxt = !rawDesc || isDupTitle || isAutoMoneyDesc ? (isAutoMoneyDesc ? `Unlock at ${sub}` : sub) : rawDesc;
-            return `<div class="ic-pb-node${ok ? " ok" : ""}"><span class="ic-pb-circle" style="background:${esc(ok ? okIc : noIc)}">${nodeIc(t.rewardType)}</span><span class="ic-pb-pt">${esc(t.title)}</span><span class="ic-pb-ps">${esc(descTxt)}</span></div>`;
+            return `<div class="ic-pb-node${ok ? " ok" : ""}"><span class="ic-pb-circle" style="background:${esc(ok ? okIc : noIc)}">${c.showIcons !== false ? nodeIc(t.rewardType) : ""}</span><span class="ic-pb-pt">${c.showEmojis ? `<span class="ic-pb-em">${t.rewardType === "FREE_GIFT" ? "🎁" : t.rewardType === "FREE_SHIPPING" ? "🚚" : "🏷️"}</span> ` : ""}${esc(t.title)}</span><span class="ic-pb-ps">${esc(descTxt)}</span></div>`;
           }).join("")}</div></div></div>`;
-        } else if (w.widgetType === "COUNTDOWN_TIMER" && !isEmptyCart && tmCfg.position !== "after_products") {
+        } else if (w.widgetType === "COUNTDOWN_TIMER" && !isEmptyCart && (dsn.drawerWidgetOrder || tmCfg.position !== "after_products")) {
           bd += renderTimer();
         } else if (w.widgetType === "CART_ITEMS") {
           const upW = widgets.find((x) => x.widgetType === "PRODUCT_UPSELL");
@@ -141,6 +163,19 @@
             const orbSvg = showOrb ? '<svg class="ic-emp-orb" viewBox="0 0 128 128" width="128" height="128" fill="none"><circle cx="64" cy="64" r="51.5" stroke="currentColor" stroke-opacity="0.18"/><circle cx="64" cy="64" r="39.5" stroke="currentColor" stroke-opacity="0.12"/><path d="M98 22v8M94 26h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M26 94v8M22 98h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.7"/><circle cx="109" cy="59" r="3" fill="currentColor"/><circle cx="86" cy="110" r="2" fill="currentColor" fill-opacity="0.5"/></svg>' : "";
             const empArt = `<div class="ic-emp-art" aria-hidden="true"${boxSty ? ` style="${boxSty}"` : ""}>${orbSvg}<span class="ic-emp-badge"${bdgSty ? ` style="${bdgSty}"` : ""}>${centerIc}</span></div>`;
             bd += `<div class="ic-emp-wrap"><div class="ic-emp">${empArt}<h4 class="ic-emp-t">${empTitle}</h4><p class="ic-emp-sub">${empSub}</p>${cta}</div></div>`;
+            const isAvEmp = (v) => v && v.availableForSale !== false;
+            const empProds = (Array.isArray(c.emptyCartProducts) ? c.emptyCartProducts : []).filter((p) => !(p.variants || []).length || (p.variants || []).some(isAvEmp));
+            if (empProds.length) {
+              const eIdx = (upIdx || 0) % empProds.length;
+              const eAutoSec = c.emptyCartAutoplay !== false ? Math.max(2, Math.min(15, Number(c.emptyCartAutoplayIntervalSec || 3))) : 0;
+              const eCards = renderUpCards(empProds, true, eIdx, "+ Add", true);
+              const eSlideW = empProds.length <= 1 ? "100%" : `${eIdx * 248}px`;
+              const eHd = esc(c.emptyCartProductsHeading && String(c.emptyCartProductsHeading).trim() ? c.emptyCartProductsHeading : "You May Also Like");
+              const eArrows = empProds.length > 1
+                ? `<div class="ic-up-nav">${btn("ic-up-arr is-prev", 'data-icart-slide-dir="-1" aria-label="Previous recommendation"', ICO.chL)}${btn("ic-up-arr is-next", 'data-icart-slide-dir="1" aria-label="Next recommendation"', ICO.chR)}</div>`
+                : "";
+              bd += `<div class="ic-up is-open"><div class="ic-up-hd-row"><div class="ic-up-hd"><span class="ic-up-title"><span class="ic-up-ic">${ICO.sp || ICO.tag}</span><h4 class="ic-uh">${eHd}</h4></span></div>${eArrows}</div><div class="ic-up-body"><div class="ic-up-vp" data-icart-slider="${empProds.length}" data-icart-auto="${eAutoSec}"><div class="ic-up-trk" style="transform:translateX(-${empProds.length <= 1 ? "0%" : eSlideW})">${eCards}</div></div></div></div>`;
+            }
             const pbTs = pbEv?.tiers || [];
             if (c.showEmptyPerks !== false && pbTs.length) {
               const perksHd = esc(c.emptyPerksHeading || "CART PERKS");
@@ -153,63 +188,65 @@
           } else {
             const qCnt = adCfg.includeAddonsInCount ? rawItemCnt : visItems.reduce((s, i) => s + Number(i.quantity || 1), 0);
             bd += `<div class="ic-items-hd"><span>IN YOUR CART</span><span class="ic-items-cnt">${qCnt} ${qCnt === 1 ? "item" : "items"}</span></div>`;
-            bd += `<div class="ic-items">${visItems.map((it) => {
+            bd += `<div class="ic-items" style="${Number.isFinite(c.itemSpacingPx) ? `gap:${Math.max(0, Math.min(60, c.itemSpacingPx))}px;` : ""}${Number.isFinite(c.imageSizePx) ? `--ic-item-image:${Math.max(40, Math.min(120, c.imageSizePx))}px;` : ""}${/^#[0-9a-f]{6}$/i.test(c.itemTextColor || "") ? `--ic-item-text:${esc(c.itemTextColor)};` : ""}${/^#[0-9a-f]{6}$/i.test(c.itemSecondaryColor || "") ? `--ic-item-secondary:${esc(c.itemSecondaryColor)};` : ""}">${visItems.map((it) => {
               const idx = (cart.items || []).indexOf(it);
               const gift = Boolean(it.properties?._icart_gift), orig = Number(it.original_line_price || 0), fin = Number(it.final_line_price || 0);
               const cmpUnit = Number(cmp?.[String(it.variant_id)] || 0), cmpLine = Math.max(orig, cmpUnit > 0 ? cmpUnit * Number(it.quantity || 1) : 0);
               const img = it.image ? `<img class="ic-img" src="${esc(it.image)}" alt="${esc(it.product_title)}" />` : '<div class="ic-img"></div>';
+              const unit = c.showUnitPrice === true ? Math.max(1, Number(it.quantity || 1)) : 1;
               const showCmp = c.showCompareAtPrice !== false && dsn.showStrikethroughPrices !== false && cmpLine > fin;
               const lk = esc(it.key || "");
-              return `<div class="ic-ln">${img}<div class="ic-lb"><div class="ic-lh"><div><a class="ic-lt" href="${esc(it.url || "#")}">${esc(it.product_title || it.title)}</a>${it.variant_title && it.variant_title !== "Default Title" ? `<div><span class="ic-lv">${esc(it.variant_title)}</span></div>` : ""}</div><div class="ic-pc">${gift ? `<span class="ic-free">Free</span>${cmpLine > 0 ? `<span class="ic-cmp">${money(cmpLine)}</span>` : ""}` : `<div class="ic-pr"><span>${money(fin)}</span>${showCmp ? `<span class="ic-cmp">${money(cmpLine)}</span>` : ""}</div>`}</div></div><div class="ic-lf">${gift ? '<span class="ic-comp">Complimentary</span>' : `<div class="ic-qc">${btn("ic-qb", `data-icart-line="${idx + 1}" data-icart-key="${lk}" data-icart-delta="-1" data-icart-qty="${Math.max(0, Number(it.quantity) - 1)}"`, ICO.minus || "&minus;")}<span class="ic-qv">${Number(it.quantity)}</span>${btn("ic-qb", `data-icart-line="${idx + 1}" data-icart-key="${lk}" data-icart-delta="1" data-icart-qty="${Number(it.quantity) + 1}"`, ICO.plus || "+")}</div>${btn("ic-rm", `data-icart-qty="0" data-icart-line="${idx + 1}" data-icart-key="${lk}" aria-label="Remove"`, ICO.tr)}`}</div></div></div>`;
+              const opts = c.allowVariantChange !== false && !gift ? variants?.[it.handle] : null;
+              const varHtml = opts?.some((v) => String(v.id) === String(it.variant_id))
+                ? `<div><select class="ic-usel ic-lvs" data-icart-line-variant="1" data-icart-key="${lk}" aria-label="Change variant">${opts.map((v) => `<option value="${esc(v.id)}"${String(v.id) === String(it.variant_id) ? " selected" : ""}${v.available === false ? " disabled" : ""}>${esc(v.title)}</option>`).join("")}</select></div>`
+                : it.variant_title && it.variant_title !== "Default Title" ? `<div><span class="ic-lv">${esc(it.variant_title)}</span></div>` : "";
+              return `<div class="ic-ln">${img}<div class="ic-lb"><div class="ic-lh"><div><a class="ic-lt" href="${esc(it.url || "#")}">${esc(it.product_title || it.title)}</a>${varHtml}</div><div class="ic-pc">${gift ? `<span class="ic-free">Free</span>${cmpLine > 0 ? `<span class="ic-cmp">${money(cmpLine)}</span>` : ""}` : `<div class="ic-pr"><span>${money(Math.round(fin / unit))}</span>${showCmp ? `<span class="ic-cmp">${money(Math.round(cmpLine / unit))}</span>` : ""}</div>`}</div></div><div class="ic-lf">${gift ? '<span class="ic-comp">Complimentary</span>' : `${c.showQuantitySelector === false ? "" : `<div class="ic-qc">${btn("ic-qb", `data-icart-line="${idx + 1}" data-icart-key="${lk}" data-icart-delta="-1" data-icart-qty="${Math.max(0, Number(it.quantity) - 1)}" aria-label="Decrease quantity"`, ICO.minus || "&minus;")}<span class="ic-qv">${Number(it.quantity)}</span>${btn("ic-qb", `data-icart-line="${idx + 1}" data-icart-key="${lk}" data-icart-delta="1" data-icart-qty="${Number(it.quantity) + 1}" aria-label="Increase quantity"`, ICO.plus || "+")}</div>`}${btn("ic-rm", `data-icart-qty="0" data-icart-line="${idx + 1}" data-icart-key="${lk}" aria-label="Remove"`, ICO.tr)}`}</div></div></div>`;
             }).join("")}</div>`;
           }
-          if (!isEmptyCart && tmCfg.position === "after_products") bd += renderTimer();
+          bd += orderNote("below_items");
+          if (!isEmptyCart && !dsn.drawerWidgetOrder && tmCfg.position === "after_products") bd += renderTimer();
         } else if (w.widgetType === "PRODUCT_UPSELL") {
           const isManual = c.sourceMode === "manual";
           const allowEmpty = isManual && Boolean(c.showInEmptyCart);
+          const hasEmpSlider = Array.isArray(ciCfg.emptyCartProducts) && ciCfg.emptyCartProducts.length > 0;
           if (showUpsells === false) continue;
-          if (isEmptyCart && !allowEmpty) continue;
+          if (isEmptyCart && (hasEmpSlider || !allowEmpty)) continue;
           if (!(isEmptyCart && allowEmpty) && Number(cart.total_price || 0) < Math.round(Number(c.minCartCents || 0) * (fx || 1))) continue;
           const inCart = new Set((cart.items || []).map((i) => String(i.product_id)));
-          const cap = Math.max(1, Math.min(12, Number(c.maxItemsToShow || 4)));
+          const cap = Math.max(1, Math.min(12, Number((!isManual && c.recsMaxItems) || c.maxItemsToShow || 4)));
           const isAv = (v) => v && v.availableForSale !== false;
           const hideInCart = c.hideIfInCart !== false;
           const srcProds = isManual ? (c.products || []) : (Array.isArray(recs) ? recs : (c.products || []));
           const list = srcProds.filter((p) => (!hideInCart || !inCart.has(gid(p.shopifyProductId))) && (!(p.variants || []).length || (p.variants || []).some(isAv))).slice(0, cap);
           if (!list.length) continue;
-          const isSl = c.layout === "carousel" || (c.autoplaySlider !== false && c.layout !== "grid");
+          const upLayout = c.layout === "grid" || c.layout === "list" || c.layout === "carousel" ? c.layout : "carousel";
+          // Full-page cart is wide enough to show a short list at once; a looping slider would show the same product twice.
+          const isSl = upLayout === "carousel" && !(isFull && list.length <= 3 && window.innerWidth >= 768);
           const idx = list.length ? (upIdx || 0) % list.length : 0, autoSec = c.autoplaySlider !== false ? Math.max(2, Number(c.autoplayIntervalSec || 3)) : 0;
-          const items = isSl && list.length > 1 ? [...list, list[0], list[1 % list.length]] : list;
-          const cards = items.map((p) => {
-            const vs = (p.variants || []).filter(isAv), vid = sel[p.shopifyProductId] && vs.some((x) => x.id === sel[p.shopifyProductId]) ? sel[p.shopifyProductId] : vs[0]?.id || p.shopifyProductId, v = vs.find((x) => x.id === vid) || vs[0];
-            const mMul = p._nativeFx ? 1 : (fx || 1);
-            const img = v?.imageUrl || p.imageUrl || "", pr = Math.round(Number(v?.priceCents ?? p.priceCents ?? 0) * mMul), cmp = Math.round(Number(v?.compareAtPriceCents ?? p.compareAtPriceCents ?? 0) * mMul);
-            const offPct = cmp > pr ? Math.round(((cmp - pr) / cmp) * 100) : 0;
-            const varCtrl = vs.length > 1
-              ? `<select class="ic-usel" data-icart-upsell-prod="${esc(p.shopifyProductId)}">${vs.map((o) => `<option value="${esc(o.id)}"${o.id === vid ? " selected" : ""}>${esc(o.title)}</option>`).join("")}</select>`
-              : vs.length === 1 && vs[0].title && vs[0].title !== "Default Title"
-                ? `<span class="ic-usel-static">${esc(vs[0].title)}</span>`
-                : "";
-            const card = `<div class="icart-upsell-card"><div class="ic-uwrap">${offPct > 0 ? `<span class="ic-ubdg">${offPct}% OFF</span>` : ""}${img ? `<img class="ic-uimg" src="${esc(img)}" alt="${esc(p.title)}" />` : '<div class="ic-uimg"></div>'}</div><div class="ic-uinfo"><div class="ic-un">${esc(p.title)}</div><div class="ic-upx"><span>${money(pr)}</span>${cmp > pr ? ` <span class="ic-cmp">${money(cmp)}</span>` : ""}</div><div class="ic-uact">${varCtrl}${btn("ic-uadd", `data-icart-add-variant="${esc(gid(vid))}"`, esc(c.ctaLabel || "+ Add"))}</div></div></div>`;
-            return isSl ? `<div class="ic-up-sl${list.length <= 1 ? " is-single" : ""}">${card}</div>` : card;
-          }).join("");
-          const rawHd = c.heading;
+          const cards = renderUpCards(list, isSl, idx, c.ctaLabel || "+ Add", c.showSavingsBadge !== false);
+          const rawHd = (!isManual && c.recsHeading && c.recsHeading !== "You may also like" ? c.recsHeading : "") || c.heading;
           const hdTxt = esc(rawHd && String(rawHd).trim() ? rawHd : "You May Also Like");
           const slideW = list.length <= 1 ? "100%" : `${idx * 248}px`;
-          const upBody = isSl ? `<div class="ic-up-vp" data-icart-slider="${list.length}" data-icart-auto="${autoSec}"><div class="ic-up-trk" style="transform:translateX(-${list.length <= 1 ? "0%" : slideW})">${cards}</div></div>` : `<div class="ic-ul ${c.layout === "grid" ? "is-grid" : ""}">${cards}</div>`;
+          const upBody = isSl ? `<div class="ic-up-vp" data-icart-slider="${list.length}" data-icart-auto="${autoSec}"><div class="ic-up-trk" style="transform:translateX(-${list.length <= 1 ? "0%" : slideW})">${cards}</div></div>` : `<div class="ic-ul ${upLayout === "grid" ? "is-grid" : ""}">${cards}</div>`;
           const isUOpen = typeof upOpen === "boolean" ? upOpen : c.defaultOpen !== false;
           const navArrows = isSl && list.length > 1
             ? `<div class="ic-up-nav">${btn("ic-up-arr is-prev", 'data-icart-slide-dir="-1" aria-label="Previous recommendation"', ICO.chL)}${btn("ic-up-arr is-next", 'data-icart-slide-dir="1" aria-label="Next recommendation"', ICO.chR)}</div>`
             : btn("ic-up-chev", `data-icart-up-toggle="1" aria-expanded="${isUOpen}" aria-label="Toggle recommendations"`, ICO.ch);
-          bd += `<div class="ic-up${isUOpen ? " is-open" : ""}"><div class="ic-up-hd-row">${btn("ic-up-hd", `data-icart-up-toggle="1" aria-expanded="${isUOpen}"`, `<span class="ic-up-title"><span class="ic-up-ic">${ICO.sp || ICO.tag}</span><h4 class="ic-uh">${hdTxt}</h4></span>`)}${navArrows}</div><div class="ic-up-body">${upBody}</div></div>`;
+          const upsellStyles = [];
+          for (const key of ["titleColor", "backgroundColor", "textColor", "secondaryColor", "arrowsColor", "buttonColor", "buttonTextColor", "badgeColor", "badgeTextColor"]) {
+            const color = c.colors?.[key];
+            if (/^#[0-9a-f]{6}$/i.test(color)) upsellStyles.push(`--ic-upsell-${key}:${color}`);
+          }
+          if (["left", "center", "right"].includes(c.titleAlignment)) upsellStyles.push(`--ic-upsell-align:${c.titleAlignment}`);
+          if (Number.isFinite(c.titleSizePx)) upsellStyles.push(`--ic-upsell-size:${c.titleSizePx}px`);
+          bd += `<div class="ic-up${isUOpen ? " is-open" : ""}"${upsellStyles.length ? ` style="${esc(upsellStyles.join(";"))}"` : ""}><div class="ic-up-hd-row">${btn("ic-up-hd", `data-icart-up-toggle="1" aria-expanded="${isUOpen}"`, `<span class="ic-up-title"><span class="ic-up-ic">${ICO.sp || ICO.tag}</span><h4 class="ic-uh">${hdTxt}</h4></span>`)}${navArrows}</div><div class="ic-up-body">${upBody}</div></div>`;
         } else if (w.widgetType === "CHECKOUT_ADDONS") {
           if (isEmptyCart) continue;
-          const subTxt = (c.subscriptionLabel || "Upgrade to {{selling_plan_group_name}}").replace(/\{\{selling_plan_group_name\}\}/g, `Subscribe & Save ${c.subscriptionDiscountPct || 20}%`);
           const adPrice = money(Math.round(Number(c.productAddonPriceCents ?? 499) * (fx || 1)));
           const sw = (inp) => `<span class="ic-sw-wrap">${inp}<span class="ic-sw" aria-hidden="true"><span class="ic-sw-knob"></span></span></span>`;
           const adRow = c.enableProductAddon ? `<label class="ic-tog"><span class="ic-tog-ic" aria-hidden="true">${ICO.bolt}</span><span class="ic-tog-body"><span class="ic-tog-top"><span class="ic-tog-t">${esc(c.productAddonTitle || "Priority Handling")}</span><span class="ic-tog-p">+${esc(adPrice)}</span></span><span class="ic-tog-sub">Expedited dispatch &amp; insured care</span></span>${sw(`<input type="checkbox" class="ic-sw-inp" data-icart-addon="1"${addonOn ? " checked" : ""} />`)}</label>` : "";
-          const subRow = c.enableSubscriptionUpgrade ? `<label class="ic-tog"><span class="ic-tog-ic" aria-hidden="true">${ICO.sp || ICO.bolt}</span><span class="ic-tog-body"><span class="ic-tog-top"><span class="ic-tog-t">${esc(subTxt)}</span><span class="ic-tog-p">Save ${esc(c.subscriptionDiscountPct || 20)}%</span></span><span class="ic-tog-sub">Flexible recurring delivery</span></span>${sw(`<input type="checkbox" class="ic-sw-inp" data-icart-sub="1"${subOn ? " checked" : ""}${subOn && c.preventDowngrades ? " disabled" : ""} />`)}</label>` : "";
-          bd += `${c.enableSubscriptionUpgrade || c.enableProductAddon || c.enableTermsCheckbox ? `<div class="ic-ad">${subRow}${adRow}${addonErr ? `<div class="ic-ad-err" role="alert">${esc(addonErr)}</div>` : ""}${c.enableTermsCheckbox ? `<label class="ic-trm"><input type="checkbox" data-icart-terms="1"${terms ? " checked" : ""} /><span>${esc(c.termsLabel || "I agree to the Terms & Privacy Policy")}</span></label>` : ""}</div>` : ""}`;
+          const subRow = ""; // Subscribe & Save stays hidden until a selling plan is applied.
+          bd += `${subRow || c.enableProductAddon || c.enableTermsCheckbox ? `<div class="ic-ad">${subRow}${adRow}${addonErr ? `<div class="ic-ad-err" role="alert">${esc(addonErr)}</div>` : ""}${c.enableTermsCheckbox ? `<label class="ic-trm"><input type="checkbox" data-icart-terms="1"${terms ? " checked" : ""} /><span>${esc(c.termsLabel || "I agree to the Terms & Privacy Policy")}</span></label>` : ""}</div>` : ""}`;
         } else if (w.widgetType === "DISCOUNT_BOX") {
           if (isEmptyCart) continue;
           const isDOpen = Boolean((typeof discOpen === "boolean" ? discOpen : Boolean(c.defaultOpen)) || code);
@@ -222,7 +259,9 @@
                           ? `Code <strong>${esc(code)}</strong> applied (-${money(trigEv.matchedCodeAmountCents)})`
                           : `Code <strong>${esc(code)}</strong> applies at checkout`)
                     : `Add <strong>${money(trigEv.shortfallCents)}</strong> more to unlock <strong>${esc(code)}</strong>`)
-                : codeAppliedInShopify
+                : codeBad === code
+                  ? `Code <strong>${esc(code)}</strong> is not valid for this cart`
+                  : codeAppliedInShopify
                   ? `Code <strong>${esc(code)}</strong> applied`
                   : `Code <strong>${esc(code)}</strong> applies at checkout`)
             : "";
@@ -243,7 +282,9 @@
             ? `<div class="ic-pp-mq" style="--ic-mq-dur:${mqDur}s"><div class="ic-pp-track"><div class="ic-pp-grp">${badgesHtml}</div><div class="ic-pp-grp" aria-hidden="true">${badgesHtml}</div></div></div>`
             : `<div class="ic-pp${gws.length <= 4 ? ` is-cols-${gws.length}` : ""}">${badgesHtml}</div>`;
           const payHtml = c.showPaymentIcons === false ? "" : `<div class="ic-exp-card"><div class="ic-exp-hd">EXPRESS CHECKOUT</div>${payInner}</div>`;
-          const tbHtml = `${rTrust(c)}${payHtml}`;
+          const tbHtml = dsn.drawerWidgetOrder || c.belowCheckout === true ? payHtml : `${rTrust(c)}${payHtml}`;
+          if (c.belowCheckout === true) tbBot += `<div class="ic-tb-bot">${rTrust(c)}</div>`;
+          else if (dsn.drawerWidgetOrder) bd += rTrust(c);
           if (c.position === "bottom") tbBot += `<div class="ic-tb-bot">${tbHtml}</div>`;
           else tbTop += tbHtml;
         } else if (w.widgetType === "CHECKOUT_BUTTON") {
@@ -263,24 +304,25 @@
           } else if (disc > 0 || code) {
             discRowsHtml += `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(activeCode || "Discount")}</span></span><span class="ic-savtxt">-${money(disc)}</span></div>`;
           }
-          if (code && !codeAppliedInShopify && !codeItems.length && !(paidShopifyDisc > 0 && normCode === String(cart.cart_level_discount_applications?.[0]?.title || lineDiscTitle || "").trim().toUpperCase()) && !trigEv?.shortfallCents) {
+          if (code && codeBad !== code && !codeAppliedInShopify && !codeItems.length && !(paidShopifyDisc > 0 && normCode === String(cart.cart_level_discount_applications?.[0]?.title || lineDiscTitle || "").trim().toUpperCase()) && !trigEv?.shortfallCents) {
             discRowsHtml += `<div class="ic-sr"><span class="ic-disc-lbl">${ICO.tag14 || ICO.tag}<span class="ic-disc-txt">${esc(code)}</span></span><span class="ic-savtxt">Code ready</span></div>`;
           }
           const rawCont = c.continueShoppingText || "";
           const contTxt = !rawCont || /^continue shopping$/i.test(rawCont.trim()) ? "Continue Shopping" : rawCont;
           const rawCo = c.checkoutText || "";
           const coTxt = !rawCo || /^proceed to checkout$/i.test(rawCo.trim()) ? "Checkout" : rawCo;
-          const rowsBlock = `${discRowsHtml}${hasFreeShip ? `<div class="ic-sr"><span>Shipping</span><span class="ic-free">Free</span></div>` : ""}${addonOn && addonDisplayCents > 0 ? `<div class="ic-sr"><span>${esc(adCfg.productAddonTitle || "Priority Handling")}</span><span class="ic-addon-amt">+${money(addonDisplayCents)}</span></div>` : ""}`;
+          const rowsBlock = `${dsn.showDiscountRows === false ? "" : discRowsHtml}${hasFreeShip ? `<div class="ic-sr"><span>Shipping</span><span class="ic-free">Free</span></div>` : ""}${addonOn && addonDisplayCents > 0 ? `<div class="ic-sr"><span>${esc(adCfg.productAddonTitle || "Priority Handling")}</span><span class="ic-addon-amt">+${money(addonDisplayCents)}</span></div>` : ""}`;
           const showCont = !isFull && c.showContinueShopping !== false;
-          ft += `<div class="ic-co">${rowsBlock ? `<div class="ic-co-rows">${rowsBlock}</div>` : ""}${dsn.enableSubtotalLine !== false ? `<div class="ic-st-wrap${rowsBlock ? " has-top-bdr" : ""}"><div class="ic-st-row"><span class="ic-st-lbl">Subtotal</span><div class="ic-st-val">${preTotal > subTotal && dsn.showCmp !== false ? `<span class="ic-cmp">${money(preTotal)}</span>` : ""}<span>${money(subTotal)}</span></div></div><div class="ic-st-sub">Shipping and taxes calculated at checkout.</div></div>` : ""}<div class="ic-co-btns">${btn("ic-btn", `data-icart-checkout="1"${termsBlocked ? " disabled" : ""}`, `${ICO.lk}<span>${esc(coTxt)}</span>`)}${showCont ? btn("ic-cbtn", 'data-icart-close="1"', `${ICO.arrL || "<span>&larr;</span>"}<span>${esc(contTxt)}</span>`) : ""}</div></div>`;
+          const viewCart = !isFull && c.showViewCartLink === true ? `<a class="ic-viewcart" href="${esc(window.Shopify?.routes?.root || "/")}cart">View cart</a>` : "";
+          ft += `<div class="ic-co" style="${/^#[0-9a-f]{6}$/i.test(dsn.footerBgColor || "") ? `background:${esc(dsn.footerBgColor)};` : ""}${/^#[0-9a-f]{6}$/i.test(dsn.footerTextColor || "") ? `--ic-footer-text:${esc(dsn.footerTextColor)};` : ""}${Number.isFinite(dsn.footerSpacingPx) ? `--ic-footer-gap:${Math.max(0, Math.min(50, dsn.footerSpacingPx))}px;` : ""}">${orderNote("top_footer")}${rowsBlock ? `<div class="ic-co-rows">${rowsBlock}</div>` : ""}${dsn.enableSubtotalLine !== false ? `<div class="ic-st-wrap${rowsBlock ? " has-top-bdr" : ""}"><div class="ic-st-row"><span class="ic-st-lbl">Subtotal</span><div class="ic-st-val">${preTotal > subTotal && dsn.showCmp !== false ? `<span class="ic-cmp">${money(preTotal)}</span>` : ""}<span>${money(subTotal)}</span></div></div><div class="ic-st-sub">Shipping and taxes calculated at checkout.</div></div>` : ""}<div class="ic-co-btns">${termsBlocked ? `<div class="ic-trm-hint">Accept the terms to continue to checkout.</div>` : ""}${btn("ic-btn", `data-icart-checkout="1"${termsBlocked ? " disabled" : ""}`, `${ICO.lk}<span>${esc(coTxt)}</span>`)}${showCont ? btn("ic-cbtn", 'data-icart-close="1"', `${ICO.arrL || "<span>&larr;</span>"}<span>${esc(contTxt)}</span>`) : ""}${viewCart}</div>${orderNote("bottom_footer")}</div>`;
         }
       } catch (e) { window.__icartErr = e; }
     }
-    return `${hd}<div class="ic-ldr" aria-hidden="true"><span class="ic-ldr-bar"></span></div><div class="icart-scroll-body">${bd}${tbTop}</div>${ft}${tbBot}`;
+    return `${hd}<div class="ic-ldr" aria-hidden="true"><span class="ic-ldr-bar"></span></div><div class="icart-scroll-body">${bd}${tbTop}</div>${err ? `<div class="ic-err" role="alert">${esc(err)}</div>` : ""}${ft}${tbBot}`;
   };
 
   window.__icartCmp = (st, fetchFn, onDone) => {
-    const rootUrl = window.Shopify?.routes?.root || "/", { cart, cmp, hnd } = st;
+    const rootUrl = window.Shopify?.routes?.root || "/", { cart, cmp, hnd, variants } = st;
     const list = [...new Set((cart?.items || []).map((i) => i.handle).filter((x) => x && !hnd[x]))];
     if (!list.length) return;
     for (const h of list) hnd[h] = true;
@@ -290,6 +332,7 @@
           .then((r) => (r.ok ? r.json() : null))
           .then((prod) => {
             let ch = false;
+            if (prod?.variants?.length > 1) { variants[h] = prod.variants; ch = true; }
             for (const v of prod?.variants || []) {
               const cp = Number(v.compare_at_price || 0);
               if (cp > 0 && cmp[String(v.id)] !== cp) { cmp[String(v.id)] = cp; ch = true; }

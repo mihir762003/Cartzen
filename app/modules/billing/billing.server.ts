@@ -50,6 +50,27 @@ export function isBillingTestMode(): boolean {
   return process.env.NODE_ENV !== "production";
 }
 
+/**
+ * Sets the plan from what Shopify currently reports as active. Reading the live
+ * list (not the webhook payload) keeps a plan switch from downgrading the shop
+ * when the old subscription's CANCELLED event arrives late.
+ */
+export async function applyActiveSubscriptions(
+  scope: ShopScope,
+  subscriptions: Array<{ name: string; status?: string }>,
+): Promise<PlanTierValue> {
+  let tier: PlanTierValue = "FREE";
+  for (const sub of subscriptions) {
+    if (sub.status && sub.status.toUpperCase() !== "ACTIVE") continue;
+    const def = getPlanByBillingName(sub.name);
+    if (def && TIER_RANK[def.tier] > TIER_RANK[tier]) tier = def.tier;
+  }
+  if ((await scope.subscription.get()).planTier !== tier) {
+    await scope.subscription.setPlan(tier);
+  }
+  return tier;
+}
+
 export async function syncBillingWithShopify(
   billing: ShopifyBillingContextLike | undefined,
   scope: ShopScope,
@@ -269,6 +290,10 @@ export async function getPlanUsageSnapshot(scope: ShopScope): Promise<PlanUsageS
     }
   }
 
+  const activeTriggeredCount = icartMeta.triggeredDiscounts.filter(
+    (d) => d.status === "ACTIVE",
+  ).length;
+
   return {
     planTier: entitlements.planTier,
     usage: {
@@ -276,7 +301,7 @@ export async function getPlanUsageSnapshot(scope: ShopScope): Promise<PlanUsageS
       activeCarts,
       maxUpsellsInCart,
       maxRewardTiersInCart,
-      triggeredDiscounts: icartMeta.triggeredDiscounts.length,
+      triggeredDiscounts: activeTriggeredCount,
       monthlyTrackedEvents,
     },
     limits: entitlements.plan.limits,
@@ -308,10 +333,11 @@ export async function checkTriggeredDiscountLimit(scope: ShopScope): Promise<Lim
     scope.icartMeta.get(),
   ]);
   const limit = entitlements.plan.limits.triggeredDiscounts;
-  if (limit !== null && meta.triggeredDiscounts.length >= limit) {
+  const activeCount = meta.triggeredDiscounts.filter((d) => d.status === "ACTIVE").length;
+  if (limit !== null && activeCount >= limit) {
     return {
       allowed: false,
-      reason: `Your ${entitlements.plan.label} plan allows up to ${limit} triggered discount rule(s). Upgrade in Settings to add more.`,
+      reason: `Your ${entitlements.plan.label} plan allows up to ${limit} live active discount rule(s) (${activeCount}/${limit} active). Move an existing live discount to Draft or Delete it first to add a new working discount, or upgrade in Settings.`,
       requiredFeature: "feature.triggered_discounts",
     };
   }

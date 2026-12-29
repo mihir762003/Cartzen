@@ -29,6 +29,7 @@
             "id": "gid://shopify/CartLine/1",
             "quantity": 1,
             "attribute": null,
+            "addon": null,
             "cost": { "subtotalAmount": { "amount": "150.00" } },
             "merchandise": {
               "__typename": "ProductVariant",
@@ -40,6 +41,7 @@
             "id": "gid://shopify/CartLine/gift",
             "quantity": 1,
             "attribute": { "value": "true" },
+            "addon": null,
             "cost": { "subtotalAmount": { "amount": "60.00" } },
             "merchandise": {
               "__typename": "ProductVariant",

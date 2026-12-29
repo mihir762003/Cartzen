@@ -9,7 +9,6 @@ import {
   cartFontStack,
   DEFAULT_TRUST_BADGES,
   evaluateTriggeredDiscounts,
-  formatMoneyCents,
   parseCartDesign,
   type CartDesignConfig,
   type CartItemsWidgetConfig,
@@ -25,7 +24,9 @@ import {
   type ProgressBarWidgetConfig,
   type StoreTriggeredDiscount,
   type TrustBadgesWidgetConfig,
+  SUBSCRIPTIONS_AVAILABLE,
 } from "../../modules/icart/shared";
+import { formatMoneyCents } from "../shared/money";
 
 export interface PreviewWidget {
   id: string;
@@ -46,6 +47,7 @@ interface CartLivePreviewProps {
   currencyCode?: string;
   triggeredDiscounts?: StoreTriggeredDiscount[];
   selectedWidgetId?: string | null;
+  isEditingEmptyCart?: boolean;
   onSelectWidget?: (widgetId: string) => void;
 }
 
@@ -201,12 +203,18 @@ export function CartLivePreview({
   currencyCode,
   triggeredDiscounts = [],
   selectedWidgetId,
+  isEditingEmptyCart = false,
   onSelectWidget,
 }: CartLivePreviewProps) {
   const design = useMemo(() => parseCartDesign(designRaw), [designRaw]);
   const activeFontStack = cartFontStack(design.fontFamily, design.inheritThemeFonts);
   const [sampleRevision, setSampleRevision] = useState(0);
   const [sampleCount, setSampleCount] = useState(Math.min(2, storeProducts.length) || 1);
+  const [prevEmptyFocus, setPrevEmptyFocus] = useState(Boolean(isEditingEmptyCart));
+  if (prevEmptyFocus !== Boolean(isEditingEmptyCart)) {
+    setPrevEmptyFocus(Boolean(isEditingEmptyCart));
+    setSampleCount(isEditingEmptyCart ? 0 : (Math.min(2, storeProducts.length) || 1));
+  }
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [simLines, setSimLines] = useState<SimCartLine[]>(() => createInitialSimLines(storeProducts));
   const [previewNote, setPreviewNote] = useState("");
@@ -217,6 +225,7 @@ export function CartLivePreview({
   const [appliedCode, setAppliedCode] = useState<string | null>(null);
   const [upsellVariantMap, setUpsellVariantMap] = useState<Record<string, string>>({});
   const [upsellSlide, setUpsellSlide] = useState(0);
+  const [emptySlide, setEmptySlide] = useState(0);
   const [sliderPaused, setSliderPaused] = useState(false);
   const defaultUpsellOpen =
     ((widgets.find((w) => w.widgetType === "PRODUCT_UPSELL")?.configJson ?? {}) as {
@@ -303,9 +312,8 @@ export function CartLivePreview({
         : cfg;
     return filterEligibleUpsells(activeLines, baseSubtotalCents, effectiveCfg);
   }, [upsellWidget, upsellShowHere, upsellSourceMode, upsellShowInEmpty, hasActiveLines, activeLines, baseSubtotalCents, storeProducts]);
-  const upsellIsSlider = Boolean(
-    upsellWidget && (upsellCfg.layout === "carousel" || (upsellCfg.autoplaySlider !== false && upsellCfg.layout !== "grid")),
-  );
+  const upsellLayout = upsellCfg.layout ?? "carousel";
+  const upsellIsSlider = Boolean(upsellWidget && upsellLayout === "carousel");
   const upsellAutoplay = Boolean(upsellIsSlider && upsellCfg.autoplaySlider !== false && upsellEligible.length > 1 && !sliderPaused);
   const upsellIntervalMs = Math.max(2, Math.min(15, upsellCfg.autoplayIntervalSec ?? 3)) * 1000;
 
@@ -317,15 +325,150 @@ export function CartLivePreview({
     return () => window.clearInterval(id);
   }, [upsellAutoplay, upsellIntervalMs, upsellEligible.length]);
 
+  const ciWidgetGlobal = orderedWidgets.find((w) => w.widgetType === "CART_ITEMS");
+  const ciCfgGlobal = (ciWidgetGlobal?.configJson ?? {}) as Partial<CartItemsWidgetConfig>;
+  const emptySliderEligible = useMemo(() => {
+    const raw = Array.isArray(ciCfgGlobal.emptyCartProducts) ? ciCfgGlobal.emptyCartProducts : [];
+    return raw.filter((p) => !p.variants.length || p.variants.some((v) => v.availableForSale !== false));
+  }, [ciCfgGlobal.emptyCartProducts]);
+  const emptySliderAutoplay = Boolean(!hasActiveLines && ciCfgGlobal.emptyCartAutoplay !== false && emptySliderEligible.length > 1 && !sliderPaused);
+  const emptySliderIntervalMs = Math.max(2, Math.min(15, ciCfgGlobal.emptyCartAutoplayIntervalSec ?? 3)) * 1000;
+
+  useEffect(() => {
+    if (!emptySliderAutoplay) return;
+    const id = window.setInterval(() => {
+      setEmptySlide((prev) => (prev + 1) % emptySliderEligible.length);
+    }, emptySliderIntervalMs);
+    return () => window.clearInterval(id);
+  }, [emptySliderAutoplay, emptySliderIntervalMs, emptySliderEligible.length]);
+
+  const renderSliderProductCard = (
+    prod: CartUpsellProductSpec,
+    opts?: {
+      fullWidth?: boolean;
+      isGridCard?: boolean;
+      colors?: ProductUpsellWidgetConfig["colors"];
+      showSavingsBadge?: boolean;
+      ctaLabel?: string;
+    },
+  ) => {
+    const { fullWidth = false, isGridCard = false, colors, showSavingsBadge = true, ctaLabel = "+ Add" } = opts ?? {};
+    const availVs = prod.variants.filter((x) => x.availableForSale !== false);
+    const selVid = upsellVariantMap[prod.shopifyProductId] && availVs.some((x) => x.id === upsellVariantMap[prod.shopifyProductId])
+      ? upsellVariantMap[prod.shopifyProductId]
+      : availVs[0]?.id ?? prod.shopifyProductId;
+    const v = availVs.find((x) => x.id === selVid) ?? availVs[0];
+    const thumb = v?.imageUrl ?? prod.imageUrl ?? imageMaps.varImg[selVid] ?? imageMaps.prodImg[prod.shopifyProductId] ?? null;
+    const price = v?.priceCents ?? prod.priceCents;
+    const cmp = v?.compareAtPriceCents ?? prod.compareAtPriceCents;
+    const offPct = cmp && cmp > price ? Math.round(((cmp - price) / cmp) * 100) : 0;
+    return (
+      <div style={{ display: "flex", flexDirection: isGridCard ? "column" : "row", alignItems: isGridCard ? "stretch" : "center", gap: "8px", padding: "9px", borderRadius: "16px", border: `1px solid ${design.borderColor}`, background: colors?.backgroundColor || design.cardColor || "#ffffff", width: fullWidth ? "100%" : "240px", maxWidth: "100%", height: "100%", boxSizing: "border-box" }}>
+        <div style={{ position: "relative", width: isGridCard ? "100%" : "56px", height: isGridCard ? "96px" : "56px", borderRadius: "12px", background: "#f2f4f2", flexShrink: 0, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          {thumb ? (
+            <img src={thumb} alt={prod.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          ) : (
+            <span style={{ color: "#9ca3af", fontSize: "9px", fontWeight: 700 }}>IMG</span>
+          )}
+          {offPct > 0 && showSavingsBadge ? (
+            <span style={{ position: "absolute", top: "2px", left: "2px", background: colors?.badgeColor || "#ea580c", color: colors?.badgeTextColor || "#fff", fontSize: "8px", fontWeight: 700, padding: "1px 3px", borderRadius: "3px", lineHeight: 1.1 }}>
+              {offPct}% OFF
+            </span>
+          ) : null}
+        </div>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+          <div style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: colors?.textColor || design.headingColor, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {prod.title}
+          </div>
+          <div style={{ fontSize: "12px", fontWeight: 500, lineHeight: "16px", color: colors?.secondaryColor || design.textColor, whiteSpace: "nowrap" }}>
+            {formatMoneyCents(price, currencyCode)}
+            {cmp && cmp > price ? (
+              <span style={{ textDecoration: "line-through", fontWeight: 400, color: "#9ca3af", marginLeft: "4px", fontSize: "10px" }}>
+                {formatMoneyCents(cmp, currencyCode)}
+              </span>
+            ) : null}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            {availVs.length > 1 ? (
+              <select
+                className="icart-select"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: "12px",
+                  fontWeight: 400,
+                  height: "28px",
+                  padding: "0 24px 0 9px",
+                  borderRadius: "12px",
+                  border: "1px solid #c1c9c0",
+                  color: design.headingColor,
+                  backgroundColor: "#f2f4f2",
+                  appearance: "none",
+                  WebkitAppearance: "none",
+                  backgroundImage:
+                    "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18' fill='none'%3E%3Cpath d='M5.4 7.2L9 10.8L12.6 7.2' stroke='%236B7280' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")",
+                  backgroundRepeat: "no-repeat",
+                  backgroundPosition: "right 5px center",
+                }}
+                value={selVid}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setUpsellVariantMap((m) => ({ ...m, [prod.shopifyProductId]: e.target.value }))}
+              >
+                {availVs.map((vr) => <option key={vr.id} value={vr.id}>{vr.title}</option>)}
+              </select>
+            ) : availVs.length === 1 && availVs[0].title && availVs[0].title !== "Default Title" ? (
+              <span style={{ flex: 1, minWidth: 0, height: "28px", padding: "0 9px", borderRadius: "12px", border: "1px solid #c1c9c0", background: "#f2f4f2", color: design.headingColor, fontSize: "12px", display: "inline-flex", alignItems: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box" }}>
+                {availVs[0].title}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); handleAddUpsell(prod); }}
+              style={{ width: "auto", border: 0, borderRadius: "9999px", padding: "4px 8px", height: "24px", background: colors?.buttonColor || `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: colors?.buttonTextColor || design.accentColor, fontSize: "12px", fontWeight: 600, lineHeight: "16px", letterSpacing: "0.2px", cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+            >
+              {ctaLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const addonsWidget = orderedWidgets.find((w) => w.widgetType === "CHECKOUT_ADDONS");
   const addonsCfg = (addonsWidget?.configJson ?? {}) as Partial<CheckoutAddonsWidgetConfig>;
   const renderOrderNote = (placement: CheckoutAddonsWidgetConfig["notePlacement"]) =>
     hasActiveLines && addonsCfg.enableOrderNote && (addonsCfg.notePlacement ?? "top_footer") === placement ? (
-      <label className="cartzen-preview-note">
-        <span>{addonsCfg.noteTitle || "Order notes"}</span>
-        <textarea rows={2} placeholder={addonsCfg.orderNotePlaceholder || "Add delivery instructions or gift message..."}
-          value={previewNote} onChange={(event) => setPreviewNote(event.currentTarget.value)} />
-      </label>
+      <div
+        role="presentation"
+        onClick={(event) => event.stopPropagation()}
+        className={`cartzen-preview-note${placement === "below_items" ? " is-below-items" : placement === "bottom_footer" ? " is-bottom-footer" : " is-top-footer"}`}
+        style={{
+          ...(placement === "below_items"
+            ? { background: design.cardColor || "#ffffff", borderColor: design.borderColor }
+            : {}),
+          color: placement !== "below_items" ? (design.footerTextColor ?? design.headingColor) : design.headingColor,
+        }}
+      >
+        <label htmlFor={`cartzen-preview-note-${placement}`} className="cartzen-preview-note-hd">
+          <span className="cartzen-preview-note-ic" style={{ color: design.accentColor }} aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M11.333 2a1.886 1.886 0 1 1 2.667 2.667L5.333 13.333 1.333 14.667l1.334-4L11.333 2Z" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <span>{addonsCfg.noteTitle || "Order notes"}</span>
+        </label>
+        <textarea
+          id={`cartzen-preview-note-${placement}`}
+          rows={2}
+          placeholder={addonsCfg.orderNotePlaceholder || "Add delivery instructions or gift message..."}
+          value={previewNote}
+          style={{
+            borderColor: "rgba(193, 201, 192, 0.6)",
+            color: design.headingColor,
+          }}
+          onChange={(event) => setPreviewNote(event.currentTarget.value)}
+        />
+      </div>
     ) : null;
   const productAddonCents =
     hasActiveLines && addonsWidget && addonsCfg.enableProductAddon && addonOn
@@ -672,7 +815,7 @@ export function CartLivePreview({
                 </Tag>
               );
             return (
-              <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, background: cfg.headerBgColor || `color-mix(in srgb, ${design.backgroundColor || "#f8faf8"} 95%, transparent)`, cursor: "pointer" }}>
+              <div key={widget.id} className="cartzen-preview-head" role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, background: cfg.headerBgColor || `color-mix(in srgb, ${design.backgroundColor || "#f8faf8"} 95%, transparent)`, cursor: "pointer" }}>
                 <div style={{ padding: cfg.height === "slim" ? "12px 16px" : "16px 16px 17px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", borderBottom: cfg.bottomBorder === "none" ? "none" : `1px solid ${design.borderColor}` }}>
                   {cfg.closeButtonLocation === "left" ? closeBtn : cfg.alignment === "center" ? <span style={{ width: "36px" }} /> : null}
                   {titleEl}
@@ -698,6 +841,7 @@ export function CartLivePreview({
             const trkClr = cfg.trackColor || "#e6e9e7";
             const okIc = cfg.completeIconColor || barClr;
             const noIc = cfg.incompleteIconColor || "#6b7280";
+            const icSize = cfg.iconSizePx ?? 34;
             return (
               <div
                 key={widget.id}
@@ -712,12 +856,13 @@ export function CartLivePreview({
                       <path d="M5.25135 14.4423L4.00203 12.3186L1.61072 11.7921L1.84713 9.34715L0.236393 7.5L1.84713 5.65285L1.61072 3.20787L4.00203 2.68137L5.25135 0.557725L7.5 1.51697L9.74865 0.557725L10.998 2.68137L13.3893 3.20787L13.1529 5.65285L14.7636 7.5L13.1529 9.34715L13.3893 11.7921L10.998 12.3186L9.74865 14.4423L7.5 13.483L5.25135 14.4423ZM6.84375 9.8159L10.4722 6.1875L9.49117 5.19293L6.84375 7.84035L5.50883 6.51902L4.52785 7.5L6.84375 9.8159Z" fill="currentColor" />
                     </svg>
                   </span>
-                  <div style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: design.headingColor }}>
+                  {/* The engine formats money in the runtime locale, which differs between server and browser. */}
+                  <div suppressHydrationWarning style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: design.headingColor }}>
                     {progressEval.statusMessage}
                   </div>
                 </div>
                 <div style={{ position: "relative" }}>
-                  <div style={{ position: "absolute", left: 0, right: 0, top: "16px", height: "6px", borderRadius: "9999px", background: trkClr, overflow: "hidden" }}>
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${icSize / 2 - 1}px`, height: "6px", borderRadius: "9999px", background: trkClr, overflow: "hidden" }}>
                     <div style={{ height: "100%", width: `${progressEval.progressPercent}%`, background: barClr, borderRadius: "9999px", transition: "width 0.25s ease" }} />
                   </div>
                   <div style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateColumns: `repeat(${Math.max(1, progressEval.tiers.length)}, minmax(0, 1fr))`, gap: "8px", paddingTop: "2px" }}>
@@ -736,11 +881,11 @@ export function CartLivePreview({
                       const descDisplay = !rawDesc || isDuplicateTitle ? formattedThresh : isAutoMoneyDesc ? `Unlock at ${formattedThresh}` : rawDesc;
                       return (
                         <div key={tier.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: 0, minWidth: 0 }}>
-                          <span className="cartzen-preview-progress-marker" style={{ width: "34px", height: "34px", borderRadius: "9999px", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px #ffffff" }}>
-                            {cfg.showIcons !== false && <EditorIcon name={iconName} size={22} />}
+                          <span className="cartzen-preview-progress-marker" style={{ width: `${icSize}px`, height: `${icSize}px`, borderRadius: "9999px", background: unlocked ? okIc : noIc, color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px #ffffff" }}>
+                            {cfg.showIcons !== false && <EditorIcon name={iconName} size={Math.round(icSize * 0.65)} />}
                           </span>
                           <span style={{ fontSize: "12px", fontWeight: 500, color: design.headingColor, marginTop: "8px", lineHeight: "14px", letterSpacing: "0.3px" }}>
-                            {cfg.showEmojis && (tier.rewardType === "FREE_GIFT" ? "🎁 " : tier.rewardType === "FREE_SHIPPING" ? "🚚 " : "🏷️ ")}{tier.title}
+                            {cfg.showEmojis ? <span style={{ fontSize: `${Math.round(icSize * 0.36)}px` }}>{tier.rewardType === "FREE_GIFT" ? "🎁 " : tier.rewardType === "FREE_SHIPPING" ? "🚚 " : "🏷️ "}</span> : null}{tier.title}
                           </span>
                           {descDisplay ? (
                             <span style={{ fontSize: "12px", fontWeight: 500, color: unlocked ? okIc : design.textColor, lineHeight: "16px" }}>
@@ -803,11 +948,13 @@ export function CartLivePreview({
                 }}
               >
                 {activeLines.length === 0 ? (
-                  <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px 16px", textAlign: "center", background: design.backgroundColor }}>
+                  <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: emptySliderEligible.length ? "24px 16px 12px" : "24px 16px", textAlign: "center", background: design.backgroundColor }}>
                       <div
                         aria-hidden="true"
                         style={{
                           position: "relative",
+                          // With a slider below, the spare height goes above the icon and above the slider.
+                          marginTop: emptySliderEligible.length ? "auto" : undefined,
                           width: showOrbital ? "128px" : "76px",
                           height: showOrbital ? "128px" : "76px",
                           borderRadius: showOrbital ? "20px" : "9999px",
@@ -868,6 +1015,78 @@ export function CartLivePreview({
                           </svg>
                         </button>
                       ) : null}
+                    {emptySliderEligible.length > 0 ? (() => {
+                      const safeEmptyIdx = emptySlide % emptySliderEligible.length;
+                      const emptyLoopItems = emptySliderEligible.length > 1
+                        ? [...emptySliderEligible, emptySliderEligible[0], emptySliderEligible[1 % emptySliderEligible.length]]
+                        : emptySliderEligible;
+                      const emptySliderHeading = (cfg.emptyCartProductsHeading && cfg.emptyCartProductsHeading.trim())
+                        || "You May Also Like";
+                      return (
+                        <div
+                          role="presentation"
+                          onClick={(e) => e.stopPropagation()}
+                          onMouseEnter={() => setSliderPaused(true)}
+                          onMouseLeave={() => setSliderPaused(false)}
+                          style={{ width: "100%", marginTop: "auto", paddingTop: "20px", textAlign: "left" }}
+                        >
+                          <div style={{ padding: "4px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "8px" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                              <span style={{ color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
+                                <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+                                  <path d="M11.8927 5.88113L11.0231 3.98574L9.1277 3.125L11.0231 2.26426L11.8927 0.368873L12.7534 2.26426L14.6488 3.125L12.7534 3.98574L11.8927 5.88113ZM11.8927 14.6311L11.0231 12.7357L9.1277 11.875L11.0231 11.0143L11.8927 9.11887L12.7534 11.0143L14.6488 11.875L12.7534 12.7357L11.8927 14.6311ZM5.67799 12.8268L4.00951 9.16848L0.351209 7.5L4.00951 5.83152L5.67799 2.17322L7.34648 5.83152L11.0048 7.5L7.34648 9.16848L5.67799 12.8268ZM5.67799 9.46875L6.30299 8.125L7.64674 7.5L6.30299 6.875L5.67799 5.53125L5.05299 6.875L3.70924 7.5L5.05299 8.125L5.67799 9.46875Z" fill="currentColor" />
+                                </svg>
+                              </span>
+                              <span style={{ fontFamily: activeFontStack, fontSize: "15px", fontWeight: 600, lineHeight: "20px", color: design.headingColor }}>
+                                {emptySliderHeading}
+                              </span>
+                            </div>
+                            {emptySliderEligible.length > 1 ? (
+                              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                                <button
+                                  type="button"
+                                  aria-label="Previous product"
+                                  onClick={() => setEmptySlide((prev) => (prev - 1 + emptySliderEligible.length) % emptySliderEligible.length)}
+                                  style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                                    <path d="m15 18-6-6 6-6" />
+                                  </svg>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Next product"
+                                  onClick={() => setEmptySlide((prev) => (prev + 1) % emptySliderEligible.length)}
+                                  style={{ width: "28px", height: "28px", borderRadius: "9999px", border: `1px solid ${design.borderColor}`, background: design.cardColor || "#ffffff", color: design.headingColor, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, cursor: "pointer" }}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                                    <path d="m9 18 6-6-6-6" />
+                                  </svg>
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ overflow: "hidden", marginRight: "-16px" }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                transform: emptySliderEligible.length <= 1 ? "translateX(0)" : `translateX(-${safeEmptyIdx * 248}px)`,
+                                transition: "transform 0.35s ease",
+                              }}
+                            >
+                              {emptyLoopItems.map((prod, idx) => (
+                                <div
+                                  key={`${prod.shopifyProductId}-${idx}`}
+                                  style={{ flex: emptySliderEligible.length <= 1 ? "0 0 100%" : "0 0 248px", minWidth: emptySliderEligible.length <= 1 ? "100%" : "248px", paddingRight: emptySliderEligible.length <= 1 ? 0 : "8px", boxSizing: "border-box" }}
+                                >
+                                  {renderSliderProductCard(prod, { fullWidth: emptySliderEligible.length <= 1 })}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })() : null}
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: `${cfg.itemSpacingPx ?? 8}px`, padding: "6px 4px 0" }}>
@@ -992,92 +1211,19 @@ export function CartLivePreview({
             const cfg = widget.configJson as unknown as ProductUpsellWidgetConfig;
             const isManual = cfg.sourceMode === "manual";
             const allowEmpty = isManual && Boolean(cfg.showInEmptyCart);
-            if (!hasActiveLines && !allowEmpty) return null;
+            if (!hasActiveLines && (emptySliderEligible.length > 0 || !allowEmpty)) return null;
             const eligible = upsellEligible;
             const isSlider = upsellIsSlider;
             const safeIdx = eligible.length > 0 ? upsellSlide % eligible.length : 0;
 
-            const renderUpsellCard = (prod: CartUpsellProductSpec, fullWidth = false) => {
-              const availVs = prod.variants.filter((x) => x.availableForSale !== false);
-              const selVid = upsellVariantMap[prod.shopifyProductId] && availVs.some((x) => x.id === upsellVariantMap[prod.shopifyProductId])
-                ? upsellVariantMap[prod.shopifyProductId]
-                : availVs[0]?.id ?? prod.shopifyProductId;
-              const v = availVs.find((x) => x.id === selVid) ?? availVs[0];
-              const thumb = v?.imageUrl ?? prod.imageUrl ?? imageMaps.varImg[selVid] ?? imageMaps.prodImg[prod.shopifyProductId] ?? null;
-              const price = v?.priceCents ?? prod.priceCents;
-              const cmp = v?.compareAtPriceCents ?? prod.compareAtPriceCents;
-              const offPct = cmp && cmp > price ? Math.round(((cmp - price) / cmp) * 100) : 0;
-              return (
-                <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", padding: "9px", borderRadius: "16px", border: `1px solid ${design.borderColor}`, background: cfg.colors?.backgroundColor || design.cardColor || "#ffffff", width: fullWidth ? "100%" : "240px", maxWidth: "100%", height: "100%", boxSizing: "border-box" }}>
-                  <div style={{ position: "relative", width: "56px", height: "56px", borderRadius: "12px", background: "#f2f4f2", flexShrink: 0, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    {thumb ? (
-                      <img src={thumb} alt={prod.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                    ) : (
-                      <span style={{ color: "#9ca3af", fontSize: "9px", fontWeight: 700 }}>IMG</span>
-                    )}
-                    {offPct > 0 && cfg.showSavingsBadge !== false ? (
-                      <span style={{ position: "absolute", top: "2px", left: "2px", background: cfg.colors?.badgeColor || "#ea580c", color: cfg.colors?.badgeTextColor || "#fff", fontSize: "8px", fontWeight: 700, padding: "1px 3px", borderRadius: "3px", lineHeight: 1.1 }}>
-                        {offPct}% OFF
-                      </span>
-                    ) : null}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
-                    <div style={{ fontSize: "13px", fontWeight: 600, lineHeight: "18px", color: cfg.colors?.textColor || design.headingColor, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {prod.title}
-                    </div>
-                    <div style={{ fontSize: "12px", fontWeight: 500, lineHeight: "16px", color: cfg.colors?.secondaryColor || design.textColor, whiteSpace: "nowrap" }}>
-                      {formatMoneyCents(price, currencyCode)}
-                      {cmp && cmp > price ? (
-                        <span style={{ textDecoration: "line-through", fontWeight: 400, color: "#9ca3af", marginLeft: "4px", fontSize: "10px" }}>
-                          {formatMoneyCents(cmp, currencyCode)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                      {availVs.length > 1 ? (
-                        <select
-                          className="icart-select"
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            fontSize: "12px",
-                            fontWeight: 400,
-                            height: "28px",
-                            padding: "0 24px 0 9px",
-                            borderRadius: "12px",
-                            border: "1px solid #c1c9c0",
-                            color: design.headingColor,
-                            backgroundColor: "#f2f4f2",
-                            appearance: "none",
-                            WebkitAppearance: "none",
-                            backgroundImage:
-                              "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18' fill='none'%3E%3Cpath d='M5.4 7.2L9 10.8L12.6 7.2' stroke='%236B7280' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")",
-                            backgroundRepeat: "no-repeat",
-                            backgroundPosition: "right 5px center",
-                          }}
-                          value={selVid}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setUpsellVariantMap((m) => ({ ...m, [prod.shopifyProductId]: e.target.value }))}
-                        >
-                          {availVs.map((vr) => <option key={vr.id} value={vr.id}>{vr.title}</option>)}
-                        </select>
-                      ) : availVs.length === 1 && availVs[0].title && availVs[0].title !== "Default Title" ? (
-                        <span style={{ flex: 1, minWidth: 0, height: "28px", padding: "0 9px", borderRadius: "12px", border: "1px solid #c1c9c0", background: "#f2f4f2", color: design.headingColor, fontSize: "12px", display: "inline-flex", alignItems: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box" }}>
-                          {availVs[0].title}
-                        </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); handleAddUpsell(prod); }}
-                        style={{ width: "auto", border: 0, borderRadius: "9999px", padding: "4px 8px", height: "24px", background: cfg.colors?.buttonColor || `color-mix(in srgb, ${design.accentColor} 14%, #ffffff)`, color: cfg.colors?.buttonTextColor || design.accentColor, fontSize: "12px", fontWeight: 600, lineHeight: "16px", letterSpacing: "0.2px", cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-                      >
-                        {cfg.ctaLabel || "+ Add"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            };
+            const renderUpsellCard = (prod: CartUpsellProductSpec, fullWidth = false, isGridCard = false) =>
+              renderSliderProductCard(prod, {
+                fullWidth,
+                isGridCard,
+                colors: cfg.colors,
+                showSavingsBadge: cfg.showSavingsBadge !== false,
+                ctaLabel: cfg.ctaLabel || "+ Add",
+              });
 
             const loopItems = isSlider && eligible.length > 1 ? [...eligible, eligible[0], eligible[1 % eligible.length]] : eligible;
             const upHeadingText = cfg.heading && cfg.heading.trim() ? cfg.heading : "You May Also Like";
@@ -1185,7 +1331,7 @@ export function CartLivePreview({
                         {isManual ? "Select products in the inspector to preview here." : "Select upsell products to preview here."}
                       </div>
                     ) : isSlider ? (
-                      <div style={{ overflow: "hidden", margin: "0 -16px", padding: "0 16px" }}>
+                      <div style={{ overflow: "hidden", marginRight: "-16px" }}>
                         <div style={{ display: "flex", transform: eligible.length <= 1 ? "translateX(0px)" : `translateX(-${safeIdx * 248}px)`, transition: "transform 0.35s ease" }}>
                           {loopItems.map((prod, idx) => (
                             <div key={`${prod.shopifyProductId}-${idx}`} style={{ flex: eligible.length <= 1 ? "0 0 100%" : "0 0 248px", minWidth: eligible.length <= 1 ? "100%" : "248px", paddingRight: eligible.length <= 1 ? 0 : "8px", boxSizing: "border-box" }}>
@@ -1197,7 +1343,7 @@ export function CartLivePreview({
                     ) : (
                       <div style={cfg.layout === "grid" ? { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" } : { display: "flex", flexDirection: "column", gap: "8px" }}>
                         {eligible.map((prod) => (
-                          <div key={prod.shopifyProductId}>{renderUpsellCard(prod, true)}</div>
+                          <div key={prod.shopifyProductId}>{renderUpsellCard(prod, true, cfg.layout === "grid")}</div>
                         ))}
                       </div>
                     )}
@@ -1210,7 +1356,7 @@ export function CartLivePreview({
           if (widget.widgetType === "CHECKOUT_ADDONS") {
             if (!hasActiveLines) return null;
             const cfg = widget.configJson as unknown as CheckoutAddonsWidgetConfig;
-            if (!cfg.enableSubscriptionUpgrade && !cfg.enableProductAddon && !cfg.enableTermsCheckbox) return null;
+            if (!(SUBSCRIPTIONS_AVAILABLE && cfg.enableSubscriptionUpgrade) && !cfg.enableProductAddon && !cfg.enableTermsCheckbox) return null;
             const renderSwitch = (checked: boolean, disabled: boolean, onChange: (val: boolean) => void) => (
               <span style={{ position: "relative", display: "inline-flex", alignItems: "center", flexShrink: 0 }}>
                 <input
@@ -1257,7 +1403,7 @@ export function CartLivePreview({
             return (
               <div key={widget.id} role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, margin: "16px 16px 0", display: "flex", flexDirection: "column", gap: "8px", cursor: "pointer" }}>
                 <div role="presentation" onClick={(e) => e.stopPropagation()} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  {cfg.enableSubscriptionUpgrade ? (
+                  {SUBSCRIPTIONS_AVAILABLE && cfg.enableSubscriptionUpgrade ? (
                     <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", background: design.cardColor || "#ffffff", border: `1px solid ${design.borderColor}`, padding: "12px 14px", borderRadius: "16px", cursor: "pointer" }}>
                       <span style={{ width: "36px", height: "36px", borderRadius: "10px", background: `color-mix(in srgb, ${design.accentColor} 10%, #ffffff)`, color: design.accentColor, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }} aria-hidden="true">
                         {boltIcon}
@@ -1416,7 +1562,7 @@ export function CartLivePreview({
                     {topTrust.map((widget) => renderTrustBlock(widget, design.drawerWidgetOrder || widget.configJson.belowCheckout === true ? "payments" : undefined))}
                   </div>
                 ) : null}
-                <div style={{ marginTop: "16px", background: design.footerBgColor ?? design.cardColor, borderTop: `1px solid ${design.borderColor}`, boxShadow: "0 -1px 4px rgba(0, 0, 0, 0.04)" }}>
+                <div className="cartzen-preview-footer" style={{ marginTop: "16px", background: design.footerBgColor ?? design.cardColor, borderTop: `1px solid ${design.borderColor}`, boxShadow: "0 -1px 4px rgba(0, 0, 0, 0.04)" }}>
                 <div role="presentation" onClick={() => onSelectWidget?.(widget.id)} style={{ outline: boxOutline, padding: "17px 16px 24px", display: "flex", flexDirection: "column", gap: `${design.footerSpacingPx ?? 8}px`, cursor: "pointer" }}>
                   {renderOrderNote("top_footer")}
                   {hasSummaryRows ? (
@@ -1521,6 +1667,9 @@ export function CartLivePreview({
                         </svg>
                         <span>{!cfg.continueShoppingText || /^continue shopping$/i.test(cfg.continueShoppingText.trim()) ? "Continue Shopping" : cfg.continueShoppingText}</span>
                       </button>
+                    ) : null}
+                    {cartMode !== "FULL_CART" && cfg.showViewCartLink === true ? (
+                      <span style={{ textAlign: "center", fontSize: "12px", fontWeight: 600, textDecoration: "underline", color: design.accentColor }}>View cart</span>
                     ) : null}
                   </div>
                 </div>

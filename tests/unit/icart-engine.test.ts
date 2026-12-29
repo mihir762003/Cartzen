@@ -2548,3 +2548,23 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(stackedRes.totalDiscountCents).toBe(950);
   });
 });
+
+describe("progress bar icon size", () => {
+  const parse = (size?: string) => {
+    const form = new FormData();
+    form.set("title", "Progress");
+    form.set("tiersJson", "[]");
+    form.set("progressAppearance", "journey");
+    if (size !== undefined) form.set("progressIconSizePx", size);
+    const parsed = parseWidgetUpdateInput("PROGRESS_BAR", form);
+    if (!parsed.ok) throw new Error("invalid");
+    return (parsed.data.configJson as { iconSizePx?: number }).iconSizePx;
+  };
+
+  it("survives validation and is clamped to the slider range", () => {
+    expect(parse("48")).toBe(48);
+    expect(parse("5")).toBe(20);
+    expect(parse("500")).toBe(56);
+    expect(parse()).toBeUndefined();
+  });
+});

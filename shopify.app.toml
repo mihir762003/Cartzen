@@ -4,7 +4,7 @@ embedded = true
 name = "Cartzen"
 
 [access_scopes]
-scopes = "write_products,write_discounts,read_publications,write_publications,read_themes"
+scopes = "write_products,write_discounts,read_publications,write_publications,read_themes,write_app_proxy,read_orders"
 
 [webhooks]
 api_version = "2026-10"
@@ -16,6 +16,14 @@ api_version = "2026-10"
   [[webhooks.subscriptions]]
   uri = "/webhooks/app/scopes_update"
   topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/create"
+  topics = [ "orders/create" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app_subscriptions/update"
+  topics = [ "app_subscriptions/update" ]
 
   [[webhooks.subscriptions]]
   uri = "/webhooks/compliance"

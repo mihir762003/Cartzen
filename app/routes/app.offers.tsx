@@ -4,25 +4,27 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
+import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
-import { checkTriggeredDiscountLimit } from "../modules/billing/billing.server";
+import { checkTriggeredDiscountLimit, getPlanUsageSnapshot } from "../modules/billing/billing.server";
 import {
-  formatMoneyCents,
   resolveTriggeredDiscountMethod,
   type ProgressBarWidgetConfig,
   type StoreTriggeredDiscount,
 } from "../modules/icart/shared";
+import { formatMoneyCents } from "../components/shared/money";
 import {
   deleteICartAutomaticDiscounts,
   deleteTriggeredDiscountRule,
   ensureUnifiedDiscountSynced,
+  inspectShopifyAutomaticCapacity,
   syncICartToStorefront,
   toggleTriggeredDiscountRule,
+  validateDiscountActivationEligibility,
 } from "../modules/icart/sync-icart.server";
 import { moneyToCents } from "../modules/icart/validation.server";
-import { fetchShopCurrency } from "../modules/products/shopify-products.server";
+import { fetchShopCurrency, fetchShopifyProductsByIds, fetchStoreProductsDetailed } from "../modules/products/shopify-products.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -32,12 +34,30 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   } catch {
     // Non-fatal
   }
-  const [templates, shopCurr, icartMeta] = await Promise.all([
-    scope.cartTemplates.list(),
-    fetchShopCurrency(admin),
-    scope.icartMeta.get(),
-  ]);
-  return { templates, currencyCode: shopCurr.currencyCode, icartMeta };
+  const [templates, shopCurr, icartMeta, usageSnapshot, activeLimitCheck, shopifyCapacity, giftProducts] =
+    await Promise.all([
+      scope.cartTemplates.list(),
+      fetchShopCurrency(admin),
+      scope.icartMeta.get(),
+      getPlanUsageSnapshot(scope),
+      checkTriggeredDiscountLimit(scope),
+      inspectShopifyAutomaticCapacity(admin),
+      fetchStoreProductsDetailed(admin, undefined, 40),
+    ]);
+  return {
+    templates,
+    currencyCode: shopCurr.currencyCode,
+    icartMeta,
+    activeUsed: usageSnapshot.usage.triggeredDiscounts,
+    activeLimit: usageSnapshot.limits.triggeredDiscounts,
+    activeLimitCheck,
+    shopifyCapacity,
+    giftProducts: giftProducts.products.map((p) => ({
+      id: p.id,
+      title: p.title,
+      soldOut: p.variants.length > 0 && !p.variants.some((v) => v.availableForSale),
+    })),
+  };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -56,16 +76,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   if (intent === "create-discount") {
-    const quota = await checkTriggeredDiscountLimit(scope);
-    if (!quota.allowed) {
-      return Response.json({ error: quota.reason }, { status: 403 });
-    }
     const code = String(formData.get("code") ?? "").trim().toUpperCase();
     const title = String(formData.get("title") ?? "").trim() || code;
     const rewardType = String(formData.get("rewardType") ?? "PERCENTAGE") as StoreTriggeredDiscount["rewardType"];
     const rawMethod = String(formData.get("applicationMethod") ?? "CODE");
     const applicationMethod: "CODE" | "AUTOMATIC" =
       rewardType === "FREE_GIFT" || rawMethod === "AUTOMATIC" ? "AUTOMATIC" : "CODE";
+    const status: "ACTIVE" | "DRAFT" =
+      String(formData.get("status") ?? "ACTIVE") === "ACTIVE" ? "ACTIVE" : "DRAFT";
     const triggerMinCents = moneyToCents(String(formData.get("triggerMin") ?? "75"));
     const rawVal = Number.parseFloat(String(formData.get("rewardValue") ?? "10")) || 10;
     const rewardValue =
@@ -75,24 +93,49 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           ? Math.max(1, Math.min(95, Math.round(rawVal)))
           : 0;
     if (!code) return { error: "Discount name / code is required." };
+    const giftProductId = rewardType === "FREE_GIFT" ? String(formData.get("giftProductId") ?? "") : "";
+    if (rewardType === "FREE_GIFT" && !giftProductId) return { error: "Choose the free gift product." };
+    const giftTitle = String(formData.get("giftTitle") ?? "");
+    // The cart can only auto-add a specific variant.
+    const gift = giftProductId ? (await fetchShopifyProductsByIds(admin, [giftProductId])).get(giftProductId) : undefined;
+    const giftVariantId = gift?.variants.find((v) => v.availableForSale)?.id ?? "";
+    if (gift && !giftVariantId) return { error: "The gift product is sold out. Choose another product." };
+
+    if (status === "ACTIVE") {
+      const eligibility = await validateDiscountActivationEligibility(admin, scope, {
+        code,
+        applicationMethod,
+      });
+      if (!eligibility.allowed) {
+        return Response.json({ error: eligibility.reason }, { status: eligibility.status });
+      }
+    }
 
     const meta = await scope.icartMeta.get();
     const nextDiscount: StoreTriggeredDiscount = {
       id: `disc-${Date.now().toString(36)}`,
       code,
       title,
-      status: String(formData.get("status") ?? "ACTIVE") === "ACTIVE" ? "ACTIVE" : "DRAFT",
+      status,
       applicationMethod,
       triggerMinCents,
       rewardType,
       rewardValue,
+      ...(giftProductId ? { giftProductId, giftTitle, giftVariantId } : {}),
     };
     await scope.icartMeta.update({
       triggeredDiscounts: [nextDiscount, ...meta.triggeredDiscounts],
     });
     const sync = await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    if (!sync.ok && sync.warning) {
-      return { ok: true, message: `Created "${code}", Shopify sync note: ${sync.warning}` };
+    if (status === "ACTIVE" && sync.discountWarning) {
+      // Removes the Shopify code the sync just created, the saved rule, and re-syncs.
+      await deleteTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, nextDiscount.id);
+      return Response.json(
+        {
+          error: `Discount "${code}" could not be enabled for cart & checkout: ${sync.discountWarning}. Move an older live discount to Draft or Delete it first, then try again.`,
+        },
+        { status: 400 },
+      );
     }
     return {
       ok: true,
@@ -106,11 +149,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "toggle-discount") {
     const id = String(formData.get("id") ?? "");
     const res = await toggleTriggeredDiscountRule(admin, scope, shop.shopifyGid ?? null, id);
+    if (!res.ok && res.warning) {
+      return Response.json({ error: res.warning }, { status: 409 });
+    }
     return {
       ok: res.ok,
-      message: res.warning
-        ? `Discount ${res.status === "DRAFT" ? "moved to Draft" : "activated"} (${res.warning}).`
-        : `Discount ${res.status === "DRAFT" ? "moved to Draft & deactivated in Shopify" : "activated & synced to Shopify"}.`,
+      message:
+        res.status === "DRAFT"
+          ? "Discount moved to Draft & deactivated in Shopify."
+          : "Discount activated & synced to Shopify.",
     };
   }
 
@@ -173,11 +220,26 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function OffersAndDiscountsPage() {
-  const { templates, currencyCode, icartMeta } = useLoaderData<typeof loader>();
+  const {
+    templates,
+    currencyCode,
+    icartMeta,
+    activeUsed,
+    activeLimit,
+    activeLimitCheck,
+    shopifyCapacity,
+    giftProducts,
+  } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isBusy = navigation.state === "submitting";
   const [showCreate, setShowCreate] = useState(false);
+  const [createReward, setCreateReward] = useState("PERCENTAGE");
+  const [giftProductId, setGiftProductId] = useState("");
+  const [createStatus, setCreateStatus] = useState<"ACTIVE" | "DRAFT">(
+    activeLimitCheck.allowed && !shopifyCapacity.automaticCapacityReached ? "ACTIVE" : "DRAFT",
+  );
+  const liveLimitReached = !activeLimitCheck.allowed || shopifyCapacity.automaticCapacityReached;
 
   const tierRows = templates.flatMap((tmpl) =>
     tmpl.widgets
@@ -230,7 +292,7 @@ export default function OffersAndDiscountsPage() {
         d.rewardType === "FREE_SHIPPING"
           ? "Free shipping"
           : d.rewardType === "FREE_GIFT"
-            ? "Free gift"
+            ? `Free gift${d.giftTitle ? `: ${d.giftTitle}` : ""}`
             : d.rewardType === "PERCENTAGE"
               ? `${d.rewardValue}% cart discount`
               : `${formatMoneyCents(d.rewardValue, currencyCode)} off`,
@@ -242,37 +304,34 @@ export default function OffersAndDiscountsPage() {
   const draftRows = allRows.filter((r) => !r.isLive);
 
   const renderRowActions = (row: (typeof allRows)[number]) => (
-    <div className="upcart-carts-action-buttons">
+    <s-stack direction="inline" gap="small-200" alignItems="center">
       {row.kind === "triggered" ? (
         <>
           <Form method="post">
             <input type="hidden" name="intent" value="toggle-discount" />
             <input type="hidden" name="id" value={row.id} />
-            <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+            <s-button type="submit" variant="secondary" disabled={isBusy || undefined}>
               {row.isLive ? "Move to Draft" : "Publish"}
-            </button>
+            </s-button>
           </Form>
           <Form method="post">
             <input type="hidden" name="intent" value="delete-discount" />
             <input type="hidden" name="id" value={row.id} />
-            <button
+            <s-button
               type="submit"
-              className="upcart-carts-btn-outline upcart-carts-btn-danger"
-              disabled={isBusy}
+              tone="critical"
+              variant="tertiary"
+              disabled={isBusy || undefined}
             >
               Delete
-            </button>
+            </s-button>
           </Form>
         </>
       ) : (
         <>
-          <Link
-            to={`/app/carts/${row.templateId}`}
-            className="upcart-carts-btn-outline"
-            style={{ textDecoration: "none" }}
-          >
+          <s-button href={`/app/carts/${row.templateId}`} variant="secondary">
             Edit Tier
-          </Link>
+          </s-button>
           <Form method="post">
             <input type="hidden" name="intent" value="toggle-widget" />
             <input type="hidden" name="templateId" value={row.templateId} />
@@ -282,87 +341,79 @@ export default function OffersAndDiscountsPage() {
               name="nextEnabled"
               value={row.widgetEnabled ? "false" : "true"}
             />
-            <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+            <s-button type="submit" variant="secondary" disabled={isBusy || undefined}>
               {row.widgetEnabled ? "Draft Widget" : "Publish"}
-            </button>
+            </s-button>
           </Form>
           <Form method="post">
             <input type="hidden" name="intent" value="delete-tier" />
             <input type="hidden" name="templateId" value={row.templateId} />
             <input type="hidden" name="widgetId" value={row.widgetId} />
             <input type="hidden" name="tierId" value={row.tierId} />
-            <button
+            <s-button
               type="submit"
-              className="upcart-carts-btn-outline upcart-carts-btn-danger"
-              disabled={isBusy}
+              tone="critical"
+              variant="tertiary"
+              disabled={isBusy || undefined}
             >
               Delete
-            </button>
+            </s-button>
           </Form>
         </>
       )}
-    </div>
+    </s-stack>
   );
 
   const renderTable = (rows: typeof allRows, emptyText: string) => {
     if (rows.length === 0) {
       return (
-        <div className="upcart-carts-empty-card">
-          <div>
-            <div className="upcart-home-empty-title">{emptyText}</div>
-            <div className="upcart-home-empty-desc">
+        <s-box background="subdued" borderRadius="base" padding="large">
+          <s-stack gap="small" alignItems="center">
+            <s-heading>{emptyText}</s-heading>
+            <s-text color="subdued">
               Publish a discount or create a triggered discount rule to get started.
-            </div>
-          </div>
-          <button
-            type="button"
-            className="upcart-carts-btn-subtle"
-            onClick={() => setShowCreate(true)}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            New discount
-          </button>
-        </div>
+            </s-text>
+            <s-button variant="secondary" icon="plus" onClick={() => setShowCreate(true)}>
+              New discount
+            </s-button>
+          </s-stack>
+        </s-box>
       );
     }
 
     return (
       <>
-        <div className="upcart-carts-table-card">
-          <table className="upcart-carts-table">
+        <div className="cartzen-polaris-table-wrap cartzen-polaris-desktop-only">
+          <table className="cartzen-polaris-table">
             <thead>
               <tr>
                 <th>Name</th>
                 <th>Triggers</th>
                 <th>Rewards</th>
-                <th className="upcart-carts-th-right">Actions</th>
+                <th className="is-num">Actions</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
                   <td>
-                    <span className="upcart-carts-pill upcart-carts-pill--active">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
-                        <path d="M7 7h.01" />
-                      </svg>
-                      {row.code}
-                    </span>
-                    <div className="upcart-carts-row-sub" style={{ marginTop: "4px" }}>
-                      {row.subtitle}
+                    <s-stack gap="small-100">
+                      <div>
+                        <s-badge tone={row.isLive ? "success" : "neutral"}>{row.code}</s-badge>
+                      </div>
+                      <s-text color="subdued">{row.subtitle}</s-text>
+                    </s-stack>
+                  </td>
+                  <td>
+                    <s-badge tone="neutral">{row.triggerLabel}</s-badge>
+                  </td>
+                  <td>
+                    <s-badge tone="neutral">{row.rewardLabel}</s-badge>
+                  </td>
+                  <td className="is-num">
+                    <div style={{ display: "inline-flex", justifyContent: "flex-end" }}>
+                      {renderRowActions(row)}
                     </div>
-                  </td>
-                  <td>
-                    <span className="upcart-carts-pill upcart-carts-pill--draft">{row.triggerLabel}</span>
-                  </td>
-                  <td>
-                    <span className="upcart-carts-pill upcart-carts-pill--draft">{row.rewardLabel}</span>
-                  </td>
-                  <td>
-                    <div className="upcart-carts-row-actions">{renderRowActions(row)}</div>
                   </td>
                 </tr>
               ))}
@@ -370,23 +421,19 @@ export default function OffersAndDiscountsPage() {
           </table>
         </div>
 
-        <div className="upcart-carts-mobile-list">
+        <div className="cartzen-polaris-mobile-only">
           {rows.map((row) => (
-            <div key={row.id} className="upcart-carts-mobile-card">
-              <div className="upcart-carts-mobile-card-head">
-                <div className="upcart-carts-mobile-card-title-wrap">
-                  <span className="upcart-carts-pill upcart-carts-pill--active">{row.code}</span>
-                  <div className="upcart-carts-row-sub" style={{ marginTop: "4px" }}>
-                    {row.subtitle}
-                  </div>
-                </div>
-              </div>
-              <div className="upcart-offers-mobile-pills">
-                <span className="upcart-carts-pill upcart-carts-pill--draft">{row.triggerLabel}</span>
-                <span className="upcart-carts-pill upcart-carts-pill--draft">{row.rewardLabel}</span>
-              </div>
-              <div className="upcart-offers-mobile-actions">{renderRowActions(row)}</div>
-            </div>
+            <s-box key={row.id} background="subdued" borderRadius="base" padding="base">
+              <s-stack gap="small">
+                <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+                  <s-badge tone={row.isLive ? "success" : "neutral"}>{row.code}</s-badge>
+                  <s-badge tone="neutral">{row.rewardLabel}</s-badge>
+                </s-stack>
+                <s-text color="subdued">{row.subtitle}</s-text>
+                <s-text color="subdued">Trigger: {row.triggerLabel}</s-text>
+                {renderRowActions(row)}
+              </s-stack>
+            </s-box>
           ))}
         </div>
       </>
@@ -394,161 +441,216 @@ export default function OffersAndDiscountsPage() {
   };
 
   return (
-    <div className="upcart-admin-shell">
-      <main className="upcart-admin-main">
-        {actionData && "message" in actionData && actionData.message ? (
-          <s-banner tone="success" heading={actionData.message} />
-        ) : null}
-        {actionData && "error" in actionData && actionData.error ? (
-          <s-banner tone="critical" heading={actionData.error} />
-        ) : null}
+    <s-page heading="Discounts" inlineSize="large">
+      {actionData && "message" in actionData && actionData.message ? (
+        <s-banner tone="success" heading={actionData.message} />
+      ) : null}
+      {actionData && "error" in actionData && actionData.error ? (
+        <s-banner tone="critical" heading={actionData.error} />
+      ) : null}
 
-        <header className="upcart-admin-header">
-          <div>
-            <h1 className="upcart-admin-h1">Discounts ({currencyCode})</h1>
-            <p className="upcart-admin-sub">
-              Manage triggered automatic discounts, tiered bar rewards, and Shopify discount combinations.
-            </p>
-          </div>
-          <div className="upcart-admin-header-actions">
+      <s-section accessibilityLabel="Discounts overview">
+        <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
+          <s-stack gap="small-100">
+            <s-stack direction="inline" gap="small" alignItems="center">
+              <s-heading>Triggered discounts &amp; reward tiers</s-heading>
+              <s-badge tone="neutral">{currencyCode}</s-badge>
+              <s-badge tone={liveLimitReached ? "warning" : "success"}>
+                {activeLimit === null ? `${activeUsed} live` : `${activeUsed}/${activeLimit} active rules`}
+              </s-badge>
+              <s-badge tone={shopifyCapacity.automaticCapacityReached ? "critical" : "neutral"}>
+                Shopify auto: {shopifyCapacity.activeAppAutomatic}/5 app · {shopifyCapacity.totalActiveAutomatic}/25 total
+              </s-badge>
+            </s-stack>
+            <s-text color="subdued">
+              Manage promo codes, automatic cart thresholds, tiered bar rewards, and Shopify discount combinations.
+            </s-text>
+          </s-stack>
+          <s-stack direction="inline" gap="small" alignItems="center">
             <Form method="post">
               <input type="hidden" name="intent" value="sync-offers" />
-              <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
+              <s-button type="submit" variant="secondary" disabled={isBusy || undefined}>
                 Sync to Shopify
-              </button>
+              </s-button>
             </Form>
-            <button
-              type="button"
-              className="upcart-carts-btn-primary"
+            <s-button
+              variant="primary"
+              icon={showCreate ? undefined : "plus"}
               onClick={() => setShowCreate((v) => !v)}
             >
-              {showCreate ? "Close form" : "+ Create discount"}
-            </button>
-          </div>
-        </header>
+              {showCreate ? "Close form" : "Create discount"}
+            </s-button>
+          </s-stack>
+        </s-stack>
+      </s-section>
 
-        {showCreate ? (
-          <section className="upcart-carts-create-card" aria-label="Create Triggered Discount">
-            <div className="upcart-carts-create-head">
-              <h2 className="upcart-carts-section-title">Create Triggered Discount</h2>
-              <button
-                type="button"
-                className="upcart-carts-btn-outline"
-                onClick={() => setShowCreate(false)}
-              >
+      {liveLimitReached ? (
+        <s-banner
+          tone="warning"
+          heading={
+            !activeLimitCheck.allowed
+              ? activeLimitCheck.reason
+              : `Shopify's active automatic discount limit is reached (${shopifyCapacity.activeAppAutomatic}/5 app, ${shopifyCapacity.totalActiveAutomatic}/25 total). Move an old discount to Draft or Delete one before adding a new live automatic discount.`
+          }
+        />
+      ) : null}
+
+      {showCreate ? (
+        <s-section accessibilityLabel="Create Triggered Discount">
+          <s-stack gap="base">
+            <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+              <s-heading>Create triggered discount</s-heading>
+              <s-button variant="tertiary" onClick={() => setShowCreate(false)}>
                 Cancel
-              </button>
-            </div>
-            <Form method="post" className="upcart-offers-create-form">
+              </s-button>
+            </s-stack>
+            {liveLimitReached ? (
+              <s-box padding="base" background="subdued" borderRadius="base">
+                <s-text color="subdued">
+                  Live slots are full. You can only save as <strong>Draft</strong> now, or click <strong>Move to Draft</strong> / <strong>Delete</strong> on a live discount below to activate a new working discount.
+                </s-text>
+              </s-box>
+            ) : null}
+            <Form method="post">
               <input type="hidden" name="intent" value="create-discount" />
-              <label className="upcart-carts-field">
-                <span>Discount Code</span>
-                <input type="text" name="code" required placeholder="WELCOME10" className="upcart-carts-input" />
-              </label>
-              <label className="upcart-carts-field">
-                <span>Description</span>
-                <input type="text" name="title" placeholder="10% Cart Discount" className="upcart-carts-input" />
-              </label>
-              <label className="upcart-carts-field">
-                <span>Min Cart ({currencyCode})</span>
-                <input type="number" name="triggerMin" defaultValue="75.00" step="0.01" className="upcart-carts-input" />
-              </label>
-              <label className="upcart-carts-field">
-                <span>Reward Type</span>
-                <select name="rewardType" defaultValue="PERCENTAGE" className="upcart-carts-select upcart-carts-select--full">
-                  <option value="PERCENTAGE">Percentage discount</option>
-                  <option value="FIXED_AMOUNT">Fixed discount</option>
-                  <option value="FREE_SHIPPING">Free shipping</option>
-                  <option value="FREE_GIFT">Free gift</option>
-                </select>
-              </label>
-              <label className="upcart-carts-field">
-                <span>Value (% or $)</span>
-                <input type="number" name="rewardValue" defaultValue="10" step="0.01" className="upcart-carts-input" />
-              </label>
-              <label className="upcart-carts-field">
-                <span>Method</span>
-                <select name="applicationMethod" defaultValue="CODE" className="upcart-carts-select upcart-carts-select--full">
-                  <option value="CODE">Promo Code (Shopify Admin + Cart Code Box)</option>
-                  <option value="AUTOMATIC">Automatic (Cart Threshold Reward)</option>
-                </select>
-              </label>
-              <label className="upcart-carts-field">
-                <span>Status</span>
-                <select name="status" defaultValue="ACTIVE" className="upcart-carts-select upcart-carts-select--full">
-                  <option value="ACTIVE">Live</option>
-                  <option value="DRAFT">Draft</option>
-                </select>
-              </label>
-              <div className="upcart-offers-create-submit-row">
-                <button type="submit" className="upcart-carts-btn-primary upcart-carts-create-submit" disabled={isBusy}>
-                  Save Discount
-                </button>
-              </div>
+              <s-stack gap="base">
+                <div className="cartzen-polaris-grid-3">
+                  <label className="cartzen-polaris-field">
+                    <span>Discount Code</span>
+                    <input type="text" name="code" required placeholder="WELCOME10" className="cartzen-polaris-input" />
+                  </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Description</span>
+                    <input type="text" name="title" placeholder="10% Cart Discount" className="cartzen-polaris-input" />
+                  </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Min Cart ({currencyCode})</span>
+                    <input type="number" name="triggerMin" defaultValue="75.00" step="0.01" className="cartzen-polaris-input" />
+                  </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Reward Type</span>
+                    <select name="rewardType" value={createReward} onChange={(e) => setCreateReward(e.currentTarget.value)} className="cartzen-polaris-select">
+                      <option value="PERCENTAGE">Percentage discount</option>
+                      <option value="FIXED_AMOUNT">Fixed discount</option>
+                      <option value="FREE_SHIPPING">Free shipping</option>
+                      <option value="FREE_GIFT">Free gift</option>
+                    </select>
+                  </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Value (% or $)</span>
+                    <input type="number" name="rewardValue" defaultValue="10" step="0.01" className="cartzen-polaris-input" />
+                  </label>
+                  {createReward === "FREE_GIFT" ? (
+                    <label className="cartzen-polaris-field">
+                      <span>Gift Product</span>
+                      <select name="giftProductId" required value={giftProductId} onChange={(e) => setGiftProductId(e.currentTarget.value)} className="cartzen-polaris-select">
+                        <option value="">Choose a product…</option>
+                        {giftProducts.map((p) => (
+                          <option key={p.id} value={p.id} disabled={p.soldOut}>{p.title}{p.soldOut ? " (Sold out)" : ""}</option>
+                        ))}
+                      </select>
+                      <input type="hidden" name="giftTitle" value={giftProducts.find((p) => p.id === giftProductId)?.title ?? ""} />
+                    </label>
+                  ) : null}
+                  <label className="cartzen-polaris-field">
+                    <span>Method</span>
+                    <select name="applicationMethod" defaultValue="CODE" className="cartzen-polaris-select">
+                      <option value="CODE">Promo Code (Shopify Admin + Cart Code Box)</option>
+                      <option value="AUTOMATIC">Automatic (Cart Threshold Reward)</option>
+                    </select>
+                  </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Status</span>
+                    <select
+                      name="status"
+                      value={liveLimitReached && createStatus === "ACTIVE" ? "DRAFT" : createStatus}
+                      onChange={(e) => setCreateStatus(e.currentTarget.value === "ACTIVE" ? "ACTIVE" : "DRAFT")}
+                      className="cartzen-polaris-select"
+                    >
+                      <option value="ACTIVE" disabled={!activeLimitCheck.allowed}>
+                        Live{!activeLimitCheck.allowed ? " (Limit reached — Draft/Delete old first)" : ""}
+                      </option>
+                      <option value="DRAFT">Draft</option>
+                    </select>
+                  </label>
+                </div>
+                <div>
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    loading={isBusy || undefined}
+                    disabled={isBusy || undefined}
+                  >
+                    Save discount
+                  </s-button>
+                </div>
+              </s-stack>
             </Form>
-          </section>
-        ) : null}
+          </s-stack>
+        </s-section>
+      ) : null}
 
-        <section className="upcart-carts-section">
-          <div className="upcart-carts-section-head">
-            <span className="upcart-carts-dot-active" aria-hidden="true" />
-            <h2 className="upcart-carts-section-title">Live discounts</h2>
-          </div>
+      <s-section accessibilityLabel="Live discounts">
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-heading>Live discounts</s-heading>
+            <s-badge tone="success">{liveRows.length} live</s-badge>
+          </s-stack>
           {renderTable(liveRows, "No live discounts")}
-        </section>
+        </s-stack>
+      </s-section>
 
-        <section className="upcart-carts-section">
-          <div className="upcart-carts-section-head">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-              <path d="M9 12h6" />
-              <path d="M9 16h4" />
-              <rect x="8" y="2" width="8" height="4" rx="1" />
-            </svg>
-            <h2 className="upcart-carts-section-title">Draft discounts</h2>
-          </div>
+      <s-section accessibilityLabel="Draft discounts">
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-heading>Draft discounts</s-heading>
+            <s-badge tone="neutral">{draftRows.length} drafts</s-badge>
+          </s-stack>
           {renderTable(draftRows, "No draft discounts")}
-        </section>
+        </s-stack>
+      </s-section>
 
-        <section className="upcart-admin-card">
-          <div className="upcart-carts-section-head">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m16 3 4 4-4 4" />
-              <path d="M20 7H4" />
-              <path d="m8 21-4-4 4-4" />
-              <path d="M4 17h16" />
-            </svg>
-            <h2 className="upcart-carts-section-title">Discount combinations</h2>
-          </div>
-          <Form method="post" className="upcart-admin-check-list">
+      <s-section accessibilityLabel="Discount combinations">
+        <s-stack gap="base">
+          <s-stack gap="small-100">
+            <s-heading>Discount combinations</s-heading>
+            <s-text color="subdued">
+              Allow Cartzen rewards and promo codes to stack cleanly at Shopify Checkout.
+            </s-text>
+          </s-stack>
+          <Form method="post">
             <input type="hidden" name="intent" value="save-combinations" />
-            <label className="upcart-admin-check">
-              <input type="checkbox" name="productDiscounts" defaultChecked={icartMeta.discountCombinations.productDiscounts} />
-              <span>
-                <strong>Product discounts</strong> — Applies alongside other product-level discounts for different items.
-              </span>
-            </label>
-            <label className="upcart-admin-check">
-              <input type="checkbox" name="orderDiscounts" defaultChecked={icartMeta.discountCombinations.orderDiscounts} />
-              <span>
-                <strong>Order discounts</strong> — Applies with order-level discounts; product discounts apply first.
-              </span>
-            </label>
-            <label className="upcart-admin-check">
-              <input type="checkbox" name="shippingDiscounts" defaultChecked={icartMeta.discountCombinations.shippingDiscounts} />
-              <span>
-                <strong>Shipping discounts</strong> — Applies together with free shipping or shipping-level discounts.
-              </span>
-            </label>
-            <div>
-              <button type="submit" className="upcart-carts-btn-outline" disabled={isBusy}>
-                Save Combinations
-              </button>
-            </div>
+            <s-stack gap="small">
+              <label className="cartzen-polaris-check">
+                <input type="checkbox" name="productDiscounts" defaultChecked={icartMeta.discountCombinations.productDiscounts} />
+                <span>
+                  <strong>Product discounts</strong> — Applies alongside other product-level discounts and free gifts.
+                </span>
+              </label>
+              <label className="cartzen-polaris-check">
+                <input type="checkbox" name="orderDiscounts" defaultChecked={icartMeta.discountCombinations.orderDiscounts} />
+                <span>
+                  <strong>Order discounts</strong> — Applies with order-level discounts; product discounts apply first.
+                </span>
+              </label>
+              <label className="cartzen-polaris-check">
+                <input type="checkbox" name="shippingDiscounts" defaultChecked={icartMeta.discountCombinations.shippingDiscounts} />
+                <span>
+                  <strong>Shipping discounts</strong> — Applies together with free shipping or shipping-level discounts.
+                </span>
+              </label>
+              <div style={{ paddingTop: "4px" }}>
+                <s-button type="submit" variant="secondary" disabled={isBusy || undefined}>
+                  Save combinations
+                </s-button>
+              </div>
+            </s-stack>
           </Form>
-        </section>
-      </main>
-    </div>
+        </s-stack>
+      </s-section>
+
+      <div className="cartzen-polaris-spacer" aria-hidden="true" />
+    </s-page>
   );
 }
 

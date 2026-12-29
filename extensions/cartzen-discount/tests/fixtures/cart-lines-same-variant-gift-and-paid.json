@@ -38,6 +38,7 @@
             "id": "gid://shopify/CartLine/paid-same-variant",
             "quantity": 2,
             "attribute": null,
+            "addon": null,
             "cost": { "subtotalAmount": { "amount": "120.00" } },
             "merchandise": {
               "__typename": "ProductVariant",
@@ -49,6 +50,7 @@
             "id": "gid://shopify/CartLine/gift-line",
             "quantity": 2,
             "attribute": { "value": "true" },
+            "addon": null,
             "cost": { "subtotalAmount": { "amount": "120.00" } },
             "merchandise": {
               "__typename": "ProductVariant",

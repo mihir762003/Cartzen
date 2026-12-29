@@ -1,4 +1,5 @@
 import { drawerWidgetPosition } from "./editor-draft";
+import { checkTriggeredDiscountLimit } from "../billing/billing.server";
 import { hasFeature, type PlanTierValue } from "../entitlements/shared";
 import {
   ensureAddonProductVariant,
@@ -87,6 +88,8 @@ export function buildFunctionConfigFromTiers(tiers: ProgressTierSpec[]): {
 
   for (const tier of tiers) {
     const dedupeKey = [
+      // The cart shows an automatic offer on top of a matching progress tier.
+      tier.id.startsWith("triggered-"),
       tier.rewardType,
       tier.thresholdType,
       tier.thresholdValue,
@@ -350,6 +353,8 @@ async function upsertSingleCodeDiscount(
   };
 
   let existingId = d.shopifyDiscountId ?? null;
+  // A rule we never synced owns nothing in Shopify; a matching code is the merchant's.
+  if (!existingId && d.status !== "ACTIVE") return { shopifyDiscountId: null };
   if (!existingId) {
     existingId = await findCodeDiscountIdByCode(admin, code);
   }
@@ -599,6 +604,124 @@ async function syncTriggeredCodeDiscounts(
   };
 }
 
+export const SHOPIFY_MAX_ACTIVE_APP_AUTOMATIC_DISCOUNTS = 5;
+export const SHOPIFY_MAX_ACTIVE_AUTOMATIC_DISCOUNTS = 25;
+
+export interface ShopifyAutomaticDiscountCapacity {
+  totalActiveAutomatic: number;
+  activeAppAutomatic: number;
+  hasCartzenRewards: boolean;
+  automaticCapacityReached: boolean;
+}
+
+export async function inspectShopifyAutomaticCapacity(
+  admin: AdminGraphqlClient,
+): Promise<ShopifyAutomaticDiscountCapacity> {
+  try {
+    const res = await admin.graphql(
+      `#graphql
+      query ICartInspectActiveAutomaticDiscounts {
+        discountNodes(first: 50, query: "status:active method:automatic") {
+          nodes {
+            id
+            discount {
+              __typename
+              ... on DiscountAutomaticBasic { title }
+              ... on DiscountAutomaticBxgy { title }
+              ... on DiscountAutomaticFreeShipping { title }
+              ... on DiscountAutomaticApp { title }
+            }
+          }
+        }
+      }`,
+    );
+    const body = (await res.json()) as {
+      data?: {
+        discountNodes?: {
+          nodes?: Array<{
+            id?: string;
+            discount?: { __typename?: string; title?: string } | null;
+          }>;
+        };
+      };
+    };
+    const nodes = (body.data?.discountNodes?.nodes ?? []).filter((n) => Boolean(n?.id));
+    let activeAppAutomatic = 0;
+    let hasCartzenRewards = false;
+    for (const node of nodes) {
+      const title = node.discount?.title ?? "";
+      const typeName = node.discount?.__typename ?? "";
+      if (title === CARTZEN_APP_DISCOUNT_TITLE) hasCartzenRewards = true;
+      if (typeName === "DiscountAutomaticApp") activeAppAutomatic += 1;
+    }
+    const totalActiveAutomatic = nodes.length;
+    const automaticCapacityReached =
+      !hasCartzenRewards &&
+      (activeAppAutomatic >= SHOPIFY_MAX_ACTIVE_APP_AUTOMATIC_DISCOUNTS ||
+        totalActiveAutomatic >= SHOPIFY_MAX_ACTIVE_AUTOMATIC_DISCOUNTS);
+    return {
+      totalActiveAutomatic,
+      activeAppAutomatic,
+      hasCartzenRewards,
+      automaticCapacityReached,
+    };
+  } catch {
+    return {
+      totalActiveAutomatic: 0,
+      activeAppAutomatic: 0,
+      hasCartzenRewards: false,
+      automaticCapacityReached: false,
+    };
+  }
+}
+
+export async function validateDiscountActivationEligibility(
+  admin: AdminGraphqlClient,
+  scope: ShopScope,
+  candidate: {
+    id?: string;
+    code: string;
+    applicationMethod: "CODE" | "AUTOMATIC";
+  },
+): Promise<{ allowed: true } | { allowed: false; reason: string; status: number }> {
+  const quota = await checkTriggeredDiscountLimit(scope);
+  if (!quota.allowed) {
+    return { allowed: false, reason: quota.reason, status: 403 };
+  }
+
+  const meta = await scope.icartMeta.get();
+  const normCode = candidate.code.trim().toUpperCase();
+  if (candidate.applicationMethod === "CODE" && normCode) {
+    const duplicate = meta.triggeredDiscounts.find(
+      (d) =>
+        d.id !== candidate.id &&
+        d.status === "ACTIVE" &&
+        resolveTriggeredDiscountMethod(d) === "CODE" &&
+        String(d.code || "").trim().toUpperCase() === normCode,
+    );
+    if (duplicate) {
+      return {
+        allowed: false,
+        status: 409,
+        reason: `An active discount code "${normCode}" already exists. Move the existing one to Draft or Delete it before creating/activating another one.`,
+      };
+    }
+  }
+
+  if (candidate.applicationMethod === "AUTOMATIC") {
+    const capacity = await inspectShopifyAutomaticCapacity(admin);
+    if (capacity.automaticCapacityReached) {
+      return {
+        allowed: false,
+        status: 409,
+        reason: `Shopify's active automatic discount limit is reached (${capacity.activeAppAutomatic}/${SHOPIFY_MAX_ACTIVE_APP_AUTOMATIC_DISCOUNTS} app discounts, ${capacity.totalActiveAutomatic}/${SHOPIFY_MAX_ACTIVE_AUTOMATIC_DISCOUNTS} total automatic). Move an active discount to Draft or Delete one in Shopify Admin / Cartzen first so this discount can work at checkout.`,
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
 /** Toggle a triggered discount rule between ACTIVE and DRAFT and sync Shopify Admin + storefront. */
 export async function toggleTriggeredDiscountRule(
   admin: AdminGraphqlClient,
@@ -612,13 +735,35 @@ export async function toggleTriggeredDiscountRule(
     return { ok: false, status: "DRAFT", warning: "Discount rule not found." };
   }
   const nextStatus: "ACTIVE" | "DRAFT" = target.status === "ACTIVE" ? "DRAFT" : "ACTIVE";
+  if (nextStatus === "ACTIVE") {
+    const eligibility = await validateDiscountActivationEligibility(admin, scope, {
+      id: target.id,
+      code: target.code,
+      applicationMethod: resolveTriggeredDiscountMethod(target),
+    });
+    if (!eligibility.allowed) {
+      return { ok: false, status: "DRAFT", warning: eligibility.reason };
+    }
+  }
+
   const updated = meta.triggeredDiscounts.map((d) =>
     d.id === discountId ? { ...d, status: nextStatus } : d,
   );
   await scope.icartMeta.update({ triggeredDiscounts: updated });
   const sync = await syncICartToStorefront(admin, scope, shopShopifyGid ?? undefined);
+
+  if (nextStatus === "ACTIVE" && sync.discountWarning) {
+    await scope.icartMeta.update({ triggeredDiscounts: meta.triggeredDiscounts });
+    await syncICartToStorefront(admin, scope, shopShopifyGid ?? undefined);
+    return {
+      ok: false,
+      status: "DRAFT",
+      warning: `Could not activate "${target.code}" for checkout: ${sync.discountWarning}. Move an old discount to Draft or Delete it first.`,
+    };
+  }
+
   return {
-    ok: sync.ok,
+    ok: !sync.discountWarning,
     status: nextStatus,
     warning: sync.warning ?? null,
   };
@@ -633,11 +778,9 @@ export async function deleteTriggeredDiscountRule(
 ): Promise<{ ok: boolean; warning?: string | null }> {
   const meta = await scope.icartMeta.get();
   const target = meta.triggeredDiscounts.find((d) => d.id === discountId);
+  // Only delete by stored ID: looking up by code could hit the merchant's own discount.
   if (target?.shopifyDiscountId) {
     await deleteShopifyCodeDiscount(admin, target.shopifyDiscountId);
-  } else if (target && resolveTriggeredDiscountMethod(target) === "CODE" && target.code) {
-    const existingId = await findCodeDiscountIdByCode(admin, target.code);
-    if (existingId) await deleteShopifyCodeDiscount(admin, existingId);
   }
   await scope.icartMeta.update({
     triggeredDiscounts: meta.triggeredDiscounts.filter((d) => d.id !== discountId),
@@ -650,7 +793,13 @@ export async function syncICartToStorefront(
   admin: AdminGraphqlClient,
   scope: ShopScope,
   shopShopifyGid?: string,
-): Promise<{ ok: boolean; warning?: string; syncedDiscounts: number }> {
+): Promise<{
+  ok: boolean;
+  warning?: string;
+  /** Set only when discounts or the storefront config failed, not for add-on product notes. */
+  discountWarning?: string;
+  syncedDiscounts: number;
+}> {
   const [activeTemplates, globalCssState, sub, shopMeta] = await Promise.all([
     scope.cartTemplates.listActive(),
     scope.customCss.get(),
@@ -664,6 +813,7 @@ export async function syncICartToStorefront(
   );
 
   const warnings: string[] = [];
+  const addonWarnings: string[] = [];
   let syncedDiscounts = 0;
 
   // Clean up discount sync records from inactive templates
@@ -728,6 +878,7 @@ export async function syncICartToStorefront(
       rewardType: td.rewardType,
       discountValue: Number(td.rewardValue || 0),
       ...(td.giftProductId ? { giftProductId: td.giftProductId } : {}),
+      ...(td.giftVariantId ? { giftVariantId: td.giftVariantId } : {}),
     });
   }
 
@@ -1002,7 +1153,7 @@ export async function syncICartToStorefront(
         w.configJson = nextCfg as typeof w.configJson;
         await scope.cartWidgets.update(w.id, { configJson: nextCfg });
       }
-      if (addonSync.warning) warnings.push(addonSync.warning);
+      if (addonSync.warning) addonWarnings.push(addonSync.warning);
     }
     await scope.cartTemplates.update(tmpl.id, { lastSyncedAt: new Date() });
   }
@@ -1060,9 +1211,11 @@ export async function syncICartToStorefront(
     if (!syncMeta.ok && syncMeta.warning) warnings.push(syncMeta.warning);
   }
 
+  const warning = warnings[0] ?? addonWarnings[0];
   return {
-    ok: warnings.length === 0,
-    ...(warnings.length > 0 ? { warning: warnings[0] } : {}),
+    ok: !warning,
+    ...(warning ? { warning } : {}),
+    ...(warnings.length > 0 ? { discountWarning: warnings[0] } : {}),
     syncedDiscounts,
   };
 }
@@ -1098,6 +1251,8 @@ export async function ensureUnifiedDiscountSynced(
       thresholdValue: Math.max(0, Number(td.triggerMinCents || 0)),
       rewardType: td.rewardType,
       discountValue: Number(td.rewardValue || 0),
+      ...(td.giftProductId ? { giftProductId: td.giftProductId } : {}),
+      ...(td.giftVariantId ? { giftVariantId: td.giftVariantId } : {}),
     });
   }
 

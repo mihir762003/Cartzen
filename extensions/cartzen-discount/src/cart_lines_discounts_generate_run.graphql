@@ -6,6 +6,9 @@ query CartInput {
       attribute(key: "_icart_gift") {
         value
       }
+      addon: attribute(key: "_icart_addon") {
+        value
+      }
       cost {
         subtotalAmount {
           amount

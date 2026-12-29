@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
-import { formatMoneyCents, type CartUpsellProductSpec } from "../../modules/icart/shared";
+import { type CartUpsellProductSpec } from "../../modules/icart/shared";
+import { formatMoneyCents } from "../shared/money";
+import { useModalScrollLock } from "./EditorFields";
 
 export interface SelectedGiftValue {
   giftProductId: string | null;
@@ -42,6 +45,14 @@ function ImagePlaceholder({ size = 36 }: { size?: number }) {
   );
 }
 
+function isVariantSoldOut(variant: CartUpsellProductSpec["variants"][number]) {
+  return variant.availableForSale === false;
+}
+
+function isProductSoldOut(prod: CartUpsellProductSpec) {
+  return prod.variants.length > 0 && prod.variants.every((v) => isVariantSoldOut(v));
+}
+
 export function TierGiftPickerModal({
   products,
   currencyCode,
@@ -49,6 +60,7 @@ export function TierGiftPickerModal({
   onClose,
   onSave,
 }: TierGiftPickerModalProps) {
+  useModalScrollLock();
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<SelectedGiftValue>(initialSelection);
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
@@ -63,6 +75,21 @@ export function TierGiftPickerModal({
     );
   }, [products, search]);
 
+  const selectedIsSoldOut = useMemo(() => {
+    if (!draft.giftVariantId && !draft.giftProductId) return false;
+    const prod = products.find(
+      (p) =>
+        p.shopifyProductId === draft.giftProductId ||
+        p.variants.some((v) => v.id === draft.giftVariantId),
+    );
+    if (!prod) return false;
+    if (draft.giftVariantId) {
+      const variant = prod.variants.find((v) => v.id === draft.giftVariantId);
+      if (variant) return isVariantSoldOut(variant);
+    }
+    return isProductSoldOut(prod);
+  }, [draft.giftProductId, draft.giftVariantId, products]);
+
   const toggleExpanded = (productId: string) => {
     setCollapsedIds((prev) => ({ ...prev, [productId]: !prev[productId] }));
   };
@@ -72,6 +99,7 @@ export function TierGiftPickerModal({
     variantId: string,
     variantTitle: string | undefined,
     variantImageUrl: string | null | undefined,
+    soldOut = false,
   ) => {
     if (draft.giftVariantId === variantId) {
       setDraft({
@@ -82,6 +110,7 @@ export function TierGiftPickerModal({
       });
       return;
     }
+    if (soldOut) return;
     const cleanTitle =
       variantTitle && variantTitle !== "Default Title"
         ? `${prod.title} (${variantTitle})`
@@ -110,18 +139,25 @@ export function TierGiftPickerModal({
       return;
     }
 
+    if (isProductSoldOut(prod)) return;
+
     if (!hasVariants) {
-      selectVariant(prod, prod.shopifyProductId, undefined, prod.imageUrl);
+      selectVariant(prod, prod.shopifyProductId, undefined, prod.imageUrl, false);
       return;
     }
 
-    const firstAvail =
-      prod.variants.find((v) => v.availableForSale !== false) ?? prod.variants[0];
+    const firstAvail = prod.variants.find((v) => !isVariantSoldOut(v));
     if (!firstAvail) return;
-    selectVariant(prod, firstAvail.id, firstAvail.title, firstAvail.imageUrl);
+    selectVariant(
+      prod,
+      firstAvail.id,
+      firstAvail.title,
+      firstAvail.imageUrl,
+      false,
+    );
   };
 
-  return (
+  const modal = (
     <div
       className="icart-modal-backdrop"
       role="dialog"
@@ -192,9 +228,7 @@ export function TierGiftPickerModal({
               const variantCountLabel = `${Math.max(1, prod.variants.length)} ${
                 prod.variants.length === 1 ? "variant" : "variants"
               }`;
-              const allSoldOut =
-                prod.variants.length > 0 &&
-                prod.variants.every((v) => v.availableForSale === false);
+              const allSoldOut = isProductSoldOut(prod);
               const parentThumb = prod.imageUrl ?? prod.variants[0]?.imageUrl ?? null;
               const selectedChildCount = prod.variants.filter(
                 (v) => v.id === draft.giftVariantId,
@@ -280,7 +314,8 @@ export function TierGiftPickerModal({
                     <div className="icart-picker-variants">
                       {prod.variants.map((v) => {
                         const vSelected = draft.giftVariantId === v.id;
-                        const vDisabled = v.availableForSale === false && !vSelected;
+                        const vSoldOut = isVariantSoldOut(v);
+                        const vDisabled = vSoldOut && !vSelected;
                         const vThumb = v.imageUrl ?? prod.imageUrl ?? null;
                         return (
                           <label
@@ -296,7 +331,7 @@ export function TierGiftPickerModal({
                                 checked={vSelected}
                                 disabled={vDisabled}
                                 onChange={() =>
-                                  selectVariant(prod, v.id, v.title, v.imageUrl)
+                                  selectVariant(prod, v.id, v.title, v.imageUrl, vSoldOut)
                                 }
                               />
                               {vThumb ? (
@@ -331,7 +366,11 @@ export function TierGiftPickerModal({
 
         <div className="icart-picker-foot">
           <div className="icart-picker-selection">
-            {draft.giftTitle ? (
+            {selectedIsSoldOut ? (
+              <span className="icart-picker-soldout">
+                Selected gift is sold out — choose an in-stock item
+              </span>
+            ) : draft.giftTitle ? (
               <>
                 {draft.giftImageUrl ? (
                   <img
@@ -346,7 +385,7 @@ export function TierGiftPickerModal({
               </>
             ) : (
               <span className="icart-picker-foot-muted">
-                {filteredProducts.length} product{filteredProducts.length === 1 ? "" : "s"}
+                Sold out items cannot be chosen as free gifts
               </span>
             )}
           </div>
@@ -361,7 +400,10 @@ export function TierGiftPickerModal({
             <button
               type="button"
               className="icart-picker-btn-save"
-              onClick={() => onSave(draft)}
+              disabled={selectedIsSoldOut}
+              onClick={() => {
+                if (!selectedIsSoldOut) onSave(draft);
+              }}
             >
               Save
             </button>
@@ -370,4 +412,6 @@ export function TierGiftPickerModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }

@@ -1,34 +1,44 @@
-import { Link } from "react-router";
+import { useNavigate } from "react-router";
 
 interface ProFeatureGateProps {
   title: string;
   description: string;
   requiredPlan?: string;
+  onUpgrade?: () => void;
 }
 
 export function ProFeatureGate({
   title,
   description,
   requiredPlan = "Pro",
+  onUpgrade,
 }: ProFeatureGateProps) {
+  const navigate = useNavigate();
+
+  const handleUpgrade = () => {
+    if (onUpgrade) {
+      onUpgrade();
+      return;
+    }
+    navigate("/app/settings?section=plans");
+  };
+
   return (
-    <div className="upcart-pro-gate">
-      <div>
-        <span className="upcart-carts-pill upcart-carts-pill--active">
-          {requiredPlan.toUpperCase()} FEATURE
-        </span>
-      </div>
-      <h3 className="upcart-carts-section-title">{title}</h3>
-      <p className="upcart-admin-sub">{description}</p>
-      <div>
-        <Link
-          to="/app/settings"
-          className="upcart-carts-btn-primary"
-          style={{ textDecoration: "none" }}
-        >
-          Upgrade to {requiredPlan}
-        </Link>
-      </div>
-    </div>
+    <s-section accessibilityLabel={title}>
+      <s-box padding="base" background="subdued" borderRadius="base">
+        <s-stack gap="small">
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-badge tone="info">{requiredPlan} feature</s-badge>
+            <s-heading>{title}</s-heading>
+          </s-stack>
+          <s-text color="subdued">{description}</s-text>
+          <div>
+            <s-button type="button" onClick={handleUpgrade} variant="primary">
+              Upgrade to {requiredPlan}
+            </s-button>
+          </div>
+        </s-stack>
+      </s-box>
+    </s-section>
   );
 }

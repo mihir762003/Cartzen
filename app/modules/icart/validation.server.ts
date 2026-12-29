@@ -111,7 +111,10 @@ export function parseCartDesignInput(
       : "bottom-right";
   const iconStyleRaw = str(formData, "stickyCartIconStyle");
   const stickyCartIconStyle =
-    iconStyleRaw === "tote" || iconStyleRaw === "cart" ? iconStyleRaw : "bag";
+    iconStyleRaw === "tote" || iconStyleRaw === "cart" || iconStyleRaw === "custom"
+      ? iconStyleRaw
+      : "bag";
+  const stickyCartCustomIconUrl = str(formData, "stickyCartCustomIconUrl");
   const devRaw = str(formData, "stickyCartDevice");
   const stickyCartDevice =
     devRaw === "desktop" || devRaw === "mobile" ? devRaw : "all";
@@ -148,6 +151,7 @@ export function parseCartDesignInput(
       borderColor: colors.borderColor,
       stickyCartBgColor: colors.stickyCartBgColor,
       stickyCartIconStyle,
+      stickyCartCustomIconUrl,
       stickyCartIconColor: colors.stickyCartIconColor,
       stickyCartBadgeBgColor: colors.stickyCartBadgeBgColor,
       stickyCartBadgeTextColor: colors.stickyCartBadgeTextColor,
@@ -296,6 +300,9 @@ export function parseWidgetUpdateInput(
             showIcons: formData.has("showProgressIcons"),
             showEmojis: formData.has("showProgressEmojis"),
           } : {}),
+          ...(formData.has("progressIconSizePx") ? {
+            iconSizePx: Math.round(Math.min(56, Math.max(20, Number(str(formData, "progressIconSizePx")) || 34))),
+          } : {}),
           calculationMode:
             calcMode === "SUBTOTAL_BEFORE_DISCOUNT" || calcMode === "QUANTITY"
               ? calcMode
@@ -320,6 +327,25 @@ export function parseWidgetUpdateInput(
         : "bag";
     const ctaActionRaw = str(formData, "emptyCartCtaAction");
     const hasEmptyFields = formData.has("hasEmptyCartFields");
+    const hasEmptyProducts = formData.has("hasEmptyCartProducts");
+    let emptyCartProducts: CartUpsellProductSpec[] = [];
+    const rawEmptyProds = str(formData, "emptyCartProductsJson");
+    if (rawEmptyProds) {
+      try {
+        const parsed = z
+          .array(upsellProductSchema)
+          .safeParse(JSON.parse(rawEmptyProds));
+        if (!parsed.success) {
+          return {
+            ok: false,
+            errors: { widget: "Invalid empty cart products list." },
+          };
+        }
+        emptyCartProducts = parsed.data;
+      } catch {
+        return { ok: false, errors: { widget: "Invalid empty cart products JSON." } };
+      }
+    }
     return {
       ok: true,
       data: {
@@ -372,6 +398,16 @@ export function parseWidgetUpdateInput(
             : true,
           emptyPerksHeading:
             str(formData, "emptyPerksHeading") || "CART PERKS",
+          ...(hasEmptyProducts ? {
+            emptyCartProducts,
+            emptyCartProductsHeading:
+              str(formData, "emptyCartProductsHeading") || "You May Also Like",
+            emptyCartAutoplay: formData.get("emptyCartAutoplay") === "on",
+            emptyCartAutoplayIntervalSec: Math.max(
+              2,
+              Math.min(15, intOr(str(formData, "emptyCartAutoplayIntervalSec"), 3)),
+            ),
+          } : {}),
         },
       },
     };

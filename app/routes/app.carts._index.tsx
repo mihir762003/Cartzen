@@ -6,7 +6,6 @@ import type {
 } from "react-router";
 import {
   Form,
-  Link,
   redirect,
   useActionData,
   useLoaderData,
@@ -20,9 +19,9 @@ import { ThemeEmbedBanner } from "../components/icart/ThemeEmbedStatus";
 import {
   CART_MODE_LABELS,
   CART_STATUSES,
-  formatMoneyCents,
   parseCartDesign,
 } from "../modules/icart/shared";
+import { formatMoneyCents } from "../components/shared/money";
 import {
   deleteICartAutomaticDiscounts,
   setTemplatesStickyEnabled,
@@ -119,7 +118,6 @@ export default function CartTemplatesListPage() {
   const isBusy = navigation.state === "submitting";
   const [showCreate, setShowCreate] = useState(templates.length === 0);
   const [createStatus, setCreateStatus] = useState<string>("DRAFT");
-  const range = days === 7 ? "Last 7 days" : "Last 30 days";
 
   const liveCarts = templates.filter((t) => t.status === "ACTIVE");
   const draftCarts = templates.filter((t) => t.status !== "ACTIVE");
@@ -137,109 +135,75 @@ export default function CartTemplatesListPage() {
     setShowCreate(true);
   };
 
-  const renderStatusPill = (isLive: boolean) => (
-    <span className={`upcart-carts-pill ${isLive ? "upcart-carts-pill--active" : "upcart-carts-pill--draft"}`}>
-      <span className="upcart-carts-pill-dot" aria-hidden="true" />
-      {isLive ? "Active" : "Draft"}
-    </span>
-  );
-
-  const renderIconActions = (t: (typeof templates)[number]) => (
-    <div className="upcart-carts-action-icons">
-      <Link
-        to={`/app/carts/${t.id}`}
-        className="upcart-carts-icon-btn"
-        title="Edit cart"
-        aria-label={`Edit ${t.name}`}
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 20h9" />
-          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
-        </svg>
-      </Link>
+  const renderCartRowActions = (t: (typeof templates)[number], isLive: boolean) => (
+    <s-stack direction="inline" gap="small-200" alignItems="center">
+      <s-button href={`/app/carts/${t.id}`} variant="secondary">
+        Edit
+      </s-button>
       <Form method="post">
         <input type="hidden" name="intent" value="duplicate" />
         <input type="hidden" name="id" value={t.id} />
-        <button
-          type="submit"
-          className="upcart-carts-icon-btn"
-          disabled={isBusy}
-          title="Duplicate cart"
-          aria-label={`Duplicate ${t.name}`}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-          </svg>
-        </button>
+        <s-button type="submit" variant="tertiary" disabled={isBusy || undefined}>
+          Duplicate
+        </s-button>
       </Form>
-    </div>
-  );
-
-  const renderPrimaryActions = (t: (typeof templates)[number], isLive: boolean) => (
-    <div className="upcart-carts-action-buttons">
       {!isLive ? (
         <Form method="post">
           <input type="hidden" name="intent" value="delete" />
           <input type="hidden" name="id" value={t.id} />
-          <button
-            type="submit"
-            className="upcart-carts-btn-outline upcart-carts-btn-danger"
-            disabled={isBusy}
-          >
+          <s-button type="submit" tone="critical" variant="tertiary" disabled={isBusy || undefined}>
             Delete
-          </button>
+          </s-button>
         </Form>
       ) : null}
       <Form method="post">
         <input type="hidden" name="intent" value="toggle-status" />
         <input type="hidden" name="id" value={t.id} />
-        <button
+        <s-button
           type="submit"
-          className={isLive ? "upcart-carts-btn-outline" : "upcart-carts-btn-primary upcart-carts-btn-compact"}
-          disabled={isBusy}
+          variant={isLive ? "secondary" : "primary"}
+          disabled={isBusy || undefined}
         >
           {isLive ? "Deactivate" : "Activate"}
-        </button>
+        </s-button>
       </Form>
-    </div>
+    </s-stack>
   );
 
   const renderCartsSection = (list: typeof templates, isLive: boolean) => {
     if (list.length === 0) {
       return (
-        <div className="upcart-carts-empty-card">
-          <span className="upcart-carts-empty-text">
-            {isLive
-              ? "No live carts yet. Activate a draft configuration below or create a new cart to go live."
-              : "No draft carts yet."}
-          </span>
-          <button
-            type="button"
-            className="upcart-carts-btn-subtle"
-            onClick={() => openCreateForm(isLive ? "ACTIVE" : "DRAFT")}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            {isLive ? "New cart" : "New draft"}
-          </button>
-        </div>
+        <s-box background="subdued" borderRadius="base" padding="large">
+          <s-stack gap="small" alignItems="center">
+            <s-text color="subdued">
+              {isLive
+                ? "No live carts yet. Activate a draft configuration below or create a new cart to go live."
+                : "No draft carts yet."}
+            </s-text>
+            <s-button
+              variant="secondary"
+              icon="plus"
+              onClick={() => openCreateForm(isLive ? "ACTIVE" : "DRAFT")}
+            >
+              {isLive ? "New live cart" : "New draft"}
+            </s-button>
+          </s-stack>
+        </s-box>
       );
     }
 
     return (
       <>
-        <div className="upcart-carts-table-card">
-          <table className="upcart-carts-table">
+        <div className="cartzen-polaris-table-wrap cartzen-polaris-desktop-only">
+          <table className="cartzen-polaris-table">
             <thead>
               <tr>
                 <th>Cart name</th>
                 <th>Status</th>
-                <th className="upcart-carts-th-right">Impressions</th>
-                <th className="upcart-carts-th-right">Cart conversion rate (%)</th>
-                <th className="upcart-carts-th-right">Added revenue ({currencyCode})</th>
-                <th className="upcart-carts-th-right">Actions</th>
+                <th className="is-num">Impressions</th>
+                <th className="is-num">Conversion rate</th>
+                <th className="is-num">Revenue ({currencyCode})</th>
+                <th className="is-num">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -248,22 +212,25 @@ export default function CartTemplatesListPage() {
                 return (
                   <tr key={t.id}>
                     <td>
-                      <Link to={`/app/carts/${t.id}`} className="upcart-carts-row-title">
-                        {t.name}
-                      </Link>
-                      <div className="upcart-carts-row-sub">
-                        {CART_MODE_LABELS.SLIDE_DRAWER} ·{" "}
-                        {d.stickyCartEnabled ? "Floating Icon: On" : "Floating Icon: Off"}
-                      </div>
+                      <s-stack gap="small-100">
+                        <s-link href={`/app/carts/${t.id}`}>{t.name}</s-link>
+                        <s-text color="subdued">
+                          {CART_MODE_LABELS.SLIDE_DRAWER} ·{" "}
+                          {d.stickyCartEnabled ? "Floating Icon: On" : "Floating Icon: Off"}
+                        </s-text>
+                      </s-stack>
                     </td>
-                    <td>{renderStatusPill(isLive)}</td>
-                    <td className="upcart-carts-td-num">{isLive ? summary.cartOpens : "—"}</td>
-                    <td className="upcart-carts-td-num">{isLive ? cvr : "—"}</td>
-                    <td className="upcart-carts-td-num">{isLive ? formattedRevenue : "—"}</td>
                     <td>
-                      <div className="upcart-carts-row-actions">
-                        {renderIconActions(t)}
-                        {renderPrimaryActions(t, isLive)}
+                      <s-badge tone={isLive ? "success" : "neutral"}>
+                        {isLive ? "Published" : "Draft"}
+                      </s-badge>
+                    </td>
+                    <td className="is-num">{isLive ? summary.cartOpens.toLocaleString("en-US") : "—"}</td>
+                    <td className="is-num">{isLive ? cvr : "—"}</td>
+                    <td className="is-num">{isLive ? formattedRevenue : "—"}</td>
+                    <td className="is-num">
+                      <div style={{ display: "inline-flex", justifyContent: "flex-end" }}>
+                        {renderCartRowActions(t, isLive)}
                       </div>
                     </td>
                   </tr>
@@ -273,44 +240,30 @@ export default function CartTemplatesListPage() {
           </table>
         </div>
 
-        <div className="upcart-carts-mobile-list">
+        <div className="cartzen-polaris-mobile-only">
           {list.map((t) => {
             const d = parseCartDesign(t.designJson);
             return (
-              <div key={t.id} className="upcart-carts-mobile-card">
-                <div className="upcart-carts-mobile-card-head">
-                  <div className="upcart-carts-mobile-card-title-wrap">
-                    <Link to={`/app/carts/${t.id}`} className="upcart-carts-row-title">
-                      {t.name}
-                    </Link>
-                    <div className="upcart-carts-row-sub">
-                      {CART_MODE_LABELS.SLIDE_DRAWER} ·{" "}
-                      {d.stickyCartEnabled ? "Floating Icon: On" : "Floating Icon: Off"}
-                    </div>
-                  </div>
-                  {renderStatusPill(isLive)}
-                </div>
-
-                <div className="upcart-carts-mobile-metrics">
-                  <div>
-                    <div className="upcart-carts-metric-label">Impressions</div>
-                    <div className="upcart-carts-metric-value">{isLive ? summary.cartOpens : "—"}</div>
-                  </div>
-                  <div>
-                    <div className="upcart-carts-metric-label">Conv. rate</div>
-                    <div className="upcart-carts-metric-value">{isLive ? cvr : "—"}</div>
-                  </div>
-                  <div className="upcart-carts-metric-col-right">
-                    <div className="upcart-carts-metric-label">Revenue</div>
-                    <div className="upcart-carts-metric-value">{isLive ? formattedRevenue : "—"}</div>
-                  </div>
-                </div>
-
-                <div className="upcart-carts-mobile-card-foot">
-                  {renderIconActions(t)}
-                  {renderPrimaryActions(t, isLive)}
-                </div>
-              </div>
+              <s-box key={t.id} background="subdued" borderRadius="base" padding="base">
+                <s-stack gap="small">
+                  <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+                    <s-link href={`/app/carts/${t.id}`}>{t.name}</s-link>
+                    <s-badge tone={isLive ? "success" : "neutral"}>
+                      {isLive ? "Published" : "Draft"}
+                    </s-badge>
+                  </s-stack>
+                  <s-text color="subdued">
+                    {CART_MODE_LABELS.SLIDE_DRAWER} ·{" "}
+                    {d.stickyCartEnabled ? "Floating Icon: On" : "Floating Icon: Off"}
+                  </s-text>
+                  <s-stack direction="inline" gap="base">
+                    <s-text color="subdued">Impressions: {isLive ? summary.cartOpens.toLocaleString("en-US") : "—"}</s-text>
+                    <s-text color="subdued">CVR: {isLive ? cvr : "—"}</s-text>
+                    <s-text color="subdued">Revenue: {isLive ? formattedRevenue : "—"}</s-text>
+                  </s-stack>
+                  {renderCartRowActions(t, isLive)}
+                </s-stack>
+              </s-box>
             );
           })}
         </div>
@@ -319,138 +272,160 @@ export default function CartTemplatesListPage() {
   };
 
   return (
-    <div className="upcart-carts-shell">
-      <main className="upcart-carts-main">
-        {actionData && "message" in actionData && actionData.message ? (
-          <s-banner tone="success" heading={actionData.message} />
-        ) : null}
-        {actionData && "error" in actionData && actionData.error ? (
-          <s-banner tone="critical" heading={actionData.error} />
-        ) : null}
-        <ThemeEmbedBanner />
+    <s-page heading="Carts" inlineSize="large">
+      {actionData && "message" in actionData && actionData.message ? (
+        <s-banner tone="success" heading={actionData.message} />
+      ) : null}
+      {actionData && "error" in actionData && actionData.error ? (
+        <s-banner tone="critical" heading={actionData.error} />
+      ) : null}
+      <ThemeEmbedBanner />
 
-        <div className="upcart-carts-page-header">
-          <div className="upcart-carts-title-group">
-            <h1 className="upcart-carts-h1">All Carts</h1>
-          </div>
-
-            <div className="upcart-carts-range-wrap">
-              <span className="upcart-carts-range-label">Reporting window</span>
-              <div className="upcart-carts-select-wrap">
-                <select
-                  aria-label="Reporting window"
-                  className="upcart-carts-select"
-                  value={range}
-                  onChange={(e) => {
-                    setSearchParams({ days: e.target.value === "Last 7 days" ? "7" : "30" });
-                  }}
-                >
-                  <option value="Last 30 days">Last 30 days</option>
-                  <option value="Last 7 days">Last 7 days</option>
-                </select>
-                <svg className="upcart-carts-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
+      <s-section accessibilityLabel="Cart overview">
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
+            <s-stack gap="small-100">
+              <s-heading>All cart configurations</s-heading>
+              <s-text color="subdued">
+                Create, duplicate, and publish Slide Cart Drawers. Only one configuration is live at a time.
+              </s-text>
+            </s-stack>
+            <s-stack direction="inline" gap="small" alignItems="center">
+              <div role="group" aria-label="Reporting window">
+                <s-stack direction="inline" gap="small-200">
+                  {([7, 30] as const).map((windowDays) => (
+                    <s-button
+                      key={windowDays}
+                      variant={days === windowDays ? "secondary" : "tertiary"}
+                      onClick={() => setSearchParams({ days: String(windowDays) })}
+                    >
+                      {windowDays} days
+                    </s-button>
+                  ))}
+                </s-stack>
               </div>
-            </div>
+              <s-button
+                variant="primary"
+                icon={showCreate ? undefined : "plus"}
+                onClick={() => (showCreate ? setShowCreate(false) : openCreateForm("DRAFT"))}
+              >
+                {showCreate ? "Close form" : "Create cart"}
+              </s-button>
+            </s-stack>
+          </s-stack>
 
-            <button
-              type="button"
-              className="upcart-carts-btn-primary upcart-carts-header-cta"
-              onClick={() => (showCreate ? setShowCreate(false) : openCreateForm("DRAFT"))}
-            >
-              {showCreate ? (
-                "Close form"
-              ) : (
-                <>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                  Create cart
-                </>
-              )}
-            </button>
+          <div className="cartzen-dashboard-metrics">
+            <s-box padding="base" background="subdued" borderRadius="base">
+              <dl>
+                <dt><s-text color="subdued">Live / Total carts</s-text></dt>
+                <dd className="cartzen-dashboard-metric-value">
+                  {liveCarts.length} / {templates.length}
+                </dd>
+              </dl>
+            </s-box>
+            <s-box padding="base" background="subdued" borderRadius="base">
+              <dl>
+                <dt><s-text color="subdued">Impressions ({days}d)</s-text></dt>
+                <dd className="cartzen-dashboard-metric-value">
+                  {summary.cartOpens.toLocaleString("en-US")}
+                </dd>
+              </dl>
+            </s-box>
+            <s-box padding="base" background="subdued" borderRadius="base">
+              <dl>
+                <dt><s-text color="subdued">Cart conversion rate</s-text></dt>
+                <dd className="cartzen-dashboard-metric-value">{cvr}</dd>
+              </dl>
+            </s-box>
+            <s-box padding="base" background="subdued" borderRadius="base">
+              <dl>
+                <dt><s-text color="subdued">Added revenue ({currencyCode})</s-text></dt>
+                <dd className="cartzen-dashboard-metric-value">{formattedRevenue}</dd>
+              </dl>
+            </s-box>
           </div>
+        </s-stack>
+      </s-section>
 
-          {showCreate ? (
-            <section className="upcart-carts-create-card" aria-label="Create New Cart">
-              <div className="upcart-carts-create-head">
-                <h2 className="upcart-carts-section-title">Create New Cart</h2>
-                <button
-                  type="button"
-                  className="upcart-carts-btn-outline"
-                  onClick={() => setShowCreate(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-              <Form method="post" className="upcart-carts-create-form">
-                <input type="hidden" name="intent" value="create" />
-                <input type="hidden" name="cartMode" value="SLIDE_DRAWER" />
-                <label className="upcart-carts-field">
-                  <span>Cart Name</span>
-                  <input
-                    type="text"
-                    name="name"
-                    required
-                    placeholder="e.g. Main Slide Drawer"
-                    className="upcart-carts-input"
-                  />
-                </label>
-                <label className="upcart-carts-field">
-                  <span>Status</span>
-                  <select
-                    name="status"
-                    value={createStatus}
-                    onChange={(e) => setCreateStatus(e.target.value)}
-                    className="upcart-carts-select upcart-carts-select--full"
+      {showCreate ? (
+        <s-section accessibilityLabel="Create New Cart">
+          <s-stack gap="base">
+            <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+              <s-heading>Create new cart</s-heading>
+              <s-button variant="tertiary" onClick={() => setShowCreate(false)}>
+                Cancel
+              </s-button>
+            </s-stack>
+            <Form method="post">
+              <input type="hidden" name="intent" value="create" />
+              <input type="hidden" name="cartMode" value="SLIDE_DRAWER" />
+              <s-stack gap="base">
+                <div className="cartzen-polaris-grid-2">
+                  <label className="cartzen-polaris-field">
+                    <span>Cart name</span>
+                    <input
+                      type="text"
+                      name="name"
+                      required
+                      placeholder="e.g. Main Slide Drawer"
+                      className="cartzen-polaris-input"
+                    />
+                  </label>
+                  <label className="cartzen-polaris-field">
+                    <span>Status</span>
+                    <select
+                      name="status"
+                      value={createStatus}
+                      onChange={(e) => setCreateStatus(e.target.value)}
+                      className="cartzen-polaris-select"
+                    >
+                      {CART_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s === "ACTIVE" ? "Published (deactivates current active cart)" : "Draft"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div>
+                  <s-button
+                    type="submit"
+                    variant="primary"
+                    icon="plus"
+                    loading={isBusy || undefined}
+                    disabled={isBusy || undefined}
                   >
-                    {CART_STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s === "ACTIVE" ? "Active (deactivates current active cart)" : "Inactive (Draft)"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="submit"
-                  className="upcart-carts-btn-primary upcart-carts-create-submit"
-                  disabled={isBusy}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                  Create Cart
-                </button>
-              </Form>
-            </section>
-          ) : null}
+                    Create cart
+                  </s-button>
+                </div>
+              </s-stack>
+            </Form>
+          </s-stack>
+        </s-section>
+      ) : null}
 
-          <section className="upcart-carts-section">
-            <div className="upcart-carts-section-head">
-              <span className="upcart-carts-dot-active" aria-hidden="true" />
-              <h2 className="upcart-carts-section-title">Active configuration</h2>
-              <span className="upcart-carts-section-sub">
-                Only one cart configuration can be active at a time.
-              </span>
-            </div>
-            {renderCartsSection(liveCarts, true)}
-          </section>
+      <s-section accessibilityLabel="Active configuration">
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-heading>Active configuration</s-heading>
+            <s-badge tone="success">{liveCarts.length} live</s-badge>
+          </s-stack>
+          {renderCartsSection(liveCarts, true)}
+        </s-stack>
+      </s-section>
 
-          <section className="upcart-carts-section">
-            <div className="upcart-carts-section-head">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                <path d="M9 12h6" />
-                <path d="M9 16h4" />
-                <rect x="8" y="2" width="8" height="4" rx="1" />
-              </svg>
-              <h2 className="upcart-carts-section-title">Inactive configurations</h2>
-            </div>
-            {renderCartsSection(draftCarts, false)}
-          </section>
-      </main>
-    </div>
+      <s-section accessibilityLabel="Inactive configurations">
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-heading>Draft configurations</s-heading>
+            <s-badge tone="neutral">{draftCarts.length} drafts</s-badge>
+          </s-stack>
+          {renderCartsSection(draftCarts, false)}
+        </s-stack>
+      </s-section>
+
+      <div className="cartzen-polaris-spacer" aria-hidden="true" />
+    </s-page>
   );
 }
 

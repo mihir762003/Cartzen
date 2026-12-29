@@ -114,7 +114,8 @@
       btnBg: d.buttonBgColor || "#144227", btnTxt: d.buttonTextColor || "#ffffff", bdr: d.borderColor || "#e2e7e1",
       autoOpen: d.autoOpenOnAdd !== false, sticky: d.stickyCartEnabled !== false,
       pos: d.stickyCartPosition || "bottom-right", sBg: d.stickyCartBgColor || "#144227",
-      sIc: d.stickyCartIconStyle || "bag", sIcClr: d.stickyCartIconColor || "#ffffff",
+      sIc: d.stickyCartIconStyle || "bag", sIcUrl: d.stickyCartCustomIconUrl || "",
+      sIcClr: d.stickyCartIconColor || "#ffffff",
       sBdgBg: d.stickyCartBadgeBgColor || "#191c1b", sBdgTxt: d.stickyCartBadgeTextColor || "#ffffff",
       sDev: d.stickyCartDevice || "all",
     };
@@ -123,6 +124,11 @@
   const vars = (d) => {
     const f = d.font || `'${d.fontFam || "Poppins"}',-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif`;
     return `--icart-width:${d.w}px;--icart-bg:${d.bg};--icart-card:${d.card};--icart-text:${d.txt};--icart-heading:${d.hd};--icart-accent:${d.acc};--icart-sav:${d.sav};--icart-btn-bg:${d.btnBg};--icart-btn-text:${d.btnTxt};--icart-border:${d.bdr};--icart-font:${f};--icart-heading-font:${f}`;
+  };
+
+  const unlockedText = (pb, unlocked) => {
+    const title = unlocked[unlocked.length - 1]?.title;
+    return title && pb.unlockedMessage?.trim() ? pb.unlockedMessage.replace(/\{\{unlocked_promo_title\}\}/g, () => title) : "";
   };
 
   const evalProgress = (b, cart, pb) => {
@@ -193,9 +199,15 @@
       const rem = Math.max(1, threshOf(next) - (next.thresholdType === "QUANTITY" ? qty : sub));
       const amtOnly = next.thresholdType === "QUANTITY" ? `${rem} item${rem === 1 ? "" : "s"}` : moneyFmt(b, rem, cart);
       const remStr = next.thresholdType === "QUANTITY" ? `${rem} more item${rem === 1 ? "" : "s"}` : `${amtOnly} more`;
-      const tmplMsg = next.titleBeforeAchieving ? next.titleBeforeAchieving.replace(/\{AMOUNT\}/gi, amtOnly) : "";
-      msg = tmplMsg || (unlocked.length ? `Unlocked ${unlocked[unlocked.length - 1].title}. Add ${remStr} for ${next.title}.` : `Add ${remStr} to unlock ${next.title}`);
-    } else msg = pb.completionText || `${unlocked.map((t) => t.title).join(" & ")} Unlocked`;
+      const custom = next.titleBeforeAchieving?.trim() || pb.defaultMessage?.trim();
+      const got = unlockedText(pb, unlocked);
+      if (custom || got) {
+        const nextMsg = custom
+          ? custom.replace(/\{AMOUNT\}|\{\{progress_needed\}\}/gi, () => amtOnly).replace(/\{\{next_promo_title\}\}/g, () => next.title)
+          : `Add ${remStr} to unlock ${next.title}`;
+        msg = [got, nextMsg].filter(Boolean).join(" ");
+      } else msg = unlocked.length ? `Unlocked ${unlocked[unlocked.length - 1].title}. Add ${remStr} for ${next.title}.` : `Add ${remStr} to unlock ${next.title}`;
+    } else msg = pb.completionText?.trim() || unlockedText(pb, unlocked) || `${unlocked.map((t) => t.title).join(" & ")} Unlocked`;
     return { tiers, unlocked, pct, msg, disc, discItems, addG, remG, fx, paidSub };
   };
 
@@ -254,7 +266,8 @@
   const renderBubble = (ov, cart, isOpen) => {
     const bubble = document.getElementById("icart-sticky-bubble");
     if (!bubble || !ov) return;
-    const d = designOf(ov), hide = !d.sticky || isOpen;
+    // On a page that already shows the full cart, the floating button only covers it.
+    const d = designOf(ov), hide = !d.sticky || isOpen || Boolean(document.querySelector?.('[data-icart-full-cart="true"]'));
     bubble.hidden = hide;
     bubble.style.display = hide ? "none" : "";
     bubble.style.background = d.sBg;
@@ -262,8 +275,21 @@
     const pCls = d.pos === "bottom-left" ? " is-bottom-left" : d.pos === "top-right" ? " is-top-right" : d.pos === "top-left" ? " is-top-left" : d.pos === "middle-right" ? " is-middle-right" : "";
     const dCls = d.sDev === "desktop" ? " is-d-desktop" : d.sDev === "mobile" ? " is-d-mobile" : "";
     bubble.className = `icart-sticky-bubble${pCls}${dCls}`;
-    const bIcon = bubble.querySelector("svg");
-    if (bIcon) bIcon.innerHTML = d.sIc === "cart" ? '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>' : d.sIc === "tote" ? '<path d="M5 7h14l-1 14H6L5 7Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>' : '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>';
+    const customUrl = String(d.sIcUrl || "").trim();
+    const customOk = d.sIc === "custom" && customUrl && /^(https?:\/\/|\/)/i.test(customUrl);
+    const svgInner = d.sIc === "cart" ? '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>' : d.sIc === "tote" ? '<path d="M5 7h14l-1 14H6L5 7Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>' : '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>';
+    const bSvg = bubble.querySelector("svg"), bImg = bubble.querySelector("img");
+    if (customOk) {
+      const imgMarkup = `<img src="${esc(customUrl)}" alt="" style="width:24px;height:24px;object-fit:contain;display:block;pointer-events:none" />`;
+      if (bImg) bImg.src = customUrl;
+      else if (typeof bubble.insertAdjacentHTML === "function") { bSvg?.remove?.(); bubble.insertAdjacentHTML("afterbegin", imgMarkup); }
+      else bubble.innerHTML = `${imgMarkup}<span id="icart-sticky-count" class="icart-sticky-count">${String(cart?.item_count || 0)}</span>`;
+    } else if (bSvg) {
+      bSvg.innerHTML = svgInner;
+    } else if (bImg && typeof bubble.insertAdjacentHTML === "function") {
+      bImg.remove?.();
+      bubble.insertAdjacentHTML("afterbegin", `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgInner}</svg>`);
+    }
     const cnt = document.getElementById("icart-sticky-count");
     if (cnt) { cnt.textContent = String(cart?.item_count || 0); cnt.style.background = d.sBdgBg; cnt.style.color = d.sBdgTxt; }
   };
@@ -329,10 +355,18 @@
   };
   const rTrust = (c) => {
     if (c.showTrustBar === false) return "";
-    if (c.badgeImageUrl) return `<div class="ic-tb-card"><div class="ic-tr"><img class="ic-tb-img" src="${esc(c.badgeImageUrl)}" alt="Trust badges" /></div></div>`;
-    if (c.presetStyle === "payment_pills") return `<div class="ic-tb-card"><div class="ic-tr"><div class="ic-trl">${ICO.shOk}<span>${esc(c.badgesText || "30-Day Returns Guarantee")}</span></div></div></div>`;
+    const hex = (v) => (/^#[0-9a-f]{3,8}$/i.test(v || "") ? v : "");
+    const px = (v) => (Number(v) > 0 ? Math.min(48, Number(v)) : 0);
+    const rules = [hex(c.badgeBackgroundColor) && `background:${c.badgeBackgroundColor}`, hex(c.badgeTextColor) && `--ic-badge-text:${c.badgeTextColor}`, px(c.badgeTextSizePx) && `--ic-badge-text-size:${px(c.badgeTextSizePx)}px`, px(c.badgeIconSizePx) && `--ic-badge-icon-size:${px(c.badgeIconSizePx)}px`].filter(Boolean).join(";");
+    const sty = rules ? ` style="${rules}"` : "";
+    if (c.badgeImageUrl) return `<div class="ic-tb-card"${sty}><div class="ic-tr"><img class="ic-tb-img" src="${esc(c.badgeImageUrl)}" alt="Trust badges" /></div></div>`;
+    if (c.presetStyle === "payment_pills") return `<div class="ic-tb-card"${sty}><div class="ic-tr"><div class="ic-trl">${ICO.shOk}<span>${esc(c.badgesText || "30-Day Returns Guarantee")}</span></div></div></div>`;
     const cell = (ic, ttl, sub) => `<div class="ic-tb-cell"><span class="ic-tb-ic">${ic}</span><span class="ic-tb-t">${ttl}</span><span class="ic-tb-s">${sub}</span></div>`;
-    return `<div class="ic-tb-card"><div class="ic-tb-grid">${cell(ICO.truck15, "Free Shipping", "Orders $50+")}${cell(ICO.ret2, "Easy Returns", "30-day window")}${cell(ICO.shOk, "Best Price", "Guaranteed")}</div></div>`;
+    const list = Array.isArray(c.badges) ? c.badges : [{ icon: "truck", title: "Free Shipping", subtitle: "Orders $50+" }, { icon: "returns", title: "Easy Returns", subtitle: "30-day window" }, { icon: "shield", title: "Best Price", subtitle: "Guaranteed" }];
+    if (!list.length) return "";
+    const icons = { truck: ICO.truck15, returns: ICO.ret2, shield: ICO.shOk, payment: ICO.lk };
+    const cells = list.map((b) => cell(icons[b?.icon] || ICO.shOk, esc(b?.title || ""), esc(b?.subtitle || ""))).join("");
+    return `<div class="ic-tb-card"${sty}><div class="ic-tb-grid" style="grid-template-columns:repeat(${Math.min(3, list.length)},minmax(0,1fr))">${cells}</div></div>`;
   };
 
   const rPay2 = (k) => {
@@ -598,7 +632,7 @@
     const dawnIcons = new Set([...queryDeep(document, "#cart-icon-bubble,.header__icon--cart"), ...(dawnById ? [dawnById] : [])]);
     for (const dawnIcon of dawnIcons) {
       if (isOwn(dawnIcon) || inThemeDrawer(dawnIcon)) continue;
-      if (dawnIcon.id === "cart-icon-bubble" && !dawnIcon.querySelector(".cart-count-bubble") && n > 0) {
+      if (dawnIcon.id === "cart-icon-bubble" && !dawnIcon.querySelector(`.cart-count-bubble,${COUNT_Q}`) && n > 0) {
         const dawnBub = document.createElement("div");
         dawnBub.className = "cart-count-bubble";
         const vis = document.createElement("span");

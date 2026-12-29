@@ -116,6 +116,8 @@ interface GraphqlProductNode {
   title: string;
   handle: string;
   status: string;
+  tracksInventory?: boolean;
+  totalInventory?: number | null;
   featuredMedia?: { preview?: { image?: { url?: string } } } | null;
   variants?: {
     nodes?: Array<{
@@ -125,6 +127,8 @@ interface GraphqlProductNode {
       compareAtPrice?: string | null;
       availableForSale: boolean;
       inventoryQuantity?: number | null;
+      inventoryPolicy?: string | null;
+      inventoryItem?: { tracked?: boolean } | null;
       image?: { url?: string } | null;
       selectedOptions?: Array<{ name: string; value: string }>;
     }>;
@@ -133,20 +137,39 @@ interface GraphqlProductNode {
 
 function mapDetailedProductNode(node: GraphqlProductNode): ShopifyDetailedProduct {
   const featuredUrl = node.featuredMedia?.preview?.image?.url ?? null;
+  const productActive = !node.status || node.status.toUpperCase() === "ACTIVE";
   const variants: ShopifyCartVariant[] = (node.variants?.nodes ?? []).map(
-    (v) => ({
-      id: v.id,
-      title: v.title,
-      priceCents: moneyStrToCents(v.price),
-      compareAtPriceCents: v.compareAtPrice
-        ? moneyStrToCents(v.compareAtPrice)
-        : null,
-      availableForSale: Boolean(v.availableForSale),
-      inventoryQuantity:
-        typeof v.inventoryQuantity === "number" ? v.inventoryQuantity : null,
-      imageUrl: v.image?.url ?? featuredUrl,
-      selectedOptions: v.selectedOptions ?? [],
-    }),
+    (v) => {
+      const allowOversell =
+        String(v.inventoryPolicy ?? "").toUpperCase() === "CONTINUE";
+      const isTracked =
+        v.inventoryItem?.tracked === true ||
+        (v.inventoryItem?.tracked === undefined && node.tracksInventory === true);
+      const hasZeroOrNegStock =
+        typeof v.inventoryQuantity === "number" && v.inventoryQuantity <= 0;
+      const productZeroTotal =
+        node.tracksInventory === true &&
+        typeof node.totalInventory === "number" &&
+        node.totalInventory <= 0;
+      const isSoldOut =
+        !productActive ||
+        v.availableForSale === false ||
+        (!allowOversell && isTracked && (hasZeroOrNegStock || productZeroTotal));
+
+      return {
+        id: v.id,
+        title: v.title,
+        priceCents: moneyStrToCents(v.price),
+        compareAtPriceCents: v.compareAtPrice
+          ? moneyStrToCents(v.compareAtPrice)
+          : null,
+        availableForSale: !isSoldOut,
+        inventoryQuantity:
+          typeof v.inventoryQuantity === "number" ? v.inventoryQuantity : null,
+        imageUrl: v.image?.url ?? featuredUrl,
+        selectedOptions: v.selectedOptions ?? [],
+      };
+    },
   );
 
   return {
@@ -176,6 +199,8 @@ export async function fetchStoreProductsDetailed(
             title
             handle
             status
+            tracksInventory
+            totalInventory
             featuredMedia {
               preview {
                 image {
@@ -191,6 +216,10 @@ export async function fetchStoreProductsDetailed(
                 compareAtPrice
                 availableForSale
                 inventoryQuantity
+                inventoryPolicy
+                inventoryItem {
+                  tracked
+                }
                 image {
                   url
                 }
@@ -254,6 +283,8 @@ export async function fetchShopifyProductsByIds(
             title
             handle
             status
+            tracksInventory
+            totalInventory
             featuredMedia {
               preview {
                 image {
@@ -269,6 +300,10 @@ export async function fetchShopifyProductsByIds(
                 compareAtPrice
                 availableForSale
                 inventoryQuantity
+                inventoryPolicy
+                inventoryItem {
+                  tracked
+                }
                 image {
                   url
                 }

@@ -148,6 +148,8 @@ export interface ProgressBarWidgetConfig {
   appearance?: "classic" | "bubbles" | "journey";
   showIcons?: boolean;
   showEmojis?: boolean;
+  /** Diameter of the tier icon markers. */
+  iconSizePx?: number;
   calculationMode?: "CART_TOTAL" | "SUBTOTAL_BEFORE_DISCOUNT" | "QUANTITY";
 }
 
@@ -191,6 +193,10 @@ export interface CartItemsWidgetConfig {
   emptyCartBannerText?: string;
   showEmptyPerks?: boolean;
   emptyPerksHeading?: string;
+  emptyCartProducts?: CartUpsellProductSpec[];
+  emptyCartProductsHeading?: string;
+  emptyCartAutoplay?: boolean;
+  emptyCartAutoplayIntervalSec?: number;
 }
 
 export const UPSELL_STYLE_COLORS = [
@@ -229,6 +235,9 @@ export interface ProductUpsellWidgetConfig {
   recsMaxItems?: number;
   defaultOpen?: boolean;
 }
+
+/** No selling plan is applied yet, so the Subscribe & Save toggle stays hidden. */
+export const SUBSCRIPTIONS_AVAILABLE = false;
 
 export interface CheckoutAddonsWidgetConfig {
   enableShippingProtection: boolean;
@@ -315,7 +324,7 @@ export interface CheckoutButtonWidgetConfig {
   showEstimatedSavings: boolean;
 }
 
-export type StickyIconStyle = "bag" | "tote" | "cart";
+export type StickyIconStyle = "bag" | "tote" | "cart" | "custom";
 export type StickyPosition =
   | "bottom-right"
   | "bottom-left"
@@ -392,6 +401,7 @@ export interface CartDesignConfig {
   stickyCartPosition: StickyPosition;
   stickyCartBgColor: string;
   stickyCartIconStyle?: StickyIconStyle;
+  stickyCartCustomIconUrl?: string;
   stickyCartIconColor?: string;
   stickyCartBadgeBgColor?: string;
   stickyCartBadgeTextColor?: string;
@@ -421,6 +431,7 @@ export const DEFAULT_CART_DESIGN: CartDesignConfig = {
   stickyCartPosition: "bottom-right",
   stickyCartBgColor: "#144227",
   stickyCartIconStyle: "bag",
+  stickyCartCustomIconUrl: "",
   stickyCartIconColor: "#ffffff",
   stickyCartBadgeBgColor: "#191c1b",
   stickyCartBadgeTextColor: "#ffffff",
@@ -437,6 +448,7 @@ export interface StoreTriggeredDiscount {
   rewardType: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_GIFT" | "FREE_SHIPPING";
   rewardValue: number;
   giftProductId?: string | null;
+  giftVariantId?: string | null;
   giftTitle?: string | null;
   shopifyDiscountId?: string | null;
   syncVersion?: number;
@@ -556,7 +568,9 @@ export function parseCartDesign(raw: unknown): CartDesignConfig {
         : DEFAULT_CART_DESIGN.stickyCartEnabled,
     stickyCartPosition: validPos,
     stickyCartBgColor: str("stickyCartBgColor", DEFAULT_CART_DESIGN.stickyCartBgColor),
-    stickyCartIconStyle: iconStyle === "tote" || iconStyle === "cart" ? iconStyle : "bag",
+    stickyCartIconStyle:
+      iconStyle === "tote" || iconStyle === "cart" || iconStyle === "custom" ? iconStyle : "bag",
+    stickyCartCustomIconUrl: str("stickyCartCustomIconUrl", ""),
     stickyCartIconColor: str("stickyCartIconColor", "#ffffff"),
     stickyCartBadgeBgColor: str("stickyCartBadgeBgColor", "#111827"),
     stickyCartBadgeTextColor: str("stickyCartBadgeTextColor", "#ffffff"),
@@ -579,6 +593,7 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
         completeIconColor: "#144227",
         incompleteIconColor: "#6b7280",
         autoAddFreeGift: true,
+        iconSizePx: 34,
         tiers: [
           {
             id: "tier-shipping",
@@ -608,6 +623,10 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
         emptyCartBannerText: "FREE SHIPPING & GIFTS UNLOCK AS YOU SHOP!",
         showEmptyPerks: true,
         emptyPerksHeading: "CART PERKS",
+        emptyCartProducts: [],
+        emptyCartProductsHeading: "You May Also Like",
+        emptyCartAutoplay: true,
+        emptyCartAutoplayIntervalSec: 3,
       } satisfies CartItemsWidgetConfig;
     case "PRODUCT_UPSELL":
       return {

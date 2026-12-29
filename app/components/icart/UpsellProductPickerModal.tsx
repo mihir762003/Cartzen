@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
-import { formatMoneyCents, type CartUpsellProductSpec } from "../../modules/icart/shared";
+import { type CartUpsellProductSpec } from "../../modules/icart/shared";
+import { formatMoneyCents } from "../shared/money";
+import { useModalScrollLock } from "./EditorFields";
 
 interface UpsellProductPickerModalProps {
   products: CartUpsellProductSpec[];
@@ -42,6 +45,7 @@ export function UpsellProductPickerModal({
   onClose,
   onSave,
 }: UpsellProductPickerModalProps) {
+  useModalScrollLock();
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     initialSelection.map((p) => p.shopifyProductId),
@@ -75,7 +79,7 @@ export function UpsellProductPickerModal({
     onSave(ordered);
   };
 
-  return (
+  const modal = (
     <div
       className="icart-modal-backdrop"
       role="dialog"
@@ -233,4 +237,6 @@ export function UpsellProductPickerModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }

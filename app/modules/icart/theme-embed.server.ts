@@ -103,7 +103,7 @@ export function parseThemeEmbedFromSettingsJson(rawContent: string | null | unde
     return { enabled: false, blockFound: false, disabledFlag: null };
   }
 
-  const embedBlockPattern = /^shopify:\/\/apps\/[^/]+\/blocks\/icart-embed\//i;
+  const embedBlockPattern = /^shopify:\/\/apps\/[^/]+\/blocks\/icart-embed(?:\/|$)/i;
   let blockFound = false;
   let disabledFlag: boolean | null = null;
 

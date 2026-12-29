@@ -19,7 +19,7 @@ import {
 
 /**
  * Generates product discounts for unlocked `_icart_gift` lines (100% off qty 1)
- * and order discounts excluding all gift lines so free gifts stay truly zero-priced.
+ * and order discounts excluding all gift and add-on lines, matching the cart's totals.
  *
  * @param {RunInput} input
  * @returns {CartLinesDiscountsGenerateRunResult}
@@ -84,7 +84,9 @@ export function cartLinesDiscountsGenerateRun(input) {
   if (hasOrderClass && config.orderDiscounts.length > 0) {
     const stackedOrder = buildStackedOrderDiscount(config.orderDiscounts, metrics, fxRate);
     if (stackedOrder) {
-      const excludedCartLineIds = metrics.giftLines.map((line) => line.id);
+      const excludedCartLineIds = [...metrics.giftLines, ...metrics.addonLines].map(
+        (line) => line.id,
+      );
       const value =
         stackedOrder.valueType === 'PERCENTAGE'
           ? { percentage: { value: Math.min(95, Math.max(0, Number(stackedOrder.value))) } }
