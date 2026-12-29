@@ -7,9 +7,9 @@ import { BADGE_ICONS } from "./TrustBadgeEditor";
 import { PaymentIconBadge } from "./PaymentIconBadge";
 import {
   cartFontStack,
-  DEFAULT_TRUST_BADGES,
   evaluateTriggeredDiscounts,
   parseCartDesign,
+  resolveTrustBadgesWithProgress,
   type CartDesignConfig,
   type CartItemsWidgetConfig,
   type CartModeValue,
@@ -45,6 +45,7 @@ interface CartLivePreviewProps {
   widgets: PreviewWidget[];
   storeProducts?: CartUpsellProductSpec[];
   currencyCode?: string;
+  acceptedPayments?: string[];
   triggeredDiscounts?: StoreTriggeredDiscount[];
   selectedWidgetId?: string | null;
   isEditingEmptyCart?: boolean;
@@ -201,6 +202,7 @@ export function CartLivePreview({
   widgets,
   storeProducts = [],
   currencyCode,
+  acceptedPayments = [],
   triggeredDiscounts = [],
   selectedWidgetId,
   isEditingEmptyCart = false,
@@ -631,12 +633,20 @@ export function CartLivePreview({
 
   const renderTrustBlock = (w: PreviewWidget, part?: "badges" | "payments") => {
     const cfg = w.configJson as unknown as TrustBadgesWidgetConfig;
-    const gws = cfg.paymentGateways?.length ? cfg.paymentGateways : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"];
+    const rawGws = cfg.paymentGateways?.length ? cfg.paymentGateways : acceptedPayments;
+    const gws =
+      cfg.onlyAcceptedPayments !== false && acceptedPayments.length > 0
+        ? rawGws.filter((g) => acceptedPayments.includes(g))
+        : rawGws;
     const showBar = part !== "payments" && cfg.showTrustBar !== false;
-    const showPay = part !== "badges" && cfg.showPaymentIcons !== false;
+    const showPay = part !== "badges" && cfg.showPaymentIcons !== false && gws.length > 0;
     if (!showBar && !showPay) return null;
 
-    const trustCells = cfg.badges ?? DEFAULT_TRUST_BADGES;
+    const trustCells = resolveTrustBadgesWithProgress(
+      cfg.badges,
+      progressEval?.tiers,
+      currencyCode,
+    );
 
     return (
       <div key={w.id} role="presentation" onClick={() => onSelectWidget?.(w.id)} style={{ cursor: "pointer", display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -652,7 +662,7 @@ export function CartLivePreview({
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                   <path d="m9 12 2 2 4-4" />
                 </svg>
-                <span>{cfg.badgesText || "30-Day Money Back Guarantee"}</span>
+                <span>{cfg.badgesText || "Verified & Secure Checkout"}</span>
               </div>
             ) : (
               <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(1, Math.min(3, trustCells.length))}, minmax(0, 1fr))` }}>
@@ -688,7 +698,7 @@ export function CartLivePreview({
           return (
             <div style={{ background: design.cardColor || "#ffffff", borderRadius: "16px", border: `1px solid ${design.borderColor}`, padding: "12px", display: "flex", flexDirection: "column", gap: "10px", overflow: "hidden" }}>
               <div style={{ textAlign: "center", fontSize: "10.5px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: design.textColor, lineHeight: "14px" }}>
-                EXPRESS CHECKOUT
+                {cfg.expressCheckoutHeading || "EXPRESS CHECKOUT"}
               </div>
               {useMarquee ? (
                 <div className="icart-pay-marquee" style={{ "--icart-mq-dur": `${mqDur}s` } as React.CSSProperties}>
@@ -1091,7 +1101,7 @@ export function CartLivePreview({
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: `${cfg.itemSpacingPx ?? 8}px`, padding: "6px 4px 0" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "0 4px", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.6px", textTransform: "uppercase", color: design.textColor }}>
-                      <span>IN YOUR CART</span>
+                      <span>{cfg.itemsHeadingText || "IN YOUR CART"}</span>
                       <span style={{ fontSize: "12px", fontWeight: 500, lineHeight: "16px", letterSpacing: 0, textTransform: "none", color: design.textColor }}>
                         {displayItemCount} {displayItemCount === 1 ? "item" : "items"}
                       </span>
@@ -1138,14 +1148,14 @@ export function CartLivePreview({
                                   </select>
                                 ) : line.variantTitle || isGift ? (
                                   <span style={{ display: "inline-flex", alignItems: "center", marginTop: "4px", padding: "4px 8px", borderRadius: "9999px", background: "#f2f4f2", fontSize: "12px", fontWeight: 500, lineHeight: "14px", letterSpacing: "0.3px", color: cfg.itemSecondaryColor || design.textColor }}>
-                                    {line.variantTitle || "Complimentary gift"}
+                                    {line.variantTitle || cfg.complimentaryLabel || "Complimentary"}
                                   </span>
                                 ) : null}
                               </div>
                               <div style={{ textAlign: "right", flexShrink: 0 }}>
                                 {isGift ? (
                                   <>
-                                    <div style={{ fontSize: "12px", fontWeight: 600, color: design.savingsTextColor ?? "#144227" }}>Free</div>
+                                    <div style={{ fontSize: "12px", fontWeight: 600, color: design.savingsTextColor ?? "#144227" }}>{cfg.freeLabel || "Free"}</div>
                                     {lineOrig > 0 ? (
                                       <div style={{ fontSize: "12px", textDecoration: "line-through", color: cfg.itemSecondaryColor || design.textColor }}>
                                         {formatMoneyCents(lineOrig, currencyCode)}
@@ -1436,7 +1446,7 @@ export function CartLivePreview({
                             +{formatMoneyCents(cfg.productAddonPriceCents ?? 499, currencyCode)}
                           </span>
                         </span>
-                        <span style={{ fontSize: "11.5px", lineHeight: "15px", color: design.textColor }}>Expedited dispatch &amp; insured care</span>
+                        <span style={{ fontSize: "11.5px", lineHeight: "15px", color: design.textColor }}>{cfg.productAddonSubtitle || "Expedited dispatch & insured care"}</span>
                       </span>
                       {renderSwitch(addonOn, false, setAddonOn)}
                     </label>
@@ -1474,7 +1484,7 @@ export function CartLivePreview({
                         <path d="M13.5693 9.18004L9.18004 13.5693C9.01803 13.7296 8.83577 13.8499 8.63326 13.93C8.43074 14.0102 8.22487 14.0503 8.01562 14.0503C7.80638 14.0503 7.60051 14.0102 7.39799 13.93C7.19548 13.8499 7.01322 13.7296 6.85121 13.5693L1.43274 8.15083C1.28282 8.00092 1.16484 7.82578 1.07879 7.62541C0.992739 7.42504 0.949713 7.2143 0.949713 6.99321V2.59715C0.949713 2.14411 1.11102 1.75627 1.43365 1.43365C1.75627 1.11102 2.14411 0.949713 2.59715 0.949713H6.99321C7.21107 0.949713 7.42213 0.992399 7.62638 1.07777C7.83063 1.16314 8.00771 1.28373 8.15762 1.43953L13.5693 6.84917C13.7355 7.01539 13.8576 7.20017 13.9355 7.40352C14.0134 7.60688 14.0523 7.81288 14.0523 8.02152C14.0523 8.23016 14.0134 8.43533 13.9355 8.63702C13.8576 8.83871 13.7355 9.01971 13.5693 9.18004ZM8.01562 12.394L12.3872 8.02242L6.96875 2.60598H2.60598V6.97758L8.01562 12.394ZM4.14978 5.07066C4.405 5.07066 4.62229 4.98133 4.80163 4.80267C4.98098 4.62402 5.07066 4.40708 5.07066 4.15186C5.07066 3.89664 4.98133 3.67935 4.80267 3.50001C4.62402 3.32066 4.40708 3.23098 4.15186 3.23098C3.89664 3.23098 3.67935 3.32031 3.50001 3.49897C3.32066 3.67762 3.23098 3.89456 3.23098 4.14978C3.23098 4.405 3.32031 4.62229 3.49897 4.80163C3.67762 4.98098 3.89456 5.07066 4.14978 5.07066Z" fill="currentColor" />
                       </svg>
                     </span>
-                    <span>Add a discount code</span>
+                    <span>{cfg.headingText || "Add a discount code"}</span>
                   </span>
                   <svg
                     width="15"
@@ -1617,8 +1627,8 @@ export function CartLivePreview({
                       ) : null)}
                       {hasFreeShipping ? (
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", lineHeight: "18px", color: design.footerTextColor ?? design.textColor }}>
-                          <span>Shipping</span>
-                          <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 600, letterSpacing: "0.2px" }}>Free</span>
+                          <span>{cfg.shippingLabel || "Shipping"}</span>
+                          <span style={{ color: design.savingsTextColor ?? "#144227", fontWeight: 600, letterSpacing: "0.2px" }}>{cfg.freeLabel || "Free"}</span>
                         </div>
                       ) : null}
                       {productAddonCents > 0 ? (
@@ -1632,7 +1642,7 @@ export function CartLivePreview({
                   {design.enableSubtotalLine !== false ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: "4px", borderTop: hasSummaryRows ? `1px solid ${design.borderColor}` : "none", paddingTop: hasSummaryRows ? "9px" : 0 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "12px" }}>
-                        <strong style={{ fontFamily: headingFont, fontSize: "16px", fontWeight: 600, color: design.footerTextColor ?? design.headingColor, lineHeight: "22px" }}>Subtotal</strong>
+                        <strong style={{ fontFamily: headingFont, fontSize: "16px", fontWeight: 600, color: design.footerTextColor ?? design.headingColor, lineHeight: "22px" }}>{cfg.subtotalLabel || "Subtotal"}</strong>
                         <div style={{ display: "flex", alignItems: "baseline", gap: "8px", flexShrink: 0 }}>
                           {totalSavingsCents > 0 && design.showStrikethroughPrices !== false ? (
                             <span style={{ fontSize: "12px", fontWeight: 500, textDecoration: "line-through", color: design.footerTextColor ?? design.textColor, lineHeight: "16px" }}>
@@ -1645,7 +1655,7 @@ export function CartLivePreview({
                         </div>
                       </div>
                       <div style={{ fontSize: "12px", color: design.footerTextColor ?? design.textColor, lineHeight: "18px" }}>
-                        Shipping and taxes calculated at checkout.
+                        {cfg.shippingTaxesNote || "Shipping and taxes calculated at checkout."}
                       </div>
                     </div>
                   ) : null}

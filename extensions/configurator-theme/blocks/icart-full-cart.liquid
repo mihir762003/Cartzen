@@ -17,6 +17,31 @@
         "cartAddUrl": {{ routes.cart_add_url | json }},
         "cartChangeUrl": {{ routes.cart_change_url | json }},
         "cartUpdateUrl": {{ routes.cart_update_url | json }},
+        "acceptedPayments": {{ shop.enabled_payment_types | json }},
+        "strings": {
+          "inYourCart": {{ 'icart_drawer.in_your_cart' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "itemSingular": {{ 'icart_drawer.item_singular' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "itemPlural": {{ 'icart_drawer.item_plural' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "subtotal": {{ 'icart_drawer.subtotal' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "free": {{ 'icart_drawer.free' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "complimentary": {{ 'icart_drawer.complimentary' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "addonSubtitle": {{ 'icart_drawer.addon_subtitle' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "shippingTaxesNote": {{ 'icart_drawer.shipping_taxes_note' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "addDiscountCode": {{ 'icart_drawer.add_discount_code' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "termsHint": {{ 'icart_drawer.terms_hint' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "expressCheckout": {{ 'icart_drawer.express_checkout' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "freeShipping": {{ 'icart_drawer.free_shipping' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "shippingLabel": {{ 'icart_drawer.shipping_label' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "discountsLabel": {{ 'icart_drawer.discounts_label' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "soldOut": {{ 'icart_drawer.sold_out' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeUnlockedFreeShipping": {{ 'icart_drawer.code_unlocked_free_shipping' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeAppliedAmount": {{ 'icart_drawer.code_applied_amount' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeApplied": {{ 'icart_drawer.code_applied' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeAppliesAtCheckout": {{ 'icart_drawer.code_applies_at_checkout' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeShortfall": {{ 'icart_drawer.code_shortfall' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeInvalid": {{ 'icart_drawer.code_invalid' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }},
+          "codeReady": {{ 'icart_drawer.code_ready' | t | replace: '&amp;', '&' | replace: '&#39;', "'" | replace: '&#x27;', "'" | replace: '&quot;', '"' | replace: '&lt;', '<' | replace: '&gt;', '>' | json }}
+        },
         "config": {{ icart_config | json }}
       }
     </script>

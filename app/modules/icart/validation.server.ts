@@ -355,6 +355,9 @@ export function parseWidgetUpdateInput(
           showCompareAtPrice: formData.get("showCompareAtPrice") === "on",
           allowVariantChange: formData.get("allowVariantChange") === "on",
           showSubtotalSavings: formData.get("showSubtotalSavings") === "on",
+          ...(formData.has("itemsHeadingText") ? { itemsHeadingText: str(formData, "itemsHeadingText") } : {}),
+          ...(formData.has("freeLabel") ? { freeLabel: str(formData, "freeLabel") } : {}),
+          ...(formData.has("complimentaryLabel") ? { complimentaryLabel: str(formData, "complimentaryLabel") } : {}),
           ...(formData.has("hasItemAppearance") ? {
             showQuantitySelector: formData.has("showQuantitySelector"),
             showUnitPrice: formData.has("showUnitPrice"),
@@ -506,6 +509,7 @@ export function parseWidgetUpdateInput(
           protectionVariantId: str(formData, "protectionVariantId") || null,
           enableProductAddon: formData.get("enableProductAddon") === "on",
           productAddonTitle: str(formData, "productAddonTitle") || "Priority Handling",
+          ...(formData.has("productAddonSubtitle") ? { productAddonSubtitle: str(formData, "productAddonSubtitle") } : {}),
           productAddonPriceCents: moneyToCents(
             str(formData, "productAddonPriceDollars") || "4.99",
           ),
@@ -546,6 +550,7 @@ export function parseWidgetUpdateInput(
         title,
         enabled,
         configJson: {
+          ...(formData.has("headingText") ? { headingText: str(formData, "headingText") } : {}),
           placeholder:
             str(formData, "placeholder") || "Enter promo / discount code",
           applyButtonText: str(formData, "applyButtonText") || "Apply",
@@ -627,14 +632,14 @@ export function parseWidgetUpdateInput(
           ...badgeSettings,
           badgesText:
             str(formData, "badgesText") ||
-            "30-Day Money Back Guarantee · SSL Encrypted Checkout",
+            "Verified & Secure Checkout",
           showTrustBar: hasTrustBar ? formData.get("showTrustBar") === "on" : true,
           showPaymentIcons: formData.get("showPaymentIcons") === "on",
-          paymentGateways: formData.has("hasPaymentGatewaysField")
-            ? gatewaysRaw
-            : gatewaysRaw.length > 0
-              ? gatewaysRaw
-              : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"],
+          paymentGateways: gatewaysRaw,
+          onlyAcceptedPayments: formData.has("hasOnlyAcceptedPaymentsField")
+            ? formData.get("onlyAcceptedPayments") === "on"
+            : true,
+          ...(formData.has("expressCheckoutHeading") ? { expressCheckoutHeading: str(formData, "expressCheckoutHeading") } : {}),
           autoplayPaymentSlider: hasMqField
             ? formData.get("autoplayPaymentSlider") === "on"
             : true,
@@ -670,6 +675,10 @@ export function parseWidgetUpdateInput(
           : true,
         showViewCartLink: formData.get("showViewCartLink") === "on",
         showEstimatedSavings: formData.get("showEstimatedSavings") === "on",
+        subtotalLabel: str(formData, "subtotalLabel") || undefined,
+        shippingTaxesNote: str(formData, "shippingTaxesNote") || undefined,
+        shippingLabel: str(formData, "shippingLabel") || undefined,
+        freeLabel: str(formData, "freeLabel") || undefined,
       },
     },
   };

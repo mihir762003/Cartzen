@@ -32,6 +32,7 @@ export interface StorefrontCartPayload {
   fullCart: CompiledCartTemplate | null;
   customCss: string;
   triggeredDiscounts?: StoreTriggeredDiscount[];
+  rewardsFunctionActive?: boolean;
 }
 
 export interface CompiledCartTemplate {
@@ -946,6 +947,7 @@ export async function syncICartToStorefront(
 
   const primaryTemplate = orderedActive[0] ?? null;
   let shouldCleanupStale = discountClasses.length === 0 || !primaryTemplate;
+  let syncedAppDiscountId: string | null = null;
 
   if (primaryTemplate && discountClasses.length > 0) {
     try {
@@ -1080,6 +1082,7 @@ export async function syncICartToStorefront(
       }
 
       if (activeDiscountId) {
+        syncedAppDiscountId = activeDiscountId;
         shouldCleanupStale = true;
         const metaErr = await setFunctionConfigMetafield(
           admin,
@@ -1199,6 +1202,8 @@ export async function syncICartToStorefront(
     triggeredDiscounts: codeSync.updatedDiscounts.filter(
       (d) => d.status === "ACTIVE",
     ),
+    rewardsFunctionActive:
+      fnConfig.gifts.length === 0 || Boolean(syncedAppDiscountId),
   };
 
   if (shopShopifyGid) {

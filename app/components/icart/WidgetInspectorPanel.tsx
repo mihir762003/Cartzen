@@ -56,18 +56,22 @@ interface WidgetInspectorPanelProps {
   title: string;
   storeProducts: CartUpsellProductSpec[];
   currencyCode?: string;
+  acceptedPayments?: string[];
   useDrawerOrder: boolean;
   design: CartDesignConfig;
   onLiveConfigChange?: (widgetId: string, configJson: Record<string, unknown>) => void;
 }
 
 const EXPRESS_GATEWAYS = [
-  "Meta Pay",
-  "Amazon Pay",
-  "Apple Pay",
-  "PayPal",
   "Shop Pay",
+  "Apple Pay",
   "Google Pay",
+  "PayPal",
+  "Amazon Pay",
+  "Meta Pay",
+  "Visa",
+  "Mastercard",
+  "Amex",
 ] as const;
 
 export function WidgetInspectorPanel({
@@ -76,6 +80,7 @@ export function WidgetInspectorPanel({
   title,
   storeProducts,
   currencyCode,
+  acceptedPayments = [],
   useDrawerOrder,
   design,
   onLiveConfigChange,
@@ -130,7 +135,7 @@ export function WidgetInspectorPanel({
 
   const tbCfg = cfg as unknown as TrustBadgesWidgetConfig;
   const [gateways, setGateways] = useState<string[]>(
-    Array.isArray(tbCfg.paymentGateways) ? tbCfg.paymentGateways : ["Apple Pay", "PayPal", "Shop Pay", "Google Pay"],
+    Array.isArray(tbCfg.paymentGateways) ? tbCfg.paymentGateways : acceptedPayments,
   );
 
   const emitLive = (patch: Record<string, unknown>) => {
@@ -692,11 +697,25 @@ export function WidgetInspectorPanel({
                               <div role="alert" style={{ fontSize: "11px", color: "#b91c1c" }}>
                                 Sold out: customers will not receive this gift. Change the product.
                               </div>
-                            ) : activeTier.giftVariantId ? (
-                              <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                                Complimentary reward item
-                              </div>
-                            ) : null}
+                            ) : activeTier.giftVariantId ? (() => {
+                              const giftVariant = storeProducts
+                                .flatMap((p) => p.variants)
+                                .find((v) => v.id === activeTier.giftVariantId);
+                              const giftTooExpensive =
+                                activeTier.thresholdType !== "QUANTITY" &&
+                                activeTier.thresholdValue > 0 &&
+                                giftVariant &&
+                                giftVariant.priceCents > activeTier.thresholdValue;
+                              return giftTooExpensive ? (
+                                <div role="alert" style={{ fontSize: "11px", color: "#b45309", fontWeight: 500 }}>
+                                  Warning: Gift price ({formatMoneyCents(giftVariant.priceCents, currencyCode)}) exceeds the unlock threshold ({formatMoneyCents(activeTier.thresholdValue, currencyCode)}). Confirm margin and active discount rule before publishing.
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: "11px", color: "#6b7280" }}>
+                                  Complimentary reward item
+                                </div>
+                              );
+                            })() : null}
                           </div>
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
@@ -952,8 +971,8 @@ export function WidgetInspectorPanel({
                 </button>
               </div>
               {upsellProducts.length === 0 ? (
-                <p className="cfg-card-desc" style={{ margin: 0 }}>
-                  No products selected yet. Choose products from your store to display in this section.
+                <p role="alert" className="cfg-card-desc" style={{ margin: 0, color: "#b45309", fontWeight: 500 }}>
+                  Warning: &quot;Select Product List&quot; is active with 0 products selected. Select at least one product or switch to &quot;Related Products&quot; before publishing.
                 </p>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -1137,6 +1156,10 @@ export function WidgetInspectorPanel({
             </label>
           </div>
           <label className="icart-field">
+            Product Add-on Subtitle
+            <input type="text" name="productAddonSubtitle" defaultValue={ca.productAddonSubtitle ?? "Expedited dispatch & insured care"} className="icart-input" onChange={(e) => emitLive({ productAddonSubtitle: e.target.value })} />
+          </label>
+          <label className="icart-field">
             Checkout Add-on Product Variant
             <select
               name="productAddonVariantId"
@@ -1191,6 +1214,10 @@ export function WidgetInspectorPanel({
       return (
         <>
           <label className="icart-field">
+            Discount section heading
+            <input type="text" name="headingText" defaultValue={dbx.headingText ?? "Add a discount code"} className="icart-input" onChange={(e) => emitLive({ headingText: e.target.value })} />
+          </label>
+          <label className="icart-field">
             Discount input placeholder
             <input type="text" name="placeholder" defaultValue={dbx.placeholder ?? "Discount code"} className="icart-input" onChange={(e) => emitLive({ placeholder: e.target.value })} />
           </label>
@@ -1222,13 +1249,27 @@ export function WidgetInspectorPanel({
             <input type="hidden" name="hasTrustBarField" value="1" />
             <input type="hidden" name="hasPaymentGatewaysField" value="1" />
             <input type="hidden" name="hasPaymentMarqueeField" value="1" />
+            <input type="hidden" name="hasOnlyAcceptedPaymentsField" value="1" />
             {widget.enabled && tb.showTrustBar !== false ? <input type="hidden" name="showTrustBar" value="on" /> : null}
-            <input type="hidden" name="badgesText" value={tb.badgesText ?? "30-Day Money Back Guarantee"} />
+            <input type="hidden" name="badgesText" value={tb.badgesText ?? "Verified & Secure Checkout"} />
             <input type="hidden" name="presetStyle" value={tb.presetStyle ?? "benefits_bar"} />
             <input type="hidden" name="badgeImageUrl" value={tb.badgeImageUrl ?? ""} />
             <input type="hidden" name="position" value={tb.position ?? "top"} />
             <input type="hidden" name="customHtml" value={tb.customHtml ?? ""} />
 
+            <label className="icart-field">
+              Section heading
+              <input type="text" name="expressCheckoutHeading" defaultValue={tb.expressCheckoutHeading ?? "EXPRESS CHECKOUT"} className="icart-input" onChange={(e) => emitLive({ expressCheckoutHeading: e.target.value })} />
+            </label>
+            <label className="icart-check">
+              <input type="checkbox" name="onlyAcceptedPayments" defaultChecked={tb.onlyAcceptedPayments !== false} onChange={(e) => emitLive({ onlyAcceptedPayments: e.target.checked })} />
+              <span>Only show payment methods accepted by Shopify</span>
+            </label>
+            {acceptedPayments.length > 0 ? (
+              <p className="upcart-helper-text" style={{ margin: 0 }}>
+                Store accepted methods: {acceptedPayments.join(", ")}
+              </p>
+            ) : null}
             <label className="icart-check">
               <input type="checkbox" name="autoplayPaymentSlider" defaultChecked={tb.autoplayPaymentSlider !== false} onChange={(e) => emitLive({ autoplayPaymentSlider: e.target.checked })} />
               <span>Autoplay marquee slider when many icons</span>
@@ -1282,6 +1323,9 @@ export function WidgetInspectorPanel({
           <input type="hidden" name="hasTrustBarField" value="1" />
           <input type="hidden" name="hasPaymentGatewaysField" value="1" />
           <input type="hidden" name="hasPaymentMarqueeField" value="1" />
+          <input type="hidden" name="hasOnlyAcceptedPaymentsField" value="1" />
+          {tb.onlyAcceptedPayments !== false ? <input type="hidden" name="onlyAcceptedPayments" value="on" /> : null}
+          <input type="hidden" name="expressCheckoutHeading" value={tb.expressCheckoutHeading ?? "EXPRESS CHECKOUT"} />
           {tb.autoplayPaymentSlider !== false ? <input type="hidden" name="autoplayPaymentSlider" value="on" /> : null}
           <input type="hidden" name="paymentMarqueeMode" value={tb.paymentMarqueeMode ?? "auto"} />
           <input type="hidden" name="paymentMarqueeSpeedSec" value={String(tb.paymentMarqueeSpeedSec ?? 14)} />
@@ -1306,7 +1350,7 @@ export function WidgetInspectorPanel({
                   </select>
                 </label>
                 <label className="icart-field">Guarantee copy
-                  <input type="text" name="badgesText" defaultValue={tb.badgesText ?? "30-Day Money Back Guarantee"} className="icart-input" onChange={(e) => emitLive({ badgesText: e.target.value })} />
+                  <input type="text" name="badgesText" defaultValue={tb.badgesText ?? "Verified & Secure Checkout"} className="icart-input" onChange={(e) => emitLive({ badgesText: e.target.value })} />
                 </label>
               </div>
             </details>
@@ -1690,6 +1734,22 @@ export function WidgetInspectorPanel({
               <input type="checkbox" name="showCompareAtPrice" defaultChecked={ci.showCompareAtPrice !== false} onChange={(e) => emitLive({ showCompareAtPrice: e.target.checked })} />
               <span>Show compare-at prices</span>
             </label>
+            <details className="cartzen-editor-subsection">
+              <summary>Labels &amp; translations</summary>
+              <div className="cartzen-editor-fields">
+                <label className="icart-field">Section heading
+                  <input type="text" name="itemsHeadingText" defaultValue={ci.itemsHeadingText ?? "IN YOUR CART"} className="icart-input" onChange={(e) => emitLive({ itemsHeadingText: e.target.value })} />
+                </label>
+                <div className="icart-grid-2">
+                  <label className="icart-field">Free label
+                    <input type="text" name="freeLabel" defaultValue={ci.freeLabel ?? "Free"} className="icart-input" onChange={(e) => emitLive({ freeLabel: e.target.value })} />
+                  </label>
+                  <label className="icart-field">Gift label
+                    <input type="text" name="complimentaryLabel" defaultValue={ci.complimentaryLabel ?? "Complimentary"} className="icart-input" onChange={(e) => emitLive({ complimentaryLabel: e.target.value })} />
+                  </label>
+                </div>
+              </div>
+            </details>
           </div>
           <div className="cartzen-editor-fields" hidden={panelTab !== "style"} onInvalid={() => setPanelTab("style")}>
             <div className="icart-grid-2">
@@ -1724,6 +1784,25 @@ export function WidgetInspectorPanel({
           Text
           <input type="text" name="checkoutText" defaultValue={cb.checkoutText ?? "Checkout"} className="icart-input" onChange={(e) => emitLive({ checkoutText: e.target.value })} />
         </label>
+        <details className="cartzen-editor-subsection">
+          <summary>Footer labels</summary>
+          <div className="cartzen-editor-fields">
+            <div className="icart-grid-2">
+              <label className="icart-field">Subtotal label
+                <input type="text" name="subtotalLabel" defaultValue={cb.subtotalLabel ?? "Subtotal"} className="icart-input" onChange={(e) => emitLive({ subtotalLabel: e.target.value })} />
+              </label>
+              <label className="icart-field">Shipping label
+                <input type="text" name="shippingLabel" defaultValue={cb.shippingLabel ?? "Shipping"} className="icart-input" onChange={(e) => emitLive({ shippingLabel: e.target.value })} />
+              </label>
+            </div>
+            <label className="icart-field">Free shipping label
+              <input type="text" name="freeLabel" defaultValue={cb.freeLabel ?? "Free"} className="icart-input" onChange={(e) => emitLive({ freeLabel: e.target.value })} />
+            </label>
+            <label className="icart-field">Shipping &amp; tax note
+              <input type="text" name="shippingTaxesNote" defaultValue={cb.shippingTaxesNote ?? "Shipping and taxes calculated at checkout."} className="icart-input" onChange={(e) => emitLive({ shippingTaxesNote: e.target.value })} />
+            </label>
+          </div>
+        </details>
       </>
     );
   };

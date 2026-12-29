@@ -61,11 +61,44 @@
     }
   };
 
+  const inspectUpdateBody = (body) => {
+    if (!body) return true;
+    if (typeof body === "string") {
+      const trimmed = body.trim();
+      if (trimmed.startsWith("{")) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed && typeof parsed === "object") return "updates" in parsed;
+        } catch {
+          return true;
+        }
+      }
+      return /(?:^|&)updates(?:\[|%5B|=)/i.test(trimmed);
+    }
+    if (typeof FormData !== "undefined" && body instanceof FormData) {
+      for (const k of body.keys()) {
+        if (String(k).startsWith("updates")) return true;
+      }
+      return false;
+    }
+    if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
+      for (const k of body.keys()) {
+        if (String(k).startsWith("updates")) return true;
+      }
+      return false;
+    }
+    return true;
+  };
+
   const earlyNet = (window.__icartEarlyNet = window.__icartEarlyNet || []);
-  const emitNet = (url) => {
+  const emitNet = (url, meta) => {
     if (!/\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(url)) return;
-    if (typeof window.__icartOnNet === "function") window.__icartOnNet(url);
-    else earlyNet.push(url);
+    if (typeof window.__icartOnNet === "function") window.__icartOnNet(url, meta);
+    else earlyNet.push({ url, meta });
+  };
+  const emitFail = (url) => {
+    window.__icartLastFailedAt = Date.now();
+    window.__icartOnNetFail?.(url);
   };
 
   const patch = () => {
@@ -73,13 +106,17 @@
       window.__icartFetchHooked = true;
       const baseFetch = window.fetch;
       window.__icartOrigFetch = baseFetch;
-      window.fetch = function (input) {
+      window.fetch = function (input, init) {
         const url = typeof input === "string" ? input : input?.url || String(input || "");
         const isCartApi = /\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(url);
+        const hasQtyUpdate = isCartApi && url.includes("/cart/update") ? inspectUpdateBody(init?.body) : true;
         if (isCartApi) window.__icartOnNetStart?.(url);
         const p = baseFetch.apply(this, arguments);
         if (isCartApi) {
-          p.then((res) => { if (res?.ok) emitNet(url); }).catch(() => 0).finally(() => window.__icartOnNetEnd?.(url));
+          p.then((res) => {
+            if (res?.ok) emitNet(url, { hasQtyUpdate });
+            else emitFail(url);
+          }).catch(() => emitFail(url)).finally(() => window.__icartOnNetEnd?.(url));
         }
         return p;
       };
@@ -93,13 +130,15 @@
         this.__icartUrl = typeof url === "string" ? url : String(url || "");
         return origOpen.apply(this, arguments);
       };
-      XHR.send = function () {
+      XHR.send = function (body) {
         const url = this.__icartUrl || "";
         const isCartApi = /\/cart\/(add|change|update|clear)(?:\.js|\b|\?|$)/.test(url);
         if (isCartApi) {
+          const hasQtyUpdate = url.includes("/cart/update") ? inspectUpdateBody(body) : true;
           window.__icartOnNetStart?.(url);
           this.addEventListener("loadend", () => {
-            if (this.status >= 200 && this.status < 300) emitNet(url);
+            if (this.status >= 200 && this.status < 300) emitNet(url, { hasQtyUpdate });
+            else emitFail(url);
             window.__icartOnNetEnd?.(url);
           }, { once: true });
         }

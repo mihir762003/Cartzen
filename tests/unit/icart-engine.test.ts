@@ -1984,9 +1984,9 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(html).toContain("Free Shipping");
     expect(html).toContain("Orders $50+");
     expect(html).toContain("Easy Returns");
-    expect(html).toContain("30-day window");
-    expect(html).toContain("Best Price");
-    expect(html).toContain("Guaranteed");
+    expect(html).toContain("Hassle-free support");
+    expect(html).toContain("Secure Checkout");
+    expect(html).toContain("Protected checkout");
     expect(html).toContain("EXPRESS CHECKOUT");
     expect(html).toContain('aria-label="Apple Pay"');
     expect(html).toContain('aria-label="Google Pay"');
@@ -2004,6 +2004,7 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
       ],
     }, false, {
       cart, cartLoading: false, pbEv, code: "", terms: false, sel: {}, cmp: {},
+      acceptedPayments: ["shopify_pay", "visa"],
       money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [],
     });
     const blocks = ["ic-tb-card", "Reordered timer", "Black Leather Bag", "EXPRESS CHECKOUT"];

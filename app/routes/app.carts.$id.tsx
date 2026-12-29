@@ -67,6 +67,7 @@ import {
 } from "../modules/icart/validation.server";
 import {
   fetchShopCurrency,
+  fetchShopPaymentMethods,
   fetchShopifyProductsByIds,
   fetchStoreProductsDetailed,
 } from "../modules/products/shopify-products.server";
@@ -104,11 +105,12 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     throw new Response("Cart template not found.", { status: 404 });
   }
 
-  const [productsResult, entitlements, shopCurr, icartMeta] = await Promise.all([
+  const [productsResult, entitlements, shopCurr, icartMeta, acceptedPayments] = await Promise.all([
     fetchStoreProductsDetailed(admin, undefined, 40),
     getShopEntitlements(scope),
     fetchShopCurrency(admin),
     scope.icartMeta.get(),
+    fetchShopPaymentMethods(admin),
   ]);
 
   const storeProducts: CartUpsellProductSpec[] = productsResult.products.map((p) => ({
@@ -126,6 +128,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     allTemplates: allTemplates.map((t) => ({ id: t.id, name: t.name, status: t.status })),
     storeProducts,
     currencyCode: shopCurr.currencyCode,
+    acceptedPayments,
     productsError: productsResult.error,
     syncWarning,
     canCustomCss: entitlements.can("feature.custom_css"),
@@ -161,6 +164,9 @@ const SHARED_WIDGET_FIELDS: Partial<Record<EditorModuleKey, string[]>> = {
     "itemSpacingPx",
     "itemTextColor",
     "itemSecondaryColor",
+    "itemsHeadingText",
+    "freeLabel",
+    "complimentaryLabel",
   ],
   empty_cart: [
     "emptyCartText",
@@ -189,12 +195,12 @@ const SHARED_WIDGET_FIELDS: Partial<Record<EditorModuleKey, string[]>> = {
     "emptyCartAutoplayIntervalSec",
   ],
   trust_badges: ["badgesText", "presetStyle", "badgeImageUrl", "position", "badges", "belowCheckout", "badgeBackgroundColor", "badgeTextColor", "badgeIconSizePx", "badgeTextSizePx"],
-  express_payments: ["paymentGateways", "autoplayPaymentSlider", "paymentMarqueeMode", "paymentMarqueeSpeedSec"],
+  express_payments: ["paymentGateways", "onlyAcceptedPayments", "expressCheckoutHeading", "autoplayPaymentSlider", "paymentMarqueeMode", "paymentMarqueeSpeedSec"],
   notes: ["enableOrderNote", "noteTitle", "orderNotePlaceholder", "notePlacement"],
-  checkout: ["checkoutText"],
+  checkout: ["checkoutText", "subtotalLabel", "shippingTaxesNote", "shippingLabel", "freeLabel"],
   secondary: ["showContinueShopping", "continueShoppingText"],
   subscriptions: ["subscriptionDiscountPct", "subscriptionLabel", "overridePlanOptionsText", "preventDowngrades"],
-  addons: ["enableProductAddon", "productAddonTitle", "productAddonPriceCents", "productAddonVariantId",
+  addons: ["enableProductAddon", "productAddonTitle", "productAddonSubtitle", "productAddonPriceCents", "productAddonVariantId",
     "includeAddonsInCount", "includeAddonTracking", "enableTermsCheckbox", "termsLabel"],
 };
 
@@ -370,6 +376,25 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
         enabled: widget.enabled,
         configJson: widget.configJson,
       });
+    }
+
+    const effectiveStatus = updates.status ?? existing.status;
+    if (effectiveStatus === "ACTIVE") {
+      const upsellWidget = widgets.get("PRODUCT_UPSELL");
+      const upCfg = (upsellWidget?.configJson ?? {}) as {
+        sourceMode?: string;
+        products?: unknown[];
+      };
+      if (
+        upsellWidget?.enabled &&
+        upCfg.sourceMode === "manual" &&
+        (!Array.isArray(upCfg.products) || upCfg.products.length === 0)
+      ) {
+        return {
+          error:
+            "Product upsell targets a manual product list but has no selected products. Select at least one product or switch to 'Related Products' before publishing.",
+        };
+      }
     }
 
     const saved = await scope.cartTemplates.saveEditor(templateId, existing.updatedAt, updates, widgetUpdates);
@@ -666,7 +691,7 @@ function EditorModuleSwitch({
 }
 
 export default function VisualCartEditorPage() {
-  const { template, allTemplates, storeProducts, currencyCode, productsError, syncWarning, canCustomCss, triggeredDiscounts } =
+  const { template, allTemplates, storeProducts, currencyCode, acceptedPayments, productsError, syncWarning, canCustomCss, triggeredDiscounts } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -1120,6 +1145,7 @@ export default function VisualCartEditorPage() {
         title={activeItem.label}
         storeProducts={storeProducts}
         currencyCode={currencyCode}
+        acceptedPayments={acceptedPayments}
         useDrawerOrder={Boolean(bodyOrder)}
         design={design}
         onLiveConfigChange={(wid, cfgJson) => {
@@ -1427,6 +1453,7 @@ export default function VisualCartEditorPage() {
           widgets={previewWidgets}
           storeProducts={storeProducts}
           currencyCode={currencyCode}
+          acceptedPayments={acceptedPayments}
           triggeredDiscounts={triggeredDiscounts}
           selectedWidgetId={activeWidget?.id ?? null}
           isEditingEmptyCart={activeModule === "empty_cart"}

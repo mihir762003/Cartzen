@@ -1,1 +1,26 @@
-{}
+{
+  "icart_drawer": {
+    "in_your_cart": "IN YOUR CART",
+    "item_singular": "item",
+    "item_plural": "items",
+    "subtotal": "Subtotal",
+    "free": "Free",
+    "complimentary": "Complimentary",
+    "addon_subtitle": "Expedited dispatch & insured care",
+    "shipping_taxes_note": "Shipping and taxes calculated at checkout.",
+    "add_discount_code": "Add a discount code",
+    "terms_hint": "Accept the terms to continue to checkout.",
+    "express_checkout": "EXPRESS CHECKOUT",
+    "free_shipping": "Free shipping",
+    "shipping_label": "Shipping",
+    "discounts_label": "Discounts",
+    "sold_out": "Sold out",
+    "code_unlocked_free_shipping": "Code {{code}} unlocked Free Shipping",
+    "code_applied_amount": "Code {{code}} applied (-{{amount}})",
+    "code_applied": "Code {{code}} applied",
+    "code_applies_at_checkout": "Code {{code}} applies at checkout",
+    "code_shortfall": "Add {{amount}} more to unlock {{code}}",
+    "code_invalid": "Code {{code}} is not valid for this cart",
+    "code_ready": "Code ready"
+  }
+}

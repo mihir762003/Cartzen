@@ -517,6 +517,70 @@ export async function fetchShopCurrency(admin: AdminGraphqlClient): Promise<{
   }
 }
 
+const DIGITAL_WALLET_MAP: Record<string, string> = {
+  APPLE_PAY: "Apple Pay",
+  GOOGLE_PAY: "Google Pay",
+  SHOPIFY_PAY: "Shop Pay",
+  SHOP_PAY: "Shop Pay",
+  PAYPAL: "PayPal",
+  PAYPAL_EXPRESS_CHECKOUT: "PayPal",
+  AMAZON_PAY: "Amazon Pay",
+  META_PAY: "Meta Pay",
+  FACEBOOK_PAY: "Meta Pay",
+};
+
+const CARD_BRAND_MAP: Record<string, string> = {
+  VISA: "Visa",
+  MASTERCARD: "Mastercard",
+  AMERICAN_EXPRESS: "Amex",
+};
+
+/**
+ * Fetches the store's genuinely accepted payment methods from Shopify Admin GraphQL
+ * so Cartzen never advertises unsupported wallets or cards by default.
+ */
+export async function fetchShopPaymentMethods(
+  admin: AdminGraphqlClient,
+): Promise<string[]> {
+  try {
+    const response = await admin.graphql(
+      `#graphql
+      query ICartShopPaymentSettings {
+        shop {
+          paymentSettings {
+            supportedDigitalWallets
+            acceptedCardBrands
+          }
+        }
+      }`,
+    );
+    const body = (await response.json()) as {
+      data?: {
+        shop?: {
+          paymentSettings?: {
+            supportedDigitalWallets?: string[];
+            acceptedCardBrands?: string[];
+          };
+        };
+      };
+    };
+    const settings = body.data?.shop?.paymentSettings;
+    if (!settings) return [];
+    const seen = new Set<string>();
+    for (const wallet of settings.supportedDigitalWallets ?? []) {
+      const mapped = DIGITAL_WALLET_MAP[String(wallet).toUpperCase()];
+      if (mapped) seen.add(mapped);
+    }
+    for (const brand of settings.acceptedCardBrands ?? []) {
+      const mapped = CARD_BRAND_MAP[String(brand).toUpperCase()];
+      if (mapped) seen.add(mapped);
+    }
+    return Array.from(seen);
+  } catch {
+    return [];
+  }
+}
+
 export async function ensureAddonProductVariant(
   admin: AdminGraphqlClient,
   input: {

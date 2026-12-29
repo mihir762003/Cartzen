@@ -169,6 +169,9 @@ export interface CartItemsWidgetConfig {
   showSubtotalSavings: boolean;
   showQuantitySelector?: boolean;
   showUnitPrice?: boolean;
+  itemsHeadingText?: string;
+  freeLabel?: string;
+  complimentaryLabel?: string;
   imageSizePx?: number;
   itemSpacingPx?: number;
   itemTextColor?: string;
@@ -246,6 +249,7 @@ export interface CheckoutAddonsWidgetConfig {
   protectionVariantId: string | null;
   enableProductAddon?: boolean;
   productAddonTitle?: string;
+  productAddonSubtitle?: string;
   productAddonPriceCents?: number;
   productAddonVariantId?: string | null;
   includeAddonsInCount?: boolean;
@@ -264,6 +268,7 @@ export interface CheckoutAddonsWidgetConfig {
 }
 
 export interface DiscountBoxWidgetConfig {
+  headingText?: string;
   placeholder: string;
   applyButtonText: string;
   defaultOpen?: boolean;
@@ -291,10 +296,45 @@ export interface TrustBadge {
 }
 
 export const DEFAULT_TRUST_BADGES: TrustBadge[] = [
-  { id: "shipping", title: "Free Shipping", subtitle: "Orders $50+", icon: "truck" },
-  { id: "returns", title: "Easy Returns", subtitle: "30-day window", icon: "returns" },
-  { id: "guarantee", title: "Best Price", subtitle: "Guaranteed", icon: "shield" },
+  { id: "shipping", title: "Fast Shipping", subtitle: "Tracked delivery", icon: "truck" },
+  { id: "returns", title: "Easy Returns", subtitle: "Hassle-free support", icon: "returns" },
+  { id: "guarantee", title: "Secure Checkout", subtitle: "Protected checkout", icon: "shield" },
 ];
+
+export function resolveTrustBadgesWithProgress(
+  badges: TrustBadge[] | undefined,
+  tiers: ProgressTierSpec[] | undefined,
+  currencyCode?: string | null,
+): TrustBadge[] {
+  const list = Array.isArray(badges) ? badges : DEFAULT_TRUST_BADGES;
+  const freeShipTier = (tiers ?? []).find(
+    (t) => t.rewardType === "FREE_SHIPPING",
+  );
+  if (!freeShipTier) return list;
+
+  const formattedThresh = formatMoneyCents(
+    freeShipTier.thresholdValue || 0,
+    currencyCode,
+  ).replace(/\.00(?=\s*$)/, "");
+  const thresholdLabel =
+    freeShipTier.thresholdType === "QUANTITY"
+      ? `${freeShipTier.thresholdValue}+ item${freeShipTier.thresholdValue === 1 ? "" : "s"}`
+      : `Orders ${formattedThresh}+`;
+
+  return list.map((badge) => {
+    if (badge.id !== "shipping") return badge;
+    const isDefaultCopy =
+      !badge.subtitle ||
+      badge.subtitle === "Tracked delivery" ||
+      /^Orders\s+/i.test(badge.subtitle);
+    if (!isDefaultCopy) return badge;
+    return {
+      ...badge,
+      title: !badge.title || badge.title === "Fast Shipping" ? "Free Shipping" : badge.title,
+      subtitle: thresholdLabel,
+    };
+  });
+}
 
 export interface TrustBadgesWidgetConfig {
   badges?: TrustBadge[];
@@ -307,6 +347,8 @@ export interface TrustBadgesWidgetConfig {
   showTrustBar?: boolean;
   showPaymentIcons: boolean;
   paymentGateways?: string[];
+  onlyAcceptedPayments?: boolean;
+  expressCheckoutHeading?: string;
   autoplayPaymentSlider?: boolean;
   paymentMarqueeMode?: "auto" | "marquee" | "grid";
   paymentMarqueeSpeedSec?: number;
@@ -319,6 +361,10 @@ export interface TrustBadgesWidgetConfig {
 export interface CheckoutButtonWidgetConfig {
   checkoutText: string;
   continueShoppingText: string;
+  subtotalLabel?: string;
+  shippingTaxesNote?: string;
+  shippingLabel?: string;
+  freeLabel?: string;
   showContinueShopping?: boolean;
   showViewCartLink: boolean;
   showEstimatedSavings: boolean;
@@ -665,8 +711,10 @@ export function defaultWidgetConfig(type: CartWidgetTypeValue): Record<string, u
       } satisfies CountdownTimerWidgetConfig;
     case "TRUST_BADGES":
       return {
-        badgesText: "30-Day Money Back Guarantee · SSL Encrypted Checkout",
+        badgesText: "Verified & Secure Checkout",
         showPaymentIcons: true,
+        paymentGateways: [],
+        onlyAcceptedPayments: true,
         customHtml: "",
       } satisfies TrustBadgesWidgetConfig;
     case "CHECKOUT_BUTTON":

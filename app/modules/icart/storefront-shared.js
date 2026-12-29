@@ -353,16 +353,38 @@
     const ann = String(c.announcementText || fallbackAnn || "").trim();
     return `<div class="icart-w-header" style="${hBdr}${hBg}"><div class="icart-w-header-top" style="padding:${hPad}">${c.closeButtonLocation === "left" ? xBtn : ""}${tEl}${c.closeButtonLocation !== "left" ? xBtn : ""}</div>${ann ? `<div class="ic-ann">${esc(ann)}</div>` : ""}</div>`;
   };
-  const rTrust = (c) => {
+  const rTrust = (c, pbEv, moneyFn, strings) => {
     if (c.showTrustBar === false) return "";
     const hex = (v) => (/^#[0-9a-f]{3,8}$/i.test(v || "") ? v : "");
     const px = (v) => (Number(v) > 0 ? Math.min(48, Number(v)) : 0);
     const rules = [hex(c.badgeBackgroundColor) && `background:${c.badgeBackgroundColor}`, hex(c.badgeTextColor) && `--ic-badge-text:${c.badgeTextColor}`, px(c.badgeTextSizePx) && `--ic-badge-text-size:${px(c.badgeTextSizePx)}px`, px(c.badgeIconSizePx) && `--ic-badge-icon-size:${px(c.badgeIconSizePx)}px`].filter(Boolean).join(";");
     const sty = rules ? ` style="${rules}"` : "";
     if (c.badgeImageUrl) return `<div class="ic-tb-card"${sty}><div class="ic-tr"><img class="ic-tb-img" src="${esc(c.badgeImageUrl)}" alt="Trust badges" /></div></div>`;
-    if (c.presetStyle === "payment_pills") return `<div class="ic-tb-card"${sty}><div class="ic-tr"><div class="ic-trl">${ICO.shOk}<span>${esc(c.badgesText || "30-Day Returns Guarantee")}</span></div></div></div>`;
+    if (c.presetStyle === "payment_pills") return `<div class="ic-tb-card"${sty}><div class="ic-tr"><div class="ic-trl">${ICO.shOk}<span>${esc(c.badgesText || strings?.secureCheckout || "Verified & Secure Checkout")}</span></div></div></div>`;
     const cell = (ic, ttl, sub) => `<div class="ic-tb-cell"><span class="ic-tb-ic">${ic}</span><span class="ic-tb-t">${ttl}</span><span class="ic-tb-s">${sub}</span></div>`;
-    const list = Array.isArray(c.badges) ? c.badges : [{ icon: "truck", title: "Free Shipping", subtitle: "Orders $50+" }, { icon: "returns", title: "Easy Returns", subtitle: "30-day window" }, { icon: "shield", title: "Best Price", subtitle: "Guaranteed" }];
+    const defaultList = [
+      { id: "shipping", icon: "truck", title: "Fast Shipping", subtitle: "Tracked delivery" },
+      { id: "returns", icon: "returns", title: "Easy Returns", subtitle: "Hassle-free support" },
+      { id: "guarantee", icon: "shield", title: "Secure Checkout", subtitle: "Protected checkout" },
+    ];
+    let list = Array.isArray(c.badges) ? c.badges.slice() : defaultList;
+    const freeShipTier = (pbEv?.tiers || []).find((t) => t.rewardType === "FREE_SHIPPING");
+    if (freeShipTier) {
+      const threshAmt = moneyFn ? String(moneyFn(Math.round(Number(freeShipTier.thresholdValue || 0) * (pbEv?.fx || 1)))).replace(/\.00(?=\s*$)/, "") : "";
+      const threshSub = freeShipTier.thresholdType === "QUANTITY"
+        ? `${freeShipTier.thresholdValue}+ ${Number(freeShipTier.thresholdValue) === 1 ? (strings?.itemSingular || "item") : (strings?.itemPlural || "items")}`
+        : `Orders ${threshAmt}+`;
+      list = list.map((b) => {
+        if (!b || b.id !== "shipping") return b;
+        const autoSub = !b.subtitle || b.subtitle === "Tracked delivery" || /^Orders\s+/i.test(String(b.subtitle));
+        if (!autoSub) return b;
+        return {
+          ...b,
+          title: !b.title || b.title === "Fast Shipping" ? "Free Shipping" : b.title,
+          subtitle: threshSub,
+        };
+      });
+    }
     if (!list.length) return "";
     const icons = { truck: ICO.truck15, returns: ICO.ret2, shield: ICO.shOk, payment: ICO.lk };
     const cells = list.map((b) => cell(icons[b?.icon] || ICO.shOk, esc(b?.title || ""), esc(b?.subtitle || ""))).join("");
