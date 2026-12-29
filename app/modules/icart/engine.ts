@@ -179,16 +179,29 @@ export function evaluateProgressBar(
       nextTier.thresholdType === "QUANTITY"
         ? `${rem} more item${rem === 1 ? "" : "s"}`
         : `${amtOnly} more`;
-    const tmpl = nextTier.titleBeforeAchieving?.trim();
-    statusMessage = tmpl
-      ? tmpl.replace(/\{AMOUNT\}/gi, amtOnly)
-      : unlockedTiers.length > 0
-        ? `Unlocked ${unlockedTiers[unlockedTiers.length - 1].title}. Add ${remFormatted} for ${nextTier.title}.`
+    const tmpl = nextTier.titleBeforeAchieving?.trim() || config.defaultMessage?.trim();
+    const unlockedTitle = unlockedTiers.at(-1)?.title ?? "";
+    const unlockedMessage = unlockedTitle && config.unlockedMessage?.trim()
+      ? config.unlockedMessage.replaceAll("{{unlocked_promo_title}}", unlockedTitle)
+      : "";
+    if (tmpl || unlockedMessage) {
+      const nextMessage = tmpl
+        ? tmpl.replace(/\{AMOUNT\}/gi, amtOnly)
+          .replaceAll("{{progress_needed}}", amtOnly)
+          .replaceAll("{{next_promo_title}}", nextTier.title)
         : `Add ${remFormatted} to unlock ${nextTier.title}`;
+      statusMessage = [unlockedMessage, nextMessage].filter(Boolean).join(" ");
+    } else {
+      statusMessage = unlockedTitle
+        ? `Unlocked ${unlockedTitle}. Add ${remFormatted} for ${nextTier.title}.`
+        : `Add ${remFormatted} to unlock ${nextTier.title}`;
+    }
   } else {
-    statusMessage =
-      config.completionText?.trim() ||
-      `${unlockedTiers.map((t) => t.title).join(" & ")} Unlocked`;
+    const unlockedTitle = unlockedTiers.at(-1)?.title ?? "";
+    statusMessage = config.completionText?.trim() ||
+      (unlockedTitle && config.unlockedMessage?.trim()
+        ? config.unlockedMessage.replaceAll("{{unlocked_promo_title}}", unlockedTitle)
+        : `${unlockedTiers.map((t) => t.title).join(" & ")} Unlocked`);
   }
 
   return {

@@ -13,6 +13,7 @@ import {
   CART_WIDGET_META,
   DEFAULT_CART_DESIGN,
   defaultWidgetConfig,
+  parseCartReportingDays,
   parseShopICartMeta,
   type CartWidgetTypeValue,
   type ShopICartMeta,
@@ -292,6 +293,54 @@ export function shopScope(db: PrismaClient, shopId: string) {
           });
         });
       },
+      saveEditor: async (
+        id: string,
+        expectedUpdatedAt: Date,
+        template: { name?: string; status?: CartStatus; designJson?: Record<string, unknown>; customCss?: string | null },
+        widgets: Array<{ id?: string; widgetType: CartWidgetType; title: string; enabled: boolean; configJson: Record<string, unknown> }>,
+      ) => db.$transaction(async (tx) => {
+        if (template.customCss !== undefined) {
+          const sub = await tx.subscription.findUnique({ where: { shopId }, select: { planTier: true } });
+          if (!hasFeature((sub?.planTier ?? "FREE") as PlanTierValue, "feature.custom_css")) {
+            return { ok: false as const, error: "Custom CSS requires the Pro plan." };
+          }
+        }
+        const { count } = await tx.cartTemplate.updateMany({
+          where: { id, shopId, updatedAt: expectedUpdatedAt },
+          data: {
+            ...template,
+            designJson: template.designJson as Prisma.InputJsonValue | undefined,
+            isDefault: template.status === undefined ? undefined : template.status === "ACTIVE",
+            cartMode: template.status === "ACTIVE" ? "SLIDE_DRAWER" : undefined,
+            updatedAt: new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1)),
+          },
+        });
+        if (!count) return { ok: false as const, error: "This cart changed while you were editing. Save again to retry." };
+
+        if (template.status === "ACTIVE") {
+          await tx.cartTemplate.updateMany({
+            where: { shopId, id: { not: id } },
+            data: { isDefault: false, status: "DRAFT" },
+          });
+        }
+
+        const positions = await tx.cartWidget.aggregate({
+          where: { shopId, templateId: id },
+          _max: { position: true },
+        });
+        let nextPosition = (positions._max.position ?? -1) + 1;
+        for (const { id: widgetId, widgetType, ...widget } of widgets) {
+          const data = { ...widget, configJson: widget.configJson as Prisma.InputJsonValue };
+          if (widgetId) {
+            await tx.cartWidget.update({ where: { id: widgetId, shopId, templateId: id }, data });
+          } else {
+            await tx.cartWidget.create({
+              data: { ...data, shopId, templateId: id, widgetType, position: nextPosition++ },
+            });
+          }
+        }
+        return { ok: true as const };
+      }),
       saveCustomCss: async (id: string, css: string | null) => {
         requireId(id, "A cart template ID");
         return db.$transaction(async (tx) => {
@@ -506,7 +555,7 @@ export function shopScope(db: PrismaClient, shopId: string) {
     },
     cartAnalytics: {
       summary: async (options?: { days?: number; templateId?: string | null }) => {
-        const days = options?.days === 7 ? 7 : 30;
+        const days = parseCartReportingDays(options?.days);
         const since = new Date();
         since.setUTCHours(0, 0, 0, 0);
         since.setUTCDate(since.getUTCDate() - (days - 1));

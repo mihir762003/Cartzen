@@ -1,3 +1,4 @@
+import { drawerWidgetPosition } from "./editor-draft";
 import { hasFeature, type PlanTierValue } from "../entitlements/shared";
 import {
   ensureAddonProductVariant,
@@ -1010,11 +1011,12 @@ export async function syncICartToStorefront(
     tmpl: (typeof activeTemplates)[number] | undefined,
   ): CompiledCartTemplate | null => {
     if (!tmpl) return null;
+    const design = parseCartDesign(tmpl.designJson);
     return {
       id: tmpl.id,
       name: tmpl.name,
       cartMode: "SLIDE_DRAWER",
-      design: parseCartDesign(tmpl.designJson),
+      design,
       ...(allowCustomCss && tmpl.customCss ? { customCss: tmpl.customCss } : {}),
       widgets: tmpl.widgets
         .filter((w) => w.enabled)
@@ -1023,7 +1025,7 @@ export async function syncICartToStorefront(
           widgetType: w.widgetType,
           title: w.title,
           enabled: w.enabled,
-          position: w.position,
+          position: design.drawerWidgetOrder ? drawerWidgetPosition(w.widgetType, design.drawerWidgetOrder, w.position) : w.position,
           config: (w.configJson ?? {}) as Record<string, unknown>,
         })),
     };

@@ -8,6 +8,12 @@ export const CART_MODE_LABELS: Record<CartModeValue, string> = {
 };
 
 export const CART_STATUSES = ["DRAFT", "ACTIVE"] as const;
+
+export const CART_REPORTING_WINDOWS = [7, 30, 90] as const;
+
+export function parseCartReportingDays(value: unknown, fallback: 7 | 30 = 30) {
+  return CART_REPORTING_WINDOWS.find((days) => value === days || value === String(days)) ?? fallback;
+}
 export type CartStatusValue = (typeof CART_STATUSES)[number];
 
 export const CART_WIDGET_TYPES = [
@@ -119,7 +125,7 @@ export interface HeaderWidgetConfig {
   headerBgColor?: string;
   titleMode?: "inherit" | "logo" | "custom";
   brandLogoUrl?: string;
-  alignment?: "side" | "center";
+  alignment?: "side" | "center" | "right";
   headingElement?: "h2" | "h3" | "h4";
   closeButtonLocation?: "left" | "right";
   closeBgColor?: string;
@@ -137,6 +143,11 @@ export interface ProgressBarWidgetConfig {
   completeIconColor?: string;
   incompleteIconColor?: string;
   completionText?: string;
+  defaultMessage?: string;
+  unlockedMessage?: string;
+  appearance?: "classic" | "bubbles" | "journey";
+  showIcons?: boolean;
+  showEmojis?: boolean;
   calculationMode?: "CART_TOTAL" | "SUBTOTAL_BEFORE_DISCOUNT" | "QUANTITY";
 }
 
@@ -154,6 +165,12 @@ export interface CartItemsWidgetConfig {
   showCompareAtPrice: boolean;
   allowVariantChange: boolean;
   showSubtotalSavings: boolean;
+  showQuantitySelector?: boolean;
+  showUnitPrice?: boolean;
+  imageSizePx?: number;
+  itemSpacingPx?: number;
+  itemTextColor?: string;
+  itemSecondaryColor?: string;
   emptyCartText: string;
   emptyCartSubtext?: string;
   emptyCartCta: string;
@@ -176,7 +193,23 @@ export interface CartItemsWidgetConfig {
   emptyPerksHeading?: string;
 }
 
+export const UPSELL_STYLE_COLORS = [
+  ["titleColor", "Title"],
+  ["buttonColor", "Button"],
+  ["buttonTextColor", "Button text"],
+  ["backgroundColor", "Background"],
+  ["textColor", "Text"],
+  ["secondaryColor", "Secondary text"],
+  ["arrowsColor", "Arrows"],
+  ["badgeColor", "Badge"],
+  ["badgeTextColor", "Badge text"],
+] as const;
+
 export interface ProductUpsellWidgetConfig {
+  showSavingsBadge?: boolean;
+  titleAlignment?: "left" | "center" | "right";
+  titleSizePx?: number;
+  colors?: Partial<Record<(typeof UPSELL_STYLE_COLORS)[number][0], string>>;
   heading: string;
   sourceMode?: "related" | "manual";
   showInEmptyCart?: boolean;
@@ -228,6 +261,8 @@ export interface DiscountBoxWidgetConfig {
 }
 
 export interface CountdownTimerWidgetConfig {
+  clearCartOnExpiry?: boolean;
+  resetOnAdd?: boolean;
   minutes: number;
   messageTemplate: string; // e.g. "Your products are reserved for {TIMER} minutes!"
   height?: "slim" | "normal" | "thick";
@@ -235,9 +270,30 @@ export interface CountdownTimerWidgetConfig {
   fontSizePx?: number;
   bgColor?: string;
   borderColor?: string;
+  textColor?: string;
+  appearance?: "classic" | "flip";
 }
 
+export interface TrustBadge {
+  id: string;
+  title: string;
+  subtitle?: string;
+  icon: "truck" | "returns" | "shield" | "payment";
+}
+
+export const DEFAULT_TRUST_BADGES: TrustBadge[] = [
+  { id: "shipping", title: "Free Shipping", subtitle: "Orders $50+", icon: "truck" },
+  { id: "returns", title: "Easy Returns", subtitle: "30-day window", icon: "returns" },
+  { id: "guarantee", title: "Best Price", subtitle: "Guaranteed", icon: "shield" },
+];
+
 export interface TrustBadgesWidgetConfig {
+  badges?: TrustBadge[];
+  belowCheckout?: boolean;
+  badgeBackgroundColor?: string;
+  badgeTextColor?: string;
+  badgeIconSizePx?: number;
+  badgeTextSizePx?: number;
   badgesText: string;
   showTrustBar?: boolean;
   showPaymentIcons: boolean;
@@ -309,6 +365,7 @@ export function googleFontsCssHref(families: readonly string[] = GOOGLE_FONT_OPT
 }
 
 export interface CartDesignConfig {
+  drawerWidgetOrder?: CartWidgetTypeValue[];
   drawerWidthPx: number;
   desktopWidthMode?: "default" | "narrow" | "wide";
   mobileWidthMode?: "full" | "compact";
@@ -317,6 +374,10 @@ export interface CartDesignConfig {
   fontFamily?: string;
   showStrikethroughPrices?: boolean;
   enableSubtotalLine?: boolean;
+  showDiscountRows?: boolean;
+  footerBgColor?: string;
+  footerTextColor?: string;
+  footerSpacingPx?: number;
   backgroundColor: string;
   cardColor: string;
   textColor: string;
@@ -458,6 +519,13 @@ export function parseCartDesign(raw: unknown): CartDesignConfig {
   const mMode = str("mobileWidthMode", "full");
   const mPos = str("mobileDrawerPosition", "drawer");
   return {
+    showDiscountRows: o.showDiscountRows !== false,
+    ...(typeof o.footerBgColor === "string" && /^#[0-9a-f]{6}$/i.test(o.footerBgColor) ? { footerBgColor: o.footerBgColor } : {}),
+    ...(typeof o.footerTextColor === "string" && /^#[0-9a-f]{6}$/i.test(o.footerTextColor) ? { footerTextColor: o.footerTextColor } : {}),
+    ...(typeof o.footerSpacingPx === "number" && Number.isFinite(o.footerSpacingPx) ? { footerSpacingPx: Math.max(0, Math.min(50, o.footerSpacingPx)) } : {}),
+    ...(Array.isArray(o.drawerWidgetOrder) ? {
+      drawerWidgetOrder: o.drawerWidgetOrder.filter((type): type is CartWidgetTypeValue => CART_WIDGET_TYPES.includes(type)),
+    } : {}),
     drawerWidthPx:
       typeof o.drawerWidthPx === "number" && o.drawerWidthPx >= 320 && o.drawerWidthPx <= 640
         ? Math.round(o.drawerWidthPx)

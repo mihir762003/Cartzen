@@ -1994,6 +1994,24 @@ describe("iCart engine — evaluateProgressBar & filterEligibleUpsells", () => {
     expect(html).toContain('aria-label="Visa"');
     expect(html).toContain("VISA");
 
+    const reordered = renderHtml({
+      design: { drawerWidgetOrder: ["TRUST_BADGES", "COUNTDOWN_TIMER", "CART_ITEMS"] },
+      widgets: [
+        { id: "items", widgetType: "CART_ITEMS", enabled: true, position: 2, config: {} },
+        { id: "timer", widgetType: "COUNTDOWN_TIMER", enabled: true, position: 1, config: { position: "after_products", messageTemplate: "Reordered timer {{time}}" } },
+        { id: "trust", widgetType: "TRUST_BADGES", enabled: true, position: 0, config: { showTrustBar: true, showPaymentIcons: true } },
+        { id: "checkout", widgetType: "CHECKOUT_BUTTON", enabled: true, position: 5, config: {} },
+      ],
+    }, false, {
+      cart, cartLoading: false, pbEv, code: "", terms: false, sel: {}, cmp: {},
+      money: (c: number) => H.moneyFmt(boot, c, cart), timerStr: () => "08:59", fx: 1, trig: [],
+    });
+    const blocks = ["ic-tb-card", "Reordered timer", "Black Leather Bag", "EXPRESS CHECKOUT"];
+    const offsets = blocks.map((part) => reordered.indexOf(part));
+    expect(offsets.every((offset) => offset >= 0)).toBe(true);
+    expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+    expect(reordered.match(/Reordered timer/g)).toHaveLength(1);
+
     // Priority Handling toggled ON without real variant yet (optimistic/fallback): updates Subtotal to $34.99 and excludes from items list
     const addonCart = {
       ...cart,

@@ -13,7 +13,7 @@ app/modules/entitlements/   plan tiers, centralized feature gates, Pro CSS valid
 app/modules/products/       Shopify product GraphQL lookup for assignment management
 app/modules/webhooks/  signature verification
 prisma/                schema and migrations
-tests/                 tests against a real PostgreSQL database
+tests/                 tests against a separate local SQLite database
 ```
 
 Folders for the engine, storefront runtime and theme extension are added by the
@@ -43,7 +43,8 @@ milestones that need them.
   the header, the request is acknowledged and ignored.
 - `requireShop` records `lastSeenAt`. An uninstall delivery older than that is
   ignored, and `shop/redact` is skipped for a shop used (or uninstalled again)
-  after the uninstall it refers to. Both lock the shop row while deciding.
+  after the uninstall it refers to. Both make the decision in a transaction;
+  SQLite serializes writes for these operations.
 - Handlers are safe to repeat. Known limit: an old `app/scopes_update` retried
   after a newer one overwrites the stored scope until the next token exchange.
 - Admin pages that call only `authenticate.admin` do not update `lastSeenAt`.
@@ -53,9 +54,9 @@ milestones that need them.
 
 ## Database client
 
-Prisma 6.19 with `engineType = "client"` and the `@prisma/adapter-pg` driver.
-This differs from the template, which uses SQLite and Prisma's Rust query
-engine. The Prisma CLI still downloads its schema engine to run migrations.
+Prisma 6.19 uses its standard client with local SQLite files. Development data
+is stored in `prisma/dev.sqlite`; tests use `prisma/test.sqlite`. Both files are
+ignored by Git and are created from the SQLite migration history.
 
 ## Roles
 

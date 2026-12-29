@@ -4,7 +4,7 @@
 
 - [ ] App created in the Dev Dashboard, plus a development store
 - [x] Project based on the React Router template, in TypeScript
-- [x] Prisma on PostgreSQL: Session, Shop, ShopMember
+- [x] Prisma on SQLite: Session, Shop, ShopMember
 - [x] Expiring offline access tokens enabled
 - [x] Uninstall, scope and three compliance webhooks
 - [x] Shop-scoped data layer with isolation tests

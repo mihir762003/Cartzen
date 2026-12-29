@@ -16,9 +16,8 @@ function parseTime(value: string | undefined): Date | undefined {
   return Number.isNaN(time.getTime()) ? undefined : time;
 }
 
-/** Reads a shop and locks its row until the transaction ends. */
-async function lockShop(tx: Prisma.TransactionClient, domain: string) {
-  await tx.$queryRaw`SELECT 1 FROM "Shop" WHERE "domain" = ${domain} FOR UPDATE`;
+/** Reads a shop inside the current transaction. SQLite serializes writes. */
+async function readShop(tx: Prisma.TransactionClient, domain: string) {
   return tx.shop.findUnique({ where: { domain } });
 }
 
@@ -85,7 +84,7 @@ export async function markUninstalled(
   const eventTime = parseTime(triggeredAt);
 
   return db.$transaction(async (tx) => {
-    const shop = await lockShop(tx, domain);
+    const shop = await readShop(tx, domain);
 
     if (
       shop &&
@@ -118,7 +117,7 @@ export async function redactShop(
   const uninstallTime = eventTime.getTime() - REDACT_DELAY_MS;
 
   return db.$transaction(async (tx) => {
-    const shop = await lockShop(tx, domain);
+    const shop = await readShop(tx, domain);
 
     if (shop) {
       const latest = shop.uninstalledAt ?? shop.lastSeenAt;

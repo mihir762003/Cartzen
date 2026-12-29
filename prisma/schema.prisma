@@ -1,12 +1,9 @@
 generator client {
   provider = "prisma-client-js"
-  // Prisma without the Rust query engine (GA since Prisma 6.16).
-  // The database connection goes through the node-postgres driver adapter.
-  engineType = "client"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 

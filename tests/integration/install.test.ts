@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import db from "../../app/db.server";
-import { loader } from "../../app/routes/app._index";
+import { action as dashboardAction, loader } from "../../app/routes/app._index";
 import { action as uninstalled } from "../../app/routes/webhooks.app.uninstalled";
 import { action as compliance } from "../../app/routes/webhooks.compliance";
 import {
@@ -71,14 +71,56 @@ describe("opening the app", () => {
     ).resolves.toMatchObject({ shopifyGid: GID, uninstalledAt: null });
   });
 
-  it("calls Shopify no further once installed", async () => {
+  it("reuses the saved session and only fetches shop currency once installed", async () => {
     fakeInstallResponses();
     await openApp();
     calls.length = 0;
 
     await openApp();
 
+    expect(calls.map(({ body }) => JSON.parse(body).query)).toEqual([
+      expect.stringContaining("query ICartShopCurrency"),
+    ]);
+  });
+
+  it("creates a draft from the dashboard without publishing it", async () => {
+    fakeInstallResponses();
+    await openApp();
+    calls.length = 0;
+
+    const request = new Request("https://app.example.test/app", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionToken(SHOP)}` },
+      body: new URLSearchParams({ intent: "quick-create" }),
+    });
+    const result = await dashboardAction({ request } as Parameters<typeof dashboardAction>[0]);
+    const cart = await db.cartTemplate.findFirstOrThrow();
+
+    expect(cart.status).toBe("DRAFT");
+    expect(cart.isDefault).toBe(false);
+    expect(result).toMatchObject({ status: 302 });
+    expect((result as Response).headers.get("Location")).toBe(`/app/carts/${cart.id}`);
     expect(calls).toHaveLength(0);
+  });
+
+  it("includes older cart views in the 90-day reporting window", async () => {
+    fakeInstallResponses();
+    await openApp();
+    const shop = await db.shop.findUniqueOrThrow({ where: { domain: SHOP } });
+    const fortyDaysAgo = new Date();
+    fortyDaysAgo.setUTCDate(fortyDaysAgo.getUTCDate() - 40);
+    await db.cartAnalyticsEvent.create({
+      data: { shopId: shop.id, eventType: "CART_OPEN", createdAt: fortyDaysAgo },
+    });
+
+    await expect(openApp(sessionToken(SHOP), "?days=30")).resolves.toMatchObject({
+      days: 30,
+      summary: { cartOpens: 0 },
+    });
+    await expect(openApp(sessionToken(SHOP), "?days=90")).resolves.toMatchObject({
+      days: 90,
+      summary: { cartOpens: 1 },
+    });
   });
 
   it("ignores a shop named in the URL", async () => {

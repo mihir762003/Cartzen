@@ -6,17 +6,22 @@ import type {
 } from "react-router";
 import {
   Form,
-  Link,
   redirect,
   useActionData,
   useLoaderData,
   useNavigation,
+  useRevalidator,
   useSearchParams,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
-import { ThemeEmbedBanner, useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
-import { formatMoneyCents } from "../modules/icart/shared";
+import { useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
+import { checkTotalCartLimit } from "../modules/billing/billing.server";
+import {
+  CART_REPORTING_WINDOWS,
+  formatMoneyCents,
+  parseCartReportingDays,
+} from "../modules/icart/shared";
 import {
   ensureUnifiedDiscountSynced,
   syncICartToStorefront,
@@ -27,19 +32,21 @@ import { requireShop } from "../modules/shops/require-shop.server";
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, shop, scope } = await requireShop(request);
   const url = new URL(request.url);
-  const days = url.searchParams.get("days") === "7" ? 7 : 30;
+  const days = parseCartReportingDays(url.searchParams.get("days"), 7);
   let syncWarning: string | null = null;
   try {
-    const migration = await ensureUnifiedDiscountSynced(admin, scope, shop.shopifyGid ?? null);
+    const migration = await ensureUnifiedDiscountSynced(
+      admin,
+      scope,
+      shop.shopifyGid ?? null,
+    );
     syncWarning = migration.warning ?? null;
   } catch {
     // Non-fatal
   }
-  const [templates, summary, subscription, icartMeta, shopCurr] = await Promise.all([
+  const [templates, summary, shopCurr] = await Promise.all([
     scope.cartTemplates.list(),
     scope.cartAnalytics.summary({ days }),
-    scope.subscription.get(),
-    scope.icartMeta.get(),
     fetchShopCurrency(admin),
   ]);
 
@@ -49,8 +56,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     templates,
     summary,
     days,
-    planTier: subscription.planTier,
-    triggeredCount: icartMeta.triggeredDiscounts.length,
     syncWarning,
   };
 };
@@ -61,18 +66,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = String(formData.get("intent") ?? "");
 
   if (intent === "quick-create") {
+    const quota = await checkTotalCartLimit(scope);
+    if (!quota.allowed) return { error: quota.reason };
     const created = await scope.cartTemplates.create({
-      name: "Main Slide Cart Drawer",
+      name: "New cart drawer",
       cartMode: "SLIDE_DRAWER",
-      status: "ACTIVE",
-      isDefault: true,
+      status: "DRAFT",
     });
-    await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
     return redirect(`/app/carts/${created.id}`);
   }
 
   if (intent === "sync-all") {
-    const sync = await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
+    const sync = await syncICartToStorefront(
+      admin,
+      scope,
+      shop.shopifyGid ?? null,
+    );
     return {
       ok: sync.ok,
       warning: sync.warning ?? null,
@@ -86,426 +95,384 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function ICartDashboard() {
-  const { domain, currencyCode, templates, summary, days, triggeredCount, syncWarning } =
+  const { domain, currencyCode, templates, summary, days, syncWarning } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  const revalidator = useRevalidator();
   const [searchParams, setSearchParams] = useSearchParams();
-  const isBusy = navigation.state === "submitting";
-  const range = days === 7 ? "Last 7 days" : "Last 30 days";
-  const [guideOpen, setGuideOpen] = useState(true);
+  const [cartFilter, setCartFilter] = useState<"all" | "ACTIVE" | "DRAFT">(
+    "all",
+  );
   const embedStatus = useThemeEmbedStatus();
-  const storefrontPreviewUrl = domain ? `https://${domain}` : "#";
-
-  const liveCarts = templates.filter((t) => t.status === "ACTIVE");
-  const primaryCartId = liveCarts[0]?.id ?? templates[0]?.id ?? null;
-
-  const hasUpsell = templates.some((t) =>
-    t.widgets.some((w) => w.widgetType === "PRODUCT_UPSELL" && w.enabled),
+  const storefrontPreviewUrl = `https://${domain}`;
+  const publishedCart = templates.find((cart) => cart.status === "ACTIVE");
+  const setupCart = publishedCart ?? templates[0];
+  const completedSteps =
+    Number(Boolean(publishedCart)) + Number(embedStatus.enabled);
+  const themeActionVariant =
+    publishedCart && !embedStatus.enabled ? "primary" : "secondary";
+  const storefrontStatus = embedStatus.enabled
+    ? publishedCart
+      ? "Live on storefront"
+      : "Cart awaiting publication"
+    : embedStatus.status === "disabled"
+      ? "Theme embed off"
+      : "Theme status unverified";
+  const visibleCarts = templates.filter(
+    (cart) => cartFilter === "all" || cart.status === cartFilter,
   );
-  const hasRewards = templates.some((t) =>
-    t.widgets.some((w) => w.widgetType === "PROGRESS_BAR" && w.enabled),
-  );
-  const hasTriggered = triggeredCount > 0 || templates.some((t) => t.discountSyncs.length > 0);
-  const hasEmbed = embedStatus.enabled;
-  const hasActive = liveCarts.length > 0;
-  const isLiveFullyReady = hasEmbed && hasActive;
-
-  const setupTasks = [
+  const isCreating = navigation.formData?.get("intent") === "quick-create";
+  const metrics = [
+    { label: "Cart views", value: summary.cartOpens.toLocaleString() },
     {
-      title: "Add upsells",
-      badge: hasUpsell ? "Completed" : "Recommended",
-      done: hasUpsell,
-      isError: false,
-      desc: "Boost your AOV by adding high-converting upsell offers inside your cart drawer.",
-      cta: "Add upsells",
-      href: primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts",
-      external: false,
+      label: "Checkout clicks",
+      value: summary.checkoutClicks.toLocaleString(),
     },
     {
-      title: "Add rewards",
-      badge: hasRewards ? "Completed" : "Pending",
-      done: hasRewards,
-      isError: false,
-      desc: "Add a Tiered rewards bar to offer free shipping, percentage off, or auto free gifts.",
-      cta: "Add rewards",
-      href: primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts",
-      external: false,
+      label: "Upsell revenue",
+      value: formatMoneyCents(summary.upsellRevenueCents, currencyCode),
+      detail: `Add-ons: ${formatMoneyCents(summary.addonsRevenueCents, currencyCode)}`,
     },
     {
-      title: "Add triggered rewards",
-      badge: hasTriggered ? "Completed" : "Pending",
-      done: hasTriggered,
-      isError: false,
-      desc: "Create triggered discount rules that automatically reward shoppers meeting cart thresholds.",
-      cta: "Add triggered rewards",
-      href: "/app/offers",
-      external: false,
-    },
-    {
-      title: "App Embed Installation",
-      badge: hasEmbed ? "Completed" : "Off on live theme",
-      done: hasEmbed,
-      isError: !hasEmbed,
-      desc: hasEmbed
-        ? `Cartzen Slide Cart app embed is turned on for live theme${embedStatus.themeName ? ` (${embedStatus.themeName})` : ""}.`
-        : "Turn on Cartzen Slide Cart in Customize -> App embeds for your live theme. Testing on a duplicate theme still works while live is off.",
-      cta: hasEmbed ? "Manage app embed" : "Turn on in App Settings",
-      href: embedStatus.deepLinkUrl || "/app/settings",
-      external: Boolean(embedStatus.deepLinkUrl),
-    },
-    {
-      title: "Activate Cart Drawer",
-      badge: hasActive ? "Completed" : "Pending",
-      done: hasActive,
-      isError: false,
-      desc: "Go to the cart editor and publish a live Slide Cart Drawer for your shoppers.",
-      cta: "Activate Cart",
-      href: "/app/carts",
-      external: false,
+      label: "Rewards unlocked",
+      value: summary.rewardUnlocks.toLocaleString(),
     },
   ];
-  const completedCount = setupTasks.filter((t) => t.done).length;
-  const cvr =
-    summary.cartOpens > 0
-      ? `${((summary.checkoutClicks / summary.cartOpens) * 100).toFixed(2)}%`
-      : "0.00%";
+
+  function changeReportingWindow(windowDays: number) {
+    const next = new URLSearchParams(searchParams);
+    next.set("days", String(windowDays));
+    setSearchParams(next);
+  }
 
   return (
-    <div className="upcart-home-shell">
-      <main className="upcart-home-main">
-        {actionData && "message" in actionData && actionData.message ? (
-          <s-banner tone={actionData.warning ? "warning" : "success"} heading={actionData.message} />
-        ) : null}
-        {actionData && "error" in actionData && actionData.error ? (
-          <s-banner tone="critical" heading={actionData.error} />
-        ) : null}
-        {syncWarning ? (
-          <s-banner tone="warning" heading={`Discount sync notice: ${syncWarning}`} />
-        ) : null}
-        <ThemeEmbedBanner />
+    <s-page heading="Dashboard" inlineSize="large">
+      {actionData && "message" in actionData && actionData.message ? (
+        <s-banner
+          tone={actionData.warning ? "warning" : "success"}
+          heading={actionData.message}
+        />
+      ) : null}
+      {actionData && "error" in actionData && actionData.error ? (
+        <s-banner tone="critical" heading={actionData.error} />
+      ) : null}
+      {syncWarning ? (
+        <s-banner
+          tone="warning"
+          heading={`Discount sync notice: ${syncWarning}`}
+        />
+      ) : null}
 
-        <header className="upcart-home-header">
-          <div className="upcart-home-title-block">
-            <div className="upcart-home-title-row">
-              <h1 className="upcart-home-h1">Welcome to Cartzen</h1>
+      <s-section accessibilityLabel="Storefront setup">
+        <details className="cartzen-dashboard-guide" open>
+          <summary>
+            <s-text type="strong">Storefront setup</s-text>
+            <span className="cartzen-dashboard-guide-count">
+              <s-text color="subdued">{completedSteps} of 2 complete</s-text>
+            </span>
+          </summary>
+          <s-stack gap="base">
+            <div className="cartzen-dashboard-guide-progress">
+              <s-text color="subdued">
+                {completedSteps} of 2 steps complete
+              </s-text>
+              <progress
+                value={completedSteps}
+                max={2}
+                aria-label="Storefront setup progress"
+              />
+            </div>
+            <div className="cartzen-dashboard-guide-step">
               <span
-                className={`upcart-carts-pill ${
-                  !hasEmbed
-                    ? "upcart-carts-pill--error"
-                    : isLiveFullyReady
-                      ? "upcart-carts-pill--active"
-                      : "upcart-carts-pill--draft"
-                }`}
+                className="cartzen-dashboard-step-marker"
+                aria-hidden="true"
               >
-                <span className="upcart-carts-pill-dot" aria-hidden="true" />
-                {!hasEmbed
-                  ? "App embed off (Live theme)"
-                  : isLiveFullyReady
-                    ? "App embed active"
-                    : "Setup needed"}
+                {publishedCart ? <s-icon type="check" tone="success" /> : "1"}
               </span>
+              <s-stack gap="small">
+                <s-heading>
+                  {publishedCart
+                    ? "Cart drawer published"
+                    : "Set up your cart drawer"}
+                </s-heading>
+                <s-text color="subdued">
+                  {publishedCart
+                    ? publishedCart.name
+                    : "Add your offers and publish the drawer when it’s ready."}
+                </s-text>
+                {setupCart ? (
+                  <s-button
+                    href={`/app/carts/${setupCart.id}`}
+                    variant={publishedCart ? "secondary" : "primary"}
+                  >
+                    {publishedCart ? "Edit live cart" : "Continue editing"}
+                  </s-button>
+                ) : (
+                  <CreateDashboardCart busy={isCreating} />
+                )}
+              </s-stack>
             </div>
-            <p className="upcart-home-subtitle">
-              Monitor live cart performance and complete your storefront setup.
-            </p>
-          </div>
-
-          <div className="upcart-home-actions">
-            <Link to="/app/settings" className="upcart-carts-btn-outline upcart-home-billing-btn">
-              Plan &amp; billing
-            </Link>
-            <div className="upcart-carts-select-wrap upcart-home-range-select">
-              <select
-                aria-label="Reporting window"
-                className="upcart-carts-select"
-                value={range}
-                onChange={(e) => {
-                  const next = new URLSearchParams(searchParams);
-                  next.set("days", e.target.value === "Last 7 days" ? "7" : "30");
-                  setSearchParams(next);
-                }}
+            <s-divider />
+            <div className="cartzen-dashboard-guide-step">
+              <span
+                className="cartzen-dashboard-step-marker"
+                aria-hidden="true"
               >
-                <option value="Last 30 days">Last 30 days</option>
-                <option value="Last 7 days">Last 7 days</option>
-              </select>
-              <svg className="upcart-carts-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
+                {embedStatus.enabled ? (
+                  <s-icon type="check" tone="success" />
+                ) : (
+                  "2"
+                )}
+              </span>
+              <s-stack gap="small">
+                <s-heading>
+                  {embedStatus.enabled
+                    ? "Theme embed enabled"
+                    : "Enable the theme embed"}
+                </s-heading>
+                <s-text color="subdued">
+                  {embedStatus.enabled
+                    ? embedStatus.themeName || "Enabled on your live theme."
+                    : "Turn on Cartzen in Shopify’s theme editor and save the theme."}
+                </s-text>
+                <s-stack direction="inline" gap="small">
+                  {embedStatus.deepLinkUrl ? (
+                    <s-button
+                      href={embedStatus.deepLinkUrl}
+                      target="_blank"
+                      icon="external"
+                      variant={themeActionVariant}
+                    >
+                      Open theme editor
+                    </s-button>
+                  ) : (
+                    <s-button href="/app/settings" variant={themeActionVariant}>
+                      App settings
+                    </s-button>
+                  )}
+                  {!embedStatus.enabled ? (
+                    <s-button
+                      variant="tertiary"
+                      onClick={() => revalidator.revalidate()}
+                      loading={revalidator.state !== "idle" || undefined}
+                    >
+                      Check status
+                    </s-button>
+                  ) : null}
+                </s-stack>
+              </s-stack>
             </div>
-            <Link to="/app/carts" className="upcart-carts-btn-primary upcart-home-manage-btn">
-              <span className="upcart-home-label-desktop">Manage all carts</span>
-              <span className="upcart-home-label-mobile">Manage carts</span>
-            </Link>
+          </s-stack>
+        </details>
+      </s-section>
+
+      <s-section accessibilityLabel="Feedback">
+        <s-stack
+          direction="inline"
+          gap="small"
+          alignItems="center"
+          justifyContent="space-between"
+        >
+          <s-text>Have a suggestion or need a hand?</s-text>
+          <s-link href="/app/support">Send feedback</s-link>
+        </s-stack>
+      </s-section>
+
+      <s-section accessibilityLabel="Cart performance">
+        <s-stack gap="base">
+          <s-stack
+            direction="inline"
+            gap="base"
+            alignItems="center"
+            justifyContent="space-between"
+          >
+            <s-stack direction="inline" gap="small" alignItems="center">
+              <s-heading>Cart performance</s-heading>
+              <s-badge
+                tone={
+                  publishedCart && embedStatus.enabled ? "success" : "warning"
+                }
+              >
+                {storefrontStatus}
+              </s-badge>
+            </s-stack>
+            <s-stack direction="inline" gap="small" alignItems="center">
+              <div role="group" aria-label="Reporting window">
+                <s-stack direction="inline" gap="small-200">
+                  {CART_REPORTING_WINDOWS.map((windowDays) => (
+                    <s-button
+                      key={windowDays}
+                      variant={days === windowDays ? "secondary" : "tertiary"}
+                      accessibilityLabel={
+                        days === windowDays
+                          ? `${windowDays} days, selected`
+                          : `${windowDays} days`
+                      }
+                      onClick={() => changeReportingWindow(windowDays)}
+                    >
+                      {windowDays} days
+                    </s-button>
+                  ))}
+                </s-stack>
+              </div>
+              <s-button href={`/app/analytics?days=${days}`}>
+                Full analytics
+              </s-button>
+            </s-stack>
+          </s-stack>
+          <div className="cartzen-dashboard-metrics">
+            {metrics.map((metric) => (
+              <s-box
+                key={metric.label}
+                padding="base"
+                background="subdued"
+                borderRadius="base"
+              >
+                <dl>
+                  <dt>
+                    <s-text color="subdued">{metric.label}</s-text>
+                  </dt>
+                  <dd className="cartzen-dashboard-metric-value">
+                    {metric.value}
+                  </dd>
+                  {metric.detail ? (
+                    <dd>
+                      <s-text color="subdued">{metric.detail}</s-text>
+                    </dd>
+                  ) : null}
+                </dl>
+              </s-box>
+            ))}
           </div>
-        </header>
+        </s-stack>
+      </s-section>
 
-        <section className="upcart-carts-section">
-          <div className="upcart-carts-section-head">
-            <span className="upcart-carts-dot-active" aria-hidden="true" />
-            <h2 className="upcart-carts-section-title">Live carts</h2>
-          </div>
-
-          <div className="upcart-home-kpi-grid">
-            <div className="upcart-home-kpi-card">
-              <div className="upcart-home-kpi-text">
-                <div className="upcart-home-kpi-label">
-                  <span className="upcart-home-label-desktop">Add-ons revenue</span>
-                  <span className="upcart-home-label-mobile">Add-ons</span>
-                </div>
-                <div className="upcart-home-kpi-val">
-                  {formatMoneyCents(summary.addonsRevenueCents ?? 0, currencyCode)}
-                </div>
-              </div>
-              <span className="upcart-home-sparkline" aria-hidden="true" />
-            </div>
-
-            <div className="upcart-home-kpi-card">
-              <div className="upcart-home-kpi-text">
-                <div className="upcart-home-kpi-label">
-                  <span className="upcart-home-label-desktop">Upsell revenue</span>
-                  <span className="upcart-home-label-mobile">Upsell</span>
-                </div>
-                <div className="upcart-home-kpi-val">
-                  {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
-                </div>
-              </div>
-              <span className="upcart-home-sparkline" aria-hidden="true" />
-            </div>
-
-            <div className="upcart-home-kpi-card">
-              <div className="upcart-home-kpi-text">
-                <div className="upcart-home-kpi-label">
-                  <span className="upcart-home-label-desktop">Rewards unlocked</span>
-                  <span className="upcart-home-label-mobile">Rewards</span>
-                </div>
-                <div className="upcart-home-kpi-val">{summary.rewardUnlocks}</div>
-              </div>
-              <span className="upcart-home-sparkline" aria-hidden="true" />
-            </div>
-          </div>
-
-          {liveCarts.length === 0 ? (
-            <div className="upcart-carts-empty-card">
-              <div>
-                <div className="upcart-home-empty-title">No live cart published yet</div>
-                <div className="upcart-home-empty-desc">
-                  Publish a Slide Cart Drawer so customers see your Cartzen experience.
-                </div>
-              </div>
-              <Form method="post">
-                <input type="hidden" name="intent" value="quick-create" />
-                <input type="hidden" name="cartMode" value="SLIDE_DRAWER" />
-                <button type="submit" className="upcart-carts-btn-primary" disabled={isBusy}>
-                  + Create Live Slide Cart
-                </button>
-              </Form>
-            </div>
+      <s-section accessibilityLabel="Your carts">
+        <s-stack gap="base">
+          <s-stack
+            direction="inline"
+            gap="base"
+            alignItems="center"
+            justifyContent="space-between"
+          >
+            <s-heading>Your carts</s-heading>
+            {templates.length > 0 ? (
+              <s-stack direction="inline" gap="small" alignItems="center">
+                <s-button href="/app/carts">Manage carts</s-button>
+                <CreateDashboardCart busy={isCreating} />
+              </s-stack>
+            ) : null}
+          </s-stack>
+          {templates.length === 0 ? (
+            <s-box background="subdued" borderRadius="base" padding="large">
+              <s-stack gap="small" alignItems="center">
+                <s-icon type="cart" />
+                <s-heading>Create your first cart</s-heading>
+                <s-text color="subdued">
+                  Start with a draft and preview it in the cart editor.
+                </s-text>
+                <CreateDashboardCart busy={isCreating} />
+              </s-stack>
+            </s-box>
           ) : (
             <>
-              <div className="upcart-carts-table-card">
-                <table className="upcart-carts-table">
-                  <thead>
-                    <tr>
-                      <th>Cart name</th>
-                      <th>Status</th>
-                      <th className="upcart-carts-th-right">Impressions</th>
-                      <th className="upcart-carts-th-right">Cart conversion rate (%)</th>
-                      <th className="upcart-carts-th-right">Added revenue ({currencyCode})</th>
-                      <th className="upcart-carts-th-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {liveCarts.map((c) => (
-                      <tr key={c.id}>
-                        <td>
-                          <Link to={`/app/carts/${c.id}`} className="upcart-carts-row-title">
-                            {c.name}
-                          </Link>
-                          <div className="upcart-carts-row-sub">
-                            Last edited:{" "}
-                            {new Date(c.updatedAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}
-                          </div>
-                        </td>
-                        <td>
-                          <span className="upcart-carts-pill upcart-carts-pill--active">
-                            <span className="upcart-carts-pill-dot" aria-hidden="true" />
-                            Live
-                          </span>
-                        </td>
-                        <td className="upcart-carts-td-num">{summary.cartOpens}</td>
-                        <td className="upcart-carts-td-num">{cvr}</td>
-                        <td className="upcart-carts-td-num">
-                          {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
-                        </td>
-                        <td>
-                          <div className="upcart-carts-row-actions">
-                            <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline">
-                              Edit cart
-                            </Link>
-                            <a
-                              href={storefrontPreviewUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="upcart-carts-btn-outline"
+              <div role="group" aria-label="Filter carts by status">
+                <s-stack direction="inline" gap="small-200">
+                  {(
+                    [
+                      ["all", "All carts"],
+                      ["ACTIVE", "Published"],
+                      ["DRAFT", "Drafts"],
+                    ] as const
+                  ).map(([status, label]) => (
+                    <s-button
+                      key={status}
+                      variant={cartFilter === status ? "secondary" : "tertiary"}
+                      accessibilityLabel={
+                        cartFilter === status ? `${label}, selected` : label
+                      }
+                      onClick={() => setCartFilter(status)}
+                    >
+                      {label}
+                    </s-button>
+                  ))}
+                </s-stack>
+              </div>
+              {visibleCarts.length > 0 ? (
+                <ul className="cartzen-dashboard-carts" role="list">
+                  {visibleCarts.map((cart) => (
+                    <li key={cart.id}>
+                      <s-divider />
+                      <s-box paddingBlock="base">
+                        <s-stack
+                          direction="inline"
+                          gap="small"
+                          alignItems="center"
+                          justifyContent="space-between"
+                        >
+                          <s-stack
+                            direction="inline"
+                            gap="small"
+                            alignItems="center"
+                          >
+                            <s-link href={`/app/carts/${cart.id}`}>
+                              {cart.name}
+                            </s-link>
+                            <s-badge
+                              tone={
+                                cart.status === "ACTIVE" ? "success" : "neutral"
+                              }
                             >
-                              Preview
-                            </a>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="upcart-carts-mobile-list">
-                {liveCarts.map((c) => (
-                  <div key={c.id} className="upcart-carts-mobile-card">
-                    <div className="upcart-carts-mobile-card-head">
-                      <div className="upcart-carts-mobile-card-title-wrap">
-                        <Link to={`/app/carts/${c.id}`} className="upcart-carts-row-title">
-                          {c.name}
-                        </Link>
-                        <div className="upcart-carts-row-sub">
-                          Last edited:{" "}
-                          {new Date(c.updatedAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}
-                        </div>
-                      </div>
-                      <span className="upcart-carts-pill upcart-carts-pill--active">
-                        <span className="upcart-carts-pill-dot" aria-hidden="true" />
-                        Live
-                      </span>
-                    </div>
-
-                    <div className="upcart-carts-mobile-metrics">
-                      <div>
-                        <div className="upcart-carts-metric-label">Impressions</div>
-                        <div className="upcart-carts-metric-value">{summary.cartOpens}</div>
-                      </div>
-                      <div>
-                        <div className="upcart-carts-metric-label">Conv. rate</div>
-                        <div className="upcart-carts-metric-value">{cvr}</div>
-                      </div>
-                      <div className="upcart-carts-metric-col-right">
-                        <div className="upcart-carts-metric-label">Revenue</div>
-                        <div className="upcart-carts-metric-value">
-                          {formatMoneyCents(summary.upsellRevenueCents, currencyCode)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="upcart-home-mobile-actions">
-                      <Link to={`/app/carts/${c.id}`} className="upcart-carts-btn-outline upcart-home-mobile-action-btn">
-                        Edit cart
-                      </Link>
-                      <a
-                        href={storefrontPreviewUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="upcart-carts-btn-outline upcart-home-mobile-action-btn"
-                      >
-                        Preview
-                      </a>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                              {cart.status === "ACTIVE" ? "Published" : "Draft"}
+                            </s-badge>
+                          </s-stack>
+                          <s-stack direction="inline" gap="small">
+                            {cart.status === "ACTIVE" ? (
+                              <s-button
+                                href={storefrontPreviewUrl}
+                                target="_blank"
+                                icon="external"
+                              >
+                                View storefront
+                              </s-button>
+                            ) : null}
+                            <s-button href={`/app/carts/${cart.id}`}>
+                              Edit cart
+                            </s-button>
+                          </s-stack>
+                        </s-stack>
+                      </s-box>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <s-text color="subdued">No carts match this filter.</s-text>
+              )}
             </>
           )}
-        </section>
-
-        <section className="upcart-home-guide-card">
-          <div className={`upcart-home-guide-head ${guideOpen ? "is-open" : ""}`}>
-            <div className="upcart-home-guide-title-group">
-              <h2 className="upcart-carts-section-title">Setup guide</h2>
-              <span className="upcart-home-guide-count">{completedCount} of 5 tasks complete</span>
-            </div>
-
-            <div className="upcart-home-guide-progress-wrap">
-              <div className="upcart-home-progress-track" aria-hidden="true">
-                <div
-                  className="upcart-home-progress-fill"
-                  style={{ width: `${Math.round((completedCount / 5) * 100)}%` }}
-                />
-              </div>
-              <button
-                type="button"
-                className="upcart-home-guide-toggle"
-                aria-label={guideOpen ? "Collapse setup guide" : "Expand setup guide"}
-                aria-expanded={guideOpen}
-                onClick={() => setGuideOpen((v) => !v)}
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  {guideOpen ? <path d="m18 15-6-6-6 6" /> : <path d="m6 9 6 6 6-6" />}
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          {guideOpen ? (
-            <div className="upcart-home-guide-list">
-              {setupTasks.map((task) => (
-                <div key={task.title} className="upcart-home-task-row">
-                  <div className="upcart-home-task-main">
-                    <div className="upcart-home-task-head">
-                      {task.external ? (
-                        <a href={task.href} target="_blank" rel="noopener noreferrer" className="upcart-home-task-title">
-                          {task.title}
-                        </a>
-                      ) : (
-                        <Link to={task.href} className="upcart-home-task-title">
-                          {task.title}
-                        </Link>
-                      )}
-                      <span
-                        className={`upcart-home-task-badge ${
-                          task.done
-                            ? "upcart-home-task-badge--done"
-                            : task.isError
-                              ? "upcart-home-task-badge--error"
-                              : "upcart-home-task-badge--todo"
-                        }`}
-                      >
-                        {task.badge}
-                      </span>
-                    </div>
-                    <p className="upcart-home-task-desc">{task.desc}</p>
-                  </div>
-                  {task.external ? (
-                    <a
-                      href={task.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={task.isError ? "upcart-carts-btn-primary upcart-home-task-cta" : "upcart-carts-btn-outline upcart-home-task-cta"}
-                    >
-                      {task.cta}
-                    </a>
-                  ) : (
-                    <Link to={task.href} className="upcart-carts-btn-outline upcart-home-task-cta">
-                      {task.cta}
-                    </Link>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </section>
-
-        <section className="upcart-admin-card" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-            <h2 className="upcart-carts-section-title">Need help or found a bug?</h2>
-            <p className="upcart-admin-sub">
-              Email Cartzen Support directly from inside the app with automatic store diagnostics.
-            </p>
-          </div>
-          <Link to="/app/support" className="upcart-carts-btn-outline" style={{ textDecoration: "none" }}>
-            Open App Support
-          </Link>
-        </section>
-      </main>
-    </div>
+        </s-stack>
+      </s-section>
+    </s-page>
   );
 }
 
-export const headers: HeadersFunction = (headersArgs) => boundary.headers(headersArgs);
+function CreateDashboardCart({ busy }: { busy: boolean }) {
+  return (
+    <Form method="post">
+      <input type="hidden" name="intent" value="quick-create" />
+      <s-button
+        variant="primary"
+        type="submit"
+        loading={busy || undefined}
+        disabled={busy || undefined}
+        icon="plus"
+      >
+        Create cart
+      </s-button>
+    </Form>
+  );
+}
+
+export const headers: HeadersFunction = (headersArgs) =>
+  boundary.headers(headersArgs);

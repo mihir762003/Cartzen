@@ -8,7 +8,6 @@ configurator features yet.
 ## Requirements
 
 - Node.js 22.12 or later
-- PostgreSQL 16 (local install, or Docker with the included `docker-compose.yml`)
 - [Shopify CLI](https://shopify.dev/docs/apps/tools/cli)
 - A Shopify developer account and a development store
 
@@ -20,30 +19,20 @@ configurator features yet.
    npm install
    ```
 
-2. Start PostgreSQL. With Docker:
-
-   ```sh
-   docker compose up -d
-   ```
-
-   Without Docker, create a `configura` user (password `configura`, allowed to
-   create databases) and two databases, `configura` and `configura_test`. Or
-   put your own connection strings in `.env`.
-
-3. Create your environment file (`copy` instead of `cp` in Windows Command
+2. Create your environment file (`copy` instead of `cp` in Windows Command
    Prompt):
 
    ```sh
    cp .env.example .env
    ```
 
-4. Create the database tables:
+3. Create the local SQLite database and tables:
 
    ```sh
    npm run setup
    ```
 
-5. Connect the project to your app in the Shopify Dev Dashboard:
+4. Connect the project to your app in the Shopify Dev Dashboard:
 
    ```sh
    shopify app config link
@@ -53,7 +42,7 @@ configurator features yet.
    still has all three `[[webhooks.subscriptions]]` blocks, including
    `compliance_topics`, and the `write_products` scope.
 
-6. Run the app and follow the CLI's link to install it on your store:
+5. Run the app and follow the CLI's link to install it on your store:
 
    ```sh
    shopify app dev
@@ -70,8 +59,8 @@ configurator features yet.
 | `npm run check`      | Lint, typecheck, test and build               |
 | `npm run db:migrate` | Creates a migration after a schema change     |
 
-The tests empty the test database. They refuse to run against a database whose
-name does not end in `_test`.
+The tests use `prisma/test.sqlite` and refuse to run against a file whose name
+does not identify it as a test database.
 
 ## Checking Milestone 1 on a development store
 

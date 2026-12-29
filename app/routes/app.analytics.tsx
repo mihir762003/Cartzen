@@ -15,14 +15,14 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { ProFeatureGate } from "../components/shared/ProFeatureGate";
 import { getShopEntitlements } from "../modules/entitlements/entitlements.server";
-import { formatMoneyCents } from "../modules/icart/shared";
+import { CART_REPORTING_WINDOWS, formatMoneyCents, parseCartReportingDays } from "../modules/icart/shared";
 import { fetchShopCurrency } from "../modules/products/shopify-products.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, scope } = await requireShop(request);
   const url = new URL(request.url);
-  const days = url.searchParams.get("days") === "7" ? 7 : 30;
+  const days = parseCartReportingDays(url.searchParams.get("days"));
   const cartId = url.searchParams.get("cartId") || "all";
   const tabParam = url.searchParams.get("tab") === "test" ? "test" : "cart";
 
@@ -129,7 +129,7 @@ export default function CartAnalyticsPage() {
   const [showSubs, setShowSubs] = useState(true);
 
   const selectedCartId = cartId;
-  const range = days === 7 ? "Last 7 days" : "Last 30 days";
+  const range = `Last ${days} days`;
 
   const updateFilter = (patch: { days?: number; cartId?: string; tab?: "cart" | "test" }) => {
     const next = new URLSearchParams(searchParams);
@@ -190,11 +190,12 @@ export default function CartAnalyticsPage() {
               <select
                 aria-label="Reporting window"
                 className="upcart-carts-select"
-                value={range}
-                onChange={(e) => updateFilter({ days: e.target.value === "Last 7 days" ? 7 : 30 })}
+                value={days}
+                onChange={(e) => updateFilter({ days: parseCartReportingDays(e.target.value) })}
               >
-                <option value="Last 30 days">Last 30 days</option>
-                <option value="Last 7 days">Last 7 days</option>
+                {CART_REPORTING_WINDOWS.map((windowDays) => (
+                  <option key={windowDays} value={windowDays}>Last {windowDays} days</option>
+                ))}
               </select>
               <svg className="upcart-carts-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6" />
@@ -289,7 +290,7 @@ export default function CartAnalyticsPage() {
               <section className="upcart-admin-card">
                 <h3 className="upcart-carts-section-title">Cart Event Tracking &amp; Attribution Verification</h3>
                 <p className="upcart-admin-sub">
-                  Record a verified analytics test event for the selected cart template and watch live funnel metrics update in PostgreSQL.
+                  Record a verified analytics test event for the selected cart template and watch live funnel metrics update in SQLite.
                 </p>
                 <Form method="post" className="upcart-admin-stack" style={{ marginTop: "12px" }}>
                   <input type="hidden" name="intent" value="record-test-event" />

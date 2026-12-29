@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   CART_STATUSES,
   CART_WIDGET_TYPES,
+  UPSELL_STYLE_COLORS,
   DEFAULT_CART_DESIGN,
   normalizeGoogleFontFamily,
   type CartDesignConfig,
@@ -203,6 +204,13 @@ const tierSchema = z.object({
   titleBeforeAchieving: z.string().max(160).optional(),
 });
 
+export function parseFooterStyleInput(formData: FormData) {
+  const footerBgColor = str(formData, "footerBgColor");
+  const footerTextColor = str(formData, "footerTextColor");
+  if (![footerBgColor, footerTextColor].every((value) => /^#[0-9a-f]{6}$/i.test(value))) return null;
+  return { footerBgColor, footerTextColor, footerSpacingPx: Math.max(0, Math.min(50, intOr(str(formData, "footerSpacingPx"), 10))) };
+}
+
 export function parseWidgetUpdateInput(
   widgetType: CartWidgetTypeValue,
   formData: FormData,
@@ -236,12 +244,12 @@ export function parseWidgetUpdateInput(
           headerBgColor: str(formData, "headerBgColor") || "#ffffff",
           titleMode: mVal === "logo" || mVal === "custom" ? mVal : "inherit",
           brandLogoUrl: str(formData, "brandLogoUrl"),
-          alignment: aVal === "center" ? "center" : "side",
+          alignment: aVal === "center" || aVal === "right" ? aVal : "side",
           headingElement: elVal === "h2" || elVal === "h4" ? elVal : "h3",
           closeButtonLocation: cLoc === "left" ? "left" : "right",
           closeBgColor: str(formData, "closeBgColor") || "#f2f4f2",
           closeIconColor: str(formData, "closeIconColor") || "#191c1b",
-          headerTitleSizePx: Math.max(12, Math.min(28, intOr(str(formData, "headerTitleSizePx"), 16))),
+          headerTitleSizePx: Math.max(12, Math.min(36, intOr(str(formData, "headerTitleSizePx"), 16))),
           headerTitleColor: str(formData, "headerTitleColor") || "",
         },
       },
@@ -281,6 +289,13 @@ export function parseWidgetUpdateInput(
           completeIconColor: str(formData, "completeIconColor") || "#008060",
           incompleteIconColor: str(formData, "incompleteIconColor") || "#6b7280",
           completionText: str(formData, "completionText"),
+          ...(formData.has("progressAppearance") ? {
+            defaultMessage: str(formData, "defaultMessage"),
+            unlockedMessage: str(formData, "unlockedMessage"),
+            appearance: ["bubbles", "journey"].includes(str(formData, "progressAppearance")) ? str(formData, "progressAppearance") : "classic",
+            showIcons: formData.has("showProgressIcons"),
+            showEmojis: formData.has("showProgressEmojis"),
+          } : {}),
           calculationMode:
             calcMode === "SUBTOTAL_BEFORE_DISCOUNT" || calcMode === "QUANTITY"
               ? calcMode
@@ -314,6 +329,14 @@ export function parseWidgetUpdateInput(
           showCompareAtPrice: formData.get("showCompareAtPrice") === "on",
           allowVariantChange: formData.get("allowVariantChange") === "on",
           showSubtotalSavings: formData.get("showSubtotalSavings") === "on",
+          ...(formData.has("hasItemAppearance") ? {
+            showQuantitySelector: formData.has("showQuantitySelector"),
+            showUnitPrice: formData.has("showUnitPrice"),
+            imageSizePx: Math.max(40, Math.min(120, intOr(str(formData, "imageSizePx"), 80))),
+            itemSpacingPx: Math.max(0, Math.min(60, intOr(str(formData, "itemSpacingPx"), 8))),
+            itemTextColor: str(formData, "itemTextColor"),
+            itemSecondaryColor: str(formData, "itemSecondaryColor"),
+          } : {}),
           emptyCartText:
             str(formData, "emptyCartText") || "Your cart is empty",
           emptyCartSubtext:
@@ -386,6 +409,15 @@ export function parseWidgetUpdateInput(
         enabled,
         configJson: {
           heading: str(formData, "heading") || "You May Also Like",
+          ...(formData.has("hasUpsellStyle") ? {
+            showSavingsBadge: formData.has("showSavingsBadge"),
+            titleAlignment: ["center", "right"].includes(str(formData, "titleAlignment")) ? str(formData, "titleAlignment") : "left",
+            titleSizePx: Math.max(10, Math.min(32, intOr(str(formData, "titleSizePx"), 16))),
+            colors: Object.fromEntries(UPSELL_STYLE_COLORS.flatMap(([key]) => {
+              const color = str(formData, key);
+              return /^#[0-9a-f]{6}$/i.test(color) ? [[key, color]] : [];
+            })),
+          } : {}),
           sourceMode,
           showInEmptyCart,
           layout:
@@ -454,7 +486,7 @@ export function parseWidgetUpdateInput(
             str(formData, "subscriptionLabel") || "Upgrade to {{selling_plan_group_name}}",
           overridePlanOptionsText: formData.get("overridePlanOptionsText") === "on",
           preventDowngrades: formData.get("preventDowngrades") === "on",
-          enableOrderNote: false,
+          enableOrderNote: formData.has("enableOrderNote"),
           noteTitle: str(formData, "noteTitle"),
           orderNotePlaceholder:
             str(formData, "orderNotePlaceholder") ||
@@ -497,6 +529,10 @@ export function parseWidgetUpdateInput(
         enabled,
         configJson: {
           minutes: Math.max(0, Math.min(120, intOr(str(formData, "minutes"), 10))),
+          ...(formData.has("timerBehavior") ? {
+            clearCartOnExpiry: formData.has("clearCartOnExpiry"),
+            resetOnAdd: formData.has("resetOnAdd"),
+          } : {}),
           messageTemplate:
             str(formData, "messageTemplate") ||
             "Your cart is reserved for {TIMER} minutes!",
@@ -505,12 +541,41 @@ export function parseWidgetUpdateInput(
           fontSizePx: Math.max(10, Math.min(24, intOr(str(formData, "fontSizePx"), 13))),
           bgColor: str(formData, "bgColor") || "#CDF0F0",
           borderColor: str(formData, "borderColor") || "#C5F6FD",
+          ...(formData.has("appearance") ? {
+            appearance: str(formData, "appearance") === "flip" ? "flip" : "classic",
+            textColor: str(formData, "textColor"),
+          } : {}),
         },
       },
     };
   }
 
   if (widgetType === "TRUST_BADGES") {
+    let badgeSettings = {};
+    if (formData.has("badgesJson")) {
+      const badgeSchema = z.array(z.object({
+        id: z.string().min(1).max(80),
+        title: z.string().trim().max(100),
+        subtitle: z.string().trim().max(100).optional(),
+        icon: z.enum(["truck", "returns", "shield", "payment"]),
+      })).max(6);
+      try {
+        const badges = badgeSchema.safeParse(JSON.parse(str(formData, "badgesJson")));
+        if (!badges.success || new Set(badges.data.map((badge) => badge.id)).size !== badges.data.length) {
+          return { ok: false, errors: { widget: "Check your trust badges." } };
+        }
+        badgeSettings = {
+          badges: badges.data,
+          belowCheckout: formData.has("belowCheckout"),
+          badgeBackgroundColor: str(formData, "badgeBackgroundColor"),
+          badgeTextColor: str(formData, "badgeTextColor"),
+          badgeIconSizePx: Math.max(12, Math.min(48, intOr(str(formData, "badgeIconSizePx"), 25))),
+          badgeTextSizePx: Math.max(10, Math.min(24, intOr(str(formData, "badgeTextSizePx"), 13))),
+        };
+      } catch {
+        return { ok: false, errors: { widget: "Invalid trust badges." } };
+      }
+    }
     const gatewaysRaw = formData.getAll("paymentGateways").map(String).filter(Boolean);
     const presetRaw = str(formData, "presetStyle");
     const posRaw = str(formData, "position");
@@ -523,6 +588,7 @@ export function parseWidgetUpdateInput(
         title,
         enabled,
         configJson: {
+          ...badgeSettings,
           badgesText:
             str(formData, "badgesText") ||
             "30-Day Money Back Guarantee · SSL Encrypted Checkout",
