@@ -42,7 +42,7 @@ export const supportTicketInputSchema = z.object({
 
 export interface SupportMailConfigSummary {
   emailConfigured: boolean;
-  provider: "resend" | "smtp" | "none";
+  provider: "smtp" | "none";
   supportInbox: string | null;
   fromAddress: string | null;
   missingEnvKeys: string[];
@@ -50,7 +50,7 @@ export interface SupportMailConfigSummary {
 
 export interface SendSupportMailResult {
   sent: boolean;
-  provider: "RESEND" | "SMTP" | "MAILTO_FALLBACK";
+  provider: "SMTP" | "MAILTO_FALLBACK";
   messageId?: string;
   error?: string;
 }
@@ -80,7 +80,6 @@ function encodeMimeHeader(value: string): string {
  * Returns non-secret configuration metadata safe to expose in the Support page UI.
  */
 export function getSupportMailConfigSummary(): SupportMailConfigSummary {
-  const resendKey = readEnvTrimmed("RESEND_API_KEY");
   const smtpHost = readEnvTrimmed("SMTP_HOST");
   const smtpUser = readEnvTrimmed("SMTP_USER");
   const smtpPass = readEnvTrimmed("SMTP_PASS");
@@ -91,16 +90,6 @@ export function getSupportMailConfigSummary(): SupportMailConfigSummary {
     readEnvTrimmed("SMTP_FROM") ||
     smtpUser ||
     "Cartzen Support <support@cartzen.app>";
-
-  if (resendKey && supportTo) {
-    return {
-      emailConfigured: true,
-      provider: "resend",
-      supportInbox: supportTo,
-      fromAddress,
-      missingEnvKeys: [],
-    };
-  }
 
   if (smtpHost && smtpUser && smtpPass && supportTo) {
     return {
@@ -114,11 +103,9 @@ export function getSupportMailConfigSummary(): SupportMailConfigSummary {
 
   const missing: string[] = [];
   if (!supportTo) missing.push("SUPPORT_TO_EMAIL");
-  if (!resendKey) {
-    if (!smtpHost) missing.push("SMTP_HOST");
-    if (!smtpUser) missing.push("SMTP_USER");
-    if (!smtpPass) missing.push("SMTP_PASS");
-  }
+  if (!smtpHost) missing.push("SMTP_HOST");
+  if (!smtpUser) missing.push("SMTP_USER");
+  if (!smtpPass) missing.push("SMTP_PASS");
 
   return {
     emailConfigured: false,
@@ -265,7 +252,10 @@ export async function sendViaSmtp(params: {
     await readResponse([220]);
     const ehlo = await sendCommand(`EHLO ${params.host}`, [250]);
 
-    if (!params.secure && /STARTTLS/i.test(ehlo.text)) {
+    if (!params.secure) {
+      if (!/STARTTLS/i.test(ehlo.text)) {
+        throw new Error("The SMTP server does not offer STARTTLS.");
+      }
       await sendCommand("STARTTLS", [220]);
       activeSocket.removeAllListeners("data");
       activeSocket.removeAllListeners("error");
@@ -354,45 +344,6 @@ export async function dispatchSupportEmail(params: {
   }
 
   const { subject, textBody, htmlBody } = buildSupportEmailContent(params);
-
-  if (cfg.provider === "resend") {
-    const resendKey = readEnvTrimmed("RESEND_API_KEY");
-    try {
-      const response = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: cfg.fromAddress,
-          to: [cfg.supportInbox],
-          reply_to: sanitizeHeaderValue(params.input.replyToEmail),
-          subject,
-          text: textBody,
-          html: htmlBody,
-        }),
-      });
-      const json = (await response.json().catch(() => ({}))) as {
-        id?: string;
-        message?: string;
-      };
-      if (!response.ok) {
-        return {
-          sent: false,
-          provider: "RESEND",
-          error: json.message || `Resend returned HTTP ${response.status}`,
-        };
-      }
-      return { sent: true, provider: "RESEND", messageId: json.id };
-    } catch (error) {
-      return {
-        sent: false,
-        provider: "RESEND",
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
 
   const host = readEnvTrimmed("SMTP_HOST");
   const portRaw = Number(readEnvTrimmed("SMTP_PORT"));

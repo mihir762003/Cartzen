@@ -77,6 +77,7 @@ export async function syncBillingWithShopify(
   options?: {
     isTest?: boolean;
     downgradeIfAbsent?: boolean;
+    developmentStore?: boolean;
   },
 ): Promise<{
   synced: boolean;
@@ -97,7 +98,7 @@ export async function syncBillingWithShopify(
   }
 
   try {
-    const isTest = options?.isTest ?? isBillingTestMode();
+    const isTest = options?.developmentStore || (options?.isTest ?? isBillingTestMode());
     const res = await billing.check({
       plans: [...ALL_SHOPIFY_BILLING_NAMES],
       isTest,
@@ -105,7 +106,8 @@ export async function syncBillingWithShopify(
     });
 
     const activeSubs = (res.appSubscriptions ?? []).filter(
-      (s) => !s.status || s.status.toUpperCase() === "ACTIVE",
+      (s) => (!s.status || s.status.toUpperCase() === "ACTIVE") &&
+        (!options?.developmentStore || s.test === true),
     );
 
     let bestSub: ShopifyBillingSubscriptionItem | null = null;
@@ -121,7 +123,7 @@ export async function syncBillingWithShopify(
     }
 
     if (bestTier !== "FREE") {
-      if (bestTier !== localTier) {
+      if (!options?.developmentStore && bestTier !== localTier) {
         await scope.subscription.setPlan(bestTier);
       }
       return {
@@ -129,6 +131,10 @@ export async function syncBillingWithShopify(
         planTier: bestTier,
         activeSubscription: bestSub,
       };
+    }
+
+    if (options?.developmentStore) {
+      return { synced: true, planTier: "FREE", activeSubscription: null };
     }
 
     if (options?.downgradeIfAbsent && localTier !== "FREE") {

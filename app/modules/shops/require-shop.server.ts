@@ -1,6 +1,11 @@
 import db from "../../db.server";
 import { authenticate } from "../../shopify.server";
 import { shopScope } from "../tenancy/shop-scope.server";
+import {
+  fetchShopIdentity,
+  needsDevelopmentStoreCheck,
+  refreshDevelopmentStore,
+} from "./development-store.server";
 import { ensureShop } from "./lifecycle.server";
 
 /**
@@ -11,22 +16,16 @@ import { ensureShop } from "./lifecycle.server";
 export async function requireShop(request: Request) {
   const { admin, session, billing, scopes } = await authenticate.admin(request);
 
-  const shop = await ensureShop(db, session.shop, async () => {
-    const response = await admin.graphql(
-      `#graphql
-      query ConfiguraShopId {
-        shop {
-          id
-        }
-      }`,
-    );
-    const body = (await response.json()) as {
-      data?: { shop?: { id?: string } };
-    };
-    const id = body.data?.shop?.id;
+  let identity: ReturnType<typeof fetchShopIdentity> | undefined;
+  const readIdentity = () => (identity ??= fetchShopIdentity(admin));
+  let shop = await ensureShop(db, session.shop, async () => {
+    const id = (await readIdentity())?.id;
     if (!id) throw new Error(`Could not read the shop ID for ${session.shop}`);
     return id;
   });
+  if (needsDevelopmentStoreCheck(shop)) {
+    shop = (await refreshDevelopmentStore(db, shop, readIdentity)) ?? shop;
+  }
 
   return {
     admin,
@@ -35,6 +34,7 @@ export async function requireShop(request: Request) {
     scopes,
     shop,
     scope: shopScope(db, shop.id),
-    clearCachedSessions: () => db.session.deleteMany({ where: { shop: session.shop } }),
+    clearCachedSessions: () =>
+      db.session.deleteMany({ where: { shop: session.shop } }),
   };
 }

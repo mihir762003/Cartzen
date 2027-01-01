@@ -1,18 +1,22 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ActionFunctionArgs,
   HeadersFunction,
   LoaderFunctionArgs,
 } from "react-router";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import {
+  useFetcher,
+  useLoaderData,
+  useLocation,
+  useSearchParams,
+} from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
-import { ThemeEmbedBanner, useThemeEmbedStatus } from "../components/icart/ThemeEmbedStatus";
+import { PLAN_DEFINITIONS, formatPlanPrice } from "../modules/entitlements/shared";
 import { fetchLiveThemeEmbedStatus } from "../modules/icart/theme-embed.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 import {
   dispatchSupportEmail,
-  getSupportMailConfigSummary,
   supportTicketInputSchema,
 } from "../modules/support/mailer.server";
 import {
@@ -25,6 +29,87 @@ import {
   SUPPORT_PRIORITIES,
   type SupportDiagnosticsPayload,
 } from "../modules/support/support.shared";
+
+const FAQ_CATEGORIES = [
+  "All",
+  "Pricing",
+  "Features",
+  "Compatibility",
+  "Support",
+] as const;
+type FaqCategory = (typeof FAQ_CATEGORIES)[number];
+
+const FAQS: ReadonlyArray<{
+  category: Exclude<FaqCategory, "All">;
+  question: string;
+  answer: string;
+}> = [
+  {
+    category: "Features",
+    question: "What does Cartzen do?",
+    answer:
+      "Cartzen adds a slide-out cart drawer to your Shopify store. You can customize its layout and add product recommendations, checkout add-ons, and rewards such as free shipping or gifts, depending on your plan.",
+  },
+  {
+    category: "Compatibility",
+    question: "How do I show Cartzen on my storefront?",
+    answer:
+      "Create and publish a cart from the Dashboard. Then open Shopify’s theme editor, enable the Cartzen app embed for your live theme, and save the theme.",
+  },
+  {
+    category: "Pricing",
+    question: "Which Cartzen plans are available?",
+    answer: `Cartzen offers Starter (${formatPlanPrice(PLAN_DEFINITIONS.STARTER)}), Growth (${formatPlanPrice(PLAN_DEFINITIONS.GROWTH)}), and Pro (${formatPlanPrice(PLAN_DEFINITIONS.PRO)}). Open Plan to compare features, usage limits, and annual pricing.`,
+  },
+  {
+    category: "Pricing",
+    question: "Is Cartzen free on Shopify development stores?",
+    answer:
+      "Yes. Cartzen automatically detects eligible Shopify development stores and grants access to every Cartzen feature. You can also test Starter, Growth, or Pro checkout without a live charge.",
+  },
+  {
+    category: "Pricing",
+    question: "How do I change or cancel my plan?",
+    answer:
+      "Open Plan and select Subscribe on the plan you want, then confirm in Shopify. To cancel, select Cancel plan on your active card and confirm. Development stores return to the free Development stores plan when their test subscription ends.",
+  },
+  {
+    category: "Features",
+    question: "Can I offer free shipping or free gifts?",
+    answer:
+      "Use the Tiered rewards widget in the cart editor to set spending milestones. Choose a reward type, configure its threshold, and test the cart before publishing.",
+  },
+  {
+    category: "Features",
+    question: "Can I choose which products Cartzen recommends?",
+    answer:
+      "Yes. In the upsell widget, choose related product recommendations or pick products manually. Check the Plan page for your cart’s upsell limits.",
+  },
+  {
+    category: "Features",
+    question: "Can I edit a cart before it goes live?",
+    answer:
+      "Yes. Create a cart as a draft, configure its widgets in the cart editor, and check the live preview. Save your changes and publish the cart when you’re ready.",
+  },
+  {
+    category: "Pricing",
+    question: "Which plan includes custom CSS?",
+    answer:
+      "Custom CSS is included with Pro and on eligible Shopify development stores. You can customize the drawer using the editor’s built-in styling controls without writing CSS.",
+  },
+  {
+    category: "Compatibility",
+    question: "What should I check after switching Shopify themes?",
+    answer:
+      "Enable the Cartzen app embed on the new theme and save it. Preview the drawer, header cart button, and checkout flow before publishing the theme, especially if it has a custom cart.",
+  },
+  {
+    category: "Support",
+    question: "How do I report a bug or request a feature?",
+    answer:
+      "Select Contact us and include the affected storefront URL and, for a bug, the steps to reproduce it. You can attach store diagnostics and find your ticket number in Recent support tickets.",
+  },
+];
 
 async function fetchStoreContactMeta(
   admin: Awaited<ReturnType<typeof requireShop>>["admin"],
@@ -59,15 +144,8 @@ async function fetchStoreContactMeta(
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, shop, scope } = await requireShop(request);
-  const apiKey = process.env.SHOPIFY_API_KEY || "";
 
-  const [storeMeta, templates, subscription, embedStatus, mailConfig] = await Promise.all([
-    fetchStoreContactMeta(admin),
-    scope.cartTemplates.list(),
-    scope.subscription.get(),
-    fetchLiveThemeEmbedStatus(admin, shop.domain, apiKey),
-    Promise.resolve(getSupportMailConfigSummary()),
-  ]);
+  const storeMeta = await fetchStoreContactMeta(admin);
 
   let tickets: Array<{
     id: string;
@@ -96,18 +174,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     tickets = [];
   }
 
-  const firstActiveCart = templates.find((t) => t.status === "ACTIVE") ?? templates[0];
-
   return {
     domain: shop.domain,
-    shopName: storeMeta.shopName,
     defaultEmail: storeMeta.contactEmail,
-    planTier: subscription.planTier,
-    totalCartCount: templates.length,
-    activeCartCount: templates.filter((t) => t.status === "ACTIVE").length,
-    primaryCartId: firstActiveCart?.id ?? null,
-    embedStatus,
-    mailConfig,
     tickets,
   };
 };
@@ -152,7 +221,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     diagnostics = {
       shopDomain: shop.domain,
       shopName: storeMeta.shopName,
-      planTier: subscription.planTier,
+      planTier: subscription.isDevelopmentStore ? "DEVELOPMENT" : subscription.planTier,
       activeCartCount: templates.filter((t) => t.status === "ACTIVE").length,
       totalCartCount: templates.length,
       themeEmbedActive: embed.checkedAt ? embed.enabled : null,
@@ -162,7 +231,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   const ticketNumber = generateTicketNumber();
-  const mailConfig = getSupportMailConfigSummary();
   const mailResult = await dispatchSupportEmail({
     ticketNumber,
     input,
@@ -196,7 +264,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   const plainReport = formatPlainSupportReport({ ticketNumber, input, diagnostics });
-  const inboxForMailto = mailConfig.supportInbox || "support@cartzen.app";
+  const inboxForMailto = process.env.SUPPORT_TO_EMAIL?.trim() || process.env.SUPPORT_EMAIL?.trim() || "support@cartzen.app";
   const mailtoUrl = buildSupportMailtoUrl({
     toEmail: inboxForMailto,
     ticketNumber,
@@ -213,7 +281,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       savedToDb,
       mailtoUrl,
       plainReport,
-      message: `Support request sent (${ticketNumber}) to ${mailConfig.supportInbox}. Replies will go to ${input.replyToEmail}.`,
+      message: `Support request ${ticketNumber} sent. Replies will go to ${input.replyToEmail}.`,
     };
   }
 
@@ -225,29 +293,42 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     savedToDb,
     mailtoUrl,
     plainReport,
-    warning:
-      mailResult.provider === "MAILTO_FALLBACK"
-        ? `Ticket ${ticketNumber} ${savedToDb ? "was saved" : "was prepared"}. Configure SMTP or Resend in .env for silent background delivery, or send immediately via your email client below.`
-        : `Ticket ${ticketNumber} ${savedToDb ? "was saved" : "was prepared"}, but email delivery failed: ${mailResult.error}. You can use your email client or copy the report below.`,
+    warning: `Ticket ${ticketNumber} ${savedToDb ? "was saved" : "was prepared"}. Email delivery is unavailable. You can open your email app or copy the report below.`,
   };
 };
 
 export default function SupportPage() {
-  const {
-    domain,
-    planTier,
-    totalCartCount,
-    activeCartCount,
-    primaryCartId,
-    mailConfig,
-    tickets,
-    defaultEmail,
-  } = useLoaderData<typeof loader>();
-  const actionData = useActionData<typeof action>();
-  const navigation = useNavigation();
-  const embedStatus = useThemeEmbedStatus();
-  const isSubmitting = navigation.state === "submitting";
+  const { domain, tickets, defaultEmail } = useLoaderData<typeof loader>();
+  const supportFetcher = useFetcher<typeof action>();
+  const actionData = supportFetcher.data;
+  const { hash } = useLocation();
+  const supportModal = useRef<HTMLElementTagNameMap["s-modal"]>(null);
+  const [searchParams] = useSearchParams();
+  const rating = searchParams.get("rating") ?? "";
+  const feedbackSubject = /^[1-5]$/.test(rating)
+    ? `Cartzen feedback (${rating}/5)`
+    : undefined;
+  const isSubmitting = supportFetcher.state !== "idle";
   const [copiedReport, setCopiedReport] = useState(false);
+  const [faqCategory, setFaqCategory] = useState<FaqCategory>("All");
+  const [faqSearch, setFaqSearch] = useState("");
+  const searchTerm = faqSearch.trim().toLowerCase();
+  const visibleFaqs = FAQS.filter(({ category, question, answer }) =>
+    (faqCategory === "All" || faqCategory === category) &&
+    `${question} ${answer}`.toLowerCase().includes(searchTerm),
+  );
+
+  useEffect(() => {
+    if (hash !== "#support-request" && !feedbackSubject) return;
+
+    let mounted = true;
+    void customElements.whenDefined("s-modal").then(() => {
+      if (mounted) supportModal.current?.showOverlay();
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [hash, feedbackSubject]);
 
   const handleCopyReport = async () => {
     if (!actionData || !("plainReport" in actionData) || !actionData.plainReport) return;
@@ -260,266 +341,306 @@ export default function SupportPage() {
     }
   };
 
-  const inboxLabel = mailConfig.supportInbox || "support@cartzen.app";
-  const channelLabel = mailConfig.emailConfigured
-    ? `Direct Email (${mailConfig.provider === "resend" ? "Resend" : "SMTP"})`
-    : "Direct Email + Fallback";
-
   return (
     <s-page heading="Support" inlineSize="large">
-      <ThemeEmbedBanner />
-
-      {actionData && "error" in actionData && actionData.error ? (
-        <s-banner tone="critical" heading={actionData.error} />
-      ) : null}
-
-      {actionData && "message" in actionData && actionData.message ? (
-        <s-banner tone="success" heading={actionData.message} />
-      ) : null}
-
-      {actionData && "warning" in actionData && actionData.warning ? (
-        <s-banner tone="warning" heading={actionData.warning}>
-          <s-stack direction="inline" gap="small" alignItems="center">
-            {actionData.mailtoUrl ? (
-              <s-button href={actionData.mailtoUrl} variant="primary" icon="external">
-                Open in Email App
-              </s-button>
-            ) : null}
-            <s-button variant="secondary" onClick={handleCopyReport}>
-              {copiedReport ? "Copied Report" : "Copy Bug Report"}
-            </s-button>
-          </s-stack>
-        </s-banner>
-      ) : null}
-
-      <div className="cartzen-polaris-split">
-        <s-section accessibilityLabel="Report a Bug or Contact Support">
+      <div className="cartzen-support-faq-layout">
+        <aside aria-label="Cartzen support resources">
           <s-stack gap="base">
-            <s-stack gap="small-100">
-              <s-heading>Report a bug or contact support</s-heading>
-              <s-text color="subdued">
-                Tell us what happened and where you noticed the issue. Store diagnostics can be attached automatically.
-              </s-text>
-            </s-stack>
-
-            <Form method="post">
-              <input type="hidden" name="intent" value="send-support-mail" />
+            <s-section accessibilityLabel="FAQ introduction and support links">
               <s-stack gap="base">
-                <div className="cartzen-polaris-grid-2">
-                  <label className="cartzen-polaris-field">
-                    <span>Issue category</span>
-                    <select name="category" defaultValue="BUG" className="cartzen-polaris-select">
-                      {SUPPORT_CATEGORIES.map((cat) => (
-                        <option key={cat.value} value={cat.value}>
-                          {cat.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                <s-stack gap="small">
+                  <s-heading>Frequently asked questions</s-heading>
+                  <s-text color="subdued">
+                    Find answers about Cartzen, setting up your cart, and
+                    managing your subscription.
+                  </s-text>
+                </s-stack>
+                <s-stack gap="small">
+                  <s-heading>Quick links</s-heading>
+                  <s-stack gap="small-200" alignItems="start">
+                    <s-link href="/app">
+                      <span className="cartzen-support-quick-link">
+                        Storefront setup
+                        <s-icon type="chevron-right" size="small" aria-hidden="true" />
+                      </span>
+                    </s-link>
+                    <s-link href="/app/plan">
+                      <span className="cartzen-support-quick-link">
+                        Plans and billing
+                        <s-icon type="chevron-right" size="small" aria-hidden="true" />
+                      </span>
+                    </s-link>
+                  </s-stack>
+                </s-stack>
+                <s-stack gap="small">
+                  <s-heading>Need help?</s-heading>
+                  <s-button
+                    commandFor="support-request"
+                    command="--show"
+                    variant="primary"
+                  >
+                    Contact us
+                  </s-button>
+                </s-stack>
+              </s-stack>
+            </s-section>
 
-                  <label className="cartzen-polaris-field">
-                    <span>Priority</span>
-                    <select name="priority" defaultValue="NORMAL" className="cartzen-polaris-select">
-                      {SUPPORT_PRIORITIES.map((prio) => (
-                        <option key={prio.value} value={prio.value}>
-                          {prio.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
+            <s-section
+              id="support-tickets"
+              accessibilityLabel="Recent support tickets"
+            >
+              <s-stack gap="base">
+                <s-heading>Recent support tickets</s-heading>
+                {tickets.length > 0 ? (
+                  <s-stack gap="small">
+                    {tickets.map((ticket) => (
+                      <s-box
+                        key={ticket.id}
+                        background="subdued"
+                        borderRadius="base"
+                        padding="base"
+                      >
+                        <s-stack gap="small-100">
+                          <s-stack
+                            direction="inline"
+                            gap="small"
+                            alignItems="center"
+                            justifyContent="space-between"
+                          >
+                            <s-text type="strong">{ticket.ticketNumber}</s-text>
+                            <s-badge
+                              tone={
+                                ticket.status === "SENT" ||
+                                ticket.status === "RESOLVED"
+                                  ? "success"
+                                  : ticket.status === "FAILED"
+                                    ? "critical"
+                                    : "neutral"
+                              }
+                            >
+                              {ticket.status}
+                            </s-badge>
+                          </s-stack>
+                          <s-text type="strong">{ticket.subject}</s-text>
+                          <s-text color="subdued">
+                            {getCategoryLabel(ticket.category)} ·{" "}
+                            {getPriorityLabel(ticket.priority)} ·{" "}
+                            {new Date(ticket.createdAt).toLocaleDateString(
+                              "en-GB",
+                              {
+                                timeZone: "UTC",
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              },
+                            )}
+                          </s-text>
+                        </s-stack>
+                      </s-box>
+                    ))}
+                  </s-stack>
+                ) : (
+                  <s-text color="subdued">No support tickets yet.</s-text>
+                )}
+              </s-stack>
+            </s-section>
+          </s-stack>
+        </aside>
 
-                <div className="cartzen-polaris-grid-2">
-                  <label className="cartzen-polaris-field">
-                    <span>Your reply-to email</span>
-                    <input
-                      type="email"
-                      name="replyToEmail"
-                      required
-                      defaultValue={defaultEmail}
-                      placeholder="you@yourstore.com"
-                      className="cartzen-polaris-input"
-                    />
-                  </label>
+        <s-section accessibilityLabel="Frequently asked questions">
+          <s-stack gap="small">
+            <s-search-field
+              label="Search FAQs"
+              placeholder="Search for a question"
+              value={faqSearch}
+              onInput={(event) => setFaqSearch(event.currentTarget.value)}
+            />
+            <div role="group" aria-label="FAQ categories">
+              <s-stack direction="inline" gap="small-200">
+                {FAQ_CATEGORIES.map((category) => (
+                  <s-box
+                    key={category}
+                    background={
+                      category === faqCategory ? "subdued" : "transparent"
+                    }
+                    borderRadius="base"
+                  >
+                    <s-button
+                      variant="tertiary"
+                      accessibilityLabel={
+                        category === faqCategory
+                          ? `${category}, selected`
+                          : category
+                      }
+                      onClick={() => setFaqCategory(category)}
+                    >
+                      {category}
+                    </s-button>
+                  </s-box>
+                ))}
+              </s-stack>
+            </div>
+            {visibleFaqs.length > 0 ? (
+              <div className="cartzen-support-faq-list">
+                {visibleFaqs.map(({ question, answer }, index) => (
+                  <details
+                    key={question}
+                    name="cartzen-support-faq"
+                    open={index === 0}
+                  >
+                    <summary>{question}</summary>
+                    <s-text color="subdued">{answer}</s-text>
+                  </details>
+                ))}
+              </div>
+            ) : (
+              <div role="status">
+                <s-box paddingBlock="small">
+                  <s-text color="subdued">
+                    No questions match your search and category.
+                  </s-text>
+                </s-box>
+              </div>
+            )}
+          </s-stack>
+        </s-section>
+      </div>
 
-                  <label className="cartzen-polaris-field">
-                    <span>Page / Storefront URL (optional)</span>
-                    <input
-                      type="text"
-                      name="pageUrl"
-                      defaultValue={`https://${domain}`}
-                      placeholder={`https://${domain}`}
-                      className="cartzen-polaris-input"
-                    />
-                  </label>
-                </div>
+      <s-modal
+        id="support-request"
+        heading="Report a bug or contact support"
+        size="large"
+        ref={supportModal}
+      >
+        <s-stack gap="base">
+          <s-text color="subdued">
+            Tell us what happened and where you noticed the issue. Store diagnostics can be attached automatically.
+          </s-text>
+
+          {actionData && "error" in actionData && actionData.error ? (
+            <s-banner tone="critical" heading={actionData.error} />
+          ) : null}
+
+          {actionData && "message" in actionData && actionData.message ? (
+            <s-banner tone="success" heading={actionData.message} />
+          ) : null}
+
+          {actionData && "warning" in actionData && actionData.warning ? (
+            <s-banner tone="warning" heading={actionData.warning}>
+              <s-stack direction="inline" gap="small" alignItems="center">
+                {actionData.mailtoUrl ? (
+                  <s-button href={actionData.mailtoUrl} variant="primary" icon="external">
+                    Open in Email App
+                  </s-button>
+                ) : null}
+                <s-button variant="secondary" onClick={handleCopyReport}>
+                  {copiedReport ? "Copied report" : "Copy report"}
+                </s-button>
+              </s-stack>
+            </s-banner>
+          ) : null}
+
+          <supportFetcher.Form method="post">
+            <input type="hidden" name="intent" value="send-support-mail" />
+            <s-stack gap="base">
+              <div className="cartzen-polaris-grid-2">
+                <label className="cartzen-polaris-field">
+                  <span>Issue category</span>
+                  <select name="category" defaultValue="BUG" className="cartzen-polaris-select">
+                    {SUPPORT_CATEGORIES.map((cat) => (
+                      <option key={cat.value} value={cat.value}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
                 <label className="cartzen-polaris-field">
-                  <span>Subject</span>
+                  <span>Priority</span>
+                  <select name="priority" defaultValue="NORMAL" className="cartzen-polaris-select">
+                    {SUPPORT_PRIORITIES.map((prio) => (
+                      <option key={prio.value} value={prio.value}>
+                        {prio.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="cartzen-polaris-grid-2">
+                <label className="cartzen-polaris-field">
+                  <span>Your reply-to email</span>
                   <input
-                    type="text"
-                    name="subject"
+                    type="email"
+                    name="replyToEmail"
                     required
-                    minLength={4}
-                    maxLength={140}
-                    placeholder="Example: Free gift not unlocking at $100 threshold"
+                    defaultValue={defaultEmail}
+                    placeholder="you@yourstore.com"
                     className="cartzen-polaris-input"
                   />
                 </label>
 
                 <label className="cartzen-polaris-field">
-                  <span>Issue description &amp; steps to reproduce</span>
-                  <textarea
-                    name="message"
-                    required
-                    minLength={10}
-                    maxLength={5000}
-                    rows={5}
-                    placeholder={`1. Where did the issue happen (Admin or Storefront)?\n2. What steps trigger the bug?\n3. What did you expect vs what happened?`}
-                    className="cartzen-polaris-textarea"
+                  <span>Page / Storefront URL (optional)</span>
+                  <input
+                    type="text"
+                    name="pageUrl"
+                    defaultValue={`https://${domain}`}
+                    placeholder={`https://${domain}`}
+                    className="cartzen-polaris-input"
                   />
                 </label>
+              </div>
 
-                <label className="cartzen-polaris-check">
-                  <input type="checkbox" name="includeDiagnostics" defaultChecked />
-                  <span>
-                    Attach store diagnostics automatically (store domain, plan tier, active cart count, and theme embed status)
-                  </span>
-                </label>
+              <label className="cartzen-polaris-field">
+                <span>Subject</span>
+                <input
+                  type="text"
+                  name="subject"
+                  required
+                  minLength={4}
+                  maxLength={140}
+                  defaultValue={feedbackSubject}
+                  placeholder="Example: Free gift not unlocking at $100 threshold"
+                  className="cartzen-polaris-input"
+                />
+              </label>
 
-                <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
-                  <s-button
-                    type="submit"
-                    variant="primary"
-                    loading={isSubmitting || undefined}
-                    disabled={isSubmitting || undefined}
-                  >
-                    {isSubmitting ? "Sending Support Request..." : "Send support request"}
-                  </s-button>
-                  <s-text color="subdued">Typical response: within 24 hours (Mon–Fri)</s-text>
-                </s-stack>
-              </s-stack>
-            </Form>
-          </s-stack>
-        </s-section>
+              <label className="cartzen-polaris-field">
+                <span>Issue description &amp; steps to reproduce</span>
+                <textarea
+                  name="message"
+                  required
+                  minLength={10}
+                  maxLength={5000}
+                  rows={5}
+                  placeholder={`1. Where did the issue happen (Admin or Storefront)?\n2. What steps trigger the bug?\n3. What did you expect vs what happened?`}
+                  className="cartzen-polaris-textarea"
+                />
+              </label>
 
-        <s-stack gap="base">
-          <s-section accessibilityLabel="Support Delivery">
-            <s-stack gap="base">
+              <label className="cartzen-polaris-check">
+                <input type="checkbox" name="includeDiagnostics" defaultChecked />
+                <span>
+                  Attach store diagnostics automatically (store domain, plan tier, active cart count, and theme embed status)
+                </span>
+              </label>
+
               <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
-                <s-heading>Support delivery</s-heading>
-                <s-badge tone="success">Active</s-badge>
-              </s-stack>
-
-              <s-stack gap="small-200">
-                <div className="cartzen-polaris-kv-row">
-                  <s-text color="subdued">Support channel</s-text>
-                  <s-text type="strong">{channelLabel}</s-text>
-                </div>
-                <div className="cartzen-polaris-kv-row">
-                  <s-text color="subdued">Support inbox</s-text>
-                  <s-text type="strong">{inboxLabel}</s-text>
-                </div>
-              </s-stack>
-
-              <s-box background="subdued" borderRadius="base" padding="base">
-                <s-stack gap="small">
-                  <s-heading>Quick self-checks</s-heading>
-                  <s-text color="subdued">
-                    If your drawer isn&apos;t showing on your storefront, verify your Theme App Embed or test rewards in Cart Editor first.
-                  </s-text>
-                  <s-stack direction="inline" gap="small">
-                    <s-button href="/app" variant="secondary">
-                      Setup health
-                    </s-button>
-                    <s-button
-                      href={primaryCartId ? `/app/carts/${primaryCartId}` : "/app/carts"}
-                      variant="secondary"
-                    >
-                      Open cart editor
-                    </s-button>
-                  </s-stack>
-                </s-stack>
-              </s-box>
-            </s-stack>
-          </s-section>
-
-          <s-section accessibilityLabel="Attached Store Context">
-            <s-stack gap="base">
-              <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
-                <s-heading>Attached store context</s-heading>
-                <s-text color="subdued">Auto-included</s-text>
-              </s-stack>
-
-              <s-stack gap="small-200">
-                <div className="cartzen-polaris-kv-row">
-                  <s-text color="subdued">Store</s-text>
-                  <s-text type="strong">{domain}</s-text>
-                </div>
-                <s-divider />
-                <div className="cartzen-polaris-kv-row">
-                  <s-text color="subdued">Plan</s-text>
-                  <s-badge tone="neutral">{planTier}</s-badge>
-                </div>
-                <s-divider />
-                <div className="cartzen-polaris-kv-row">
-                  <s-text color="subdued">Cart drawers</s-text>
-                  <s-text type="strong">
-                    {activeCartCount} active / {totalCartCount} total
-                  </s-text>
-                </div>
-                <s-divider />
-                <div className="cartzen-polaris-kv-row">
-                  <s-text color="subdued">Theme embed</s-text>
-                  <s-badge tone={embedStatus.enabled ? "success" : "critical"}>
-                    {embedStatus.enabled ? "On" : "Off"}
-                  </s-badge>
-                </div>
+                <s-button
+                  type="submit"
+                  variant="primary"
+                  loading={isSubmitting || undefined}
+                  disabled={isSubmitting || undefined}
+                >
+                  {isSubmitting ? "Sending Support Request..." : "Send support request"}
+                </s-button>
+                <s-text color="subdued">Typical response: within 24 hours (Mon–Fri)</s-text>
               </s-stack>
             </s-stack>
-          </s-section>
-
-          {tickets.length > 0 ? (
-            <s-section accessibilityLabel="Recent Support Tickets">
-              <s-stack gap="base">
-                <s-heading>Recent support tickets</s-heading>
-                <s-stack gap="small">
-                  {tickets.map((ticket) => (
-                    <s-box key={ticket.id} background="subdued" borderRadius="base" padding="base">
-                      <s-stack gap="small-100">
-                        <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
-                          <s-text type="strong">{ticket.ticketNumber}</s-text>
-                          <s-badge
-                            tone={
-                              ticket.status === "SENT" || ticket.status === "RESOLVED"
-                                ? "success"
-                                : ticket.status === "FAILED"
-                                  ? "critical"
-                                  : "neutral"
-                            }
-                          >
-                            {ticket.status}
-                          </s-badge>
-                        </s-stack>
-                        <s-text type="strong">{ticket.subject}</s-text>
-                        <s-text color="subdued">
-                          {getCategoryLabel(ticket.category)} · {getPriorityLabel(ticket.priority)} ·{" "}
-                          {new Date(ticket.createdAt).toLocaleDateString("en-GB", {
-                            timeZone: "UTC",
-                            day: "2-digit",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </s-text>
-                      </s-stack>
-                    </s-box>
-                  ))}
-                </s-stack>
-              </s-stack>
-            </s-section>
-          ) : null}
+          </supportFetcher.Form>
         </s-stack>
-      </div>
+      </s-modal>
 
       <div className="cartzen-polaris-spacer" aria-hidden="true" />
     </s-page>

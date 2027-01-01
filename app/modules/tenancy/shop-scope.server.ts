@@ -18,7 +18,7 @@ import {
   type CartWidgetTypeValue,
   type ShopICartMeta,
 } from "../icart/shared";
-import { hasFeature, type PlanTierValue } from "../entitlements/shared";
+import { hasFeature } from "../entitlements/shared";
 
 function requireId(value: string, label: string): string {
   if (!value) throw new Error(`${label} is required`);
@@ -65,6 +65,19 @@ export function shopScope(db: PrismaClient, shopId: string) {
     },
   });
 
+  const shopPlanFields = {
+    isDevelopmentStore: true,
+    subscription: { select: { planTier: true } },
+  } as const;
+  const canUseCustomCss = (shop: {
+    isDevelopmentStore: boolean | null;
+    subscription: { planTier: PlanTier } | null;
+  } | null) => hasFeature(
+    shop?.subscription?.planTier ?? "FREE",
+    "feature.custom_css",
+    shop?.isDevelopmentStore === true,
+  );
+
   return {
     shopId,
     icartMeta: {
@@ -93,17 +106,21 @@ export function shopScope(db: PrismaClient, shopId: string) {
     },
     subscription: {
       get: async () => {
-        const sub = await db.subscription.findUnique({ where: { shopId } });
-        return (
-          sub ?? {
+        const shop = await db.shop.findUnique({
+          where: { id: shopId },
+          select: { isDevelopmentStore: true, subscription: true },
+        });
+        return {
+          ...(shop?.subscription ?? {
             id: "default-free",
             shopId,
             planTier: "FREE" as PlanTier,
             status: "ACTIVE",
             createdAt: new Date(0),
             updatedAt: new Date(0),
-          }
-        );
+          }),
+          isDevelopmentStore: shop?.isDevelopmentStore === true,
+        };
       },
       setPlan: async (planTier: PlanTier) =>
         db.subscription.upsert({
@@ -114,19 +131,13 @@ export function shopScope(db: PrismaClient, shopId: string) {
     },
     customCss: {
       get: async () => {
-        const [shop, sub] = await Promise.all([
-          db.shop.findUnique({
-            where: { id: shopId },
-            select: { customCss: true },
-          }),
-          db.subscription.findUnique({
-            where: { shopId },
-            select: { planTier: true },
-          }),
-        ]);
-        const planTier = (sub?.planTier ?? "FREE") as PlanTierValue;
+        const shop = await db.shop.findUnique({
+          where: { id: shopId },
+          select: { ...shopPlanFields, customCss: true },
+        });
+        const planTier = shop?.subscription?.planTier ?? "FREE";
         const savedCss = shop?.customCss ?? "";
-        const enabled = hasFeature(planTier, "feature.custom_css");
+        const enabled = canUseCustomCss(shop);
         return {
           planTier,
           enabled,
@@ -136,12 +147,11 @@ export function shopScope(db: PrismaClient, shopId: string) {
       },
       save: async (css: string) => {
         return db.$transaction(async (tx) => {
-          const sub = await tx.subscription.findUnique({
-            where: { shopId },
-            select: { planTier: true },
+          const shop = await tx.shop.findUnique({
+            where: { id: shopId },
+            select: shopPlanFields,
           });
-          const planTier = (sub?.planTier ?? "FREE") as PlanTierValue;
-          if (!hasFeature(planTier, "feature.custom_css")) {
+          if (!canUseCustomCss(shop)) {
             return { ok: false as const, reason: "PRO_REQUIRED" as const };
           }
           await tx.shop.update({
@@ -300,8 +310,8 @@ export function shopScope(db: PrismaClient, shopId: string) {
         widgets: Array<{ id?: string; widgetType: CartWidgetType; title: string; enabled: boolean; configJson: Record<string, unknown> }>,
       ) => db.$transaction(async (tx) => {
         if (template.customCss !== undefined) {
-          const sub = await tx.subscription.findUnique({ where: { shopId }, select: { planTier: true } });
-          if (!hasFeature((sub?.planTier ?? "FREE") as PlanTierValue, "feature.custom_css")) {
+          const shop = await tx.shop.findUnique({ where: { id: shopId }, select: shopPlanFields });
+          if (!canUseCustomCss(shop)) {
             return { ok: false as const, error: "Custom CSS requires the Pro plan." };
           }
         }
@@ -344,12 +354,11 @@ export function shopScope(db: PrismaClient, shopId: string) {
       saveCustomCss: async (id: string, css: string | null) => {
         requireId(id, "A cart template ID");
         return db.$transaction(async (tx) => {
-          const sub = await tx.subscription.findUnique({
-            where: { shopId },
-            select: { planTier: true },
+          const shop = await tx.shop.findUnique({
+            where: { id: shopId },
+            select: shopPlanFields,
           });
-          const planTier = (sub?.planTier ?? "FREE") as PlanTierValue;
-          if (!hasFeature(planTier, "feature.custom_css")) {
+          if (!canUseCustomCss(shop)) {
             return { ok: false as const, reason: "PRO_REQUIRED" as const };
           }
           const existing = await tx.cartTemplate.findFirst({

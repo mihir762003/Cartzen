@@ -50,7 +50,13 @@ export async function ensureShop(
     return db.shop.upsert({
       where: { shopifyGid },
       create: { domain, shopifyGid, ...active },
-      update: { domain, uninstalledAt: null, ...active },
+      update: {
+        domain,
+        uninstalledAt: null,
+        isDevelopmentStore: null,
+        developmentStoreCheckedAt: null,
+        ...active,
+      },
     });
   };
 

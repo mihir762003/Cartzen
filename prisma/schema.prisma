@@ -58,6 +58,8 @@ model Shop {
   installedAt     DateTime             @default(now())
   lastSeenAt      DateTime             @default(now())
   uninstalledAt   DateTime?
+  isDevelopmentStore Boolean?
+  developmentStoreCheckedAt DateTime?
   customCss       String?
   icartMeta       Json?
   members         ShopMember[]

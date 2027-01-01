@@ -1,6 +1,5 @@
 import { drawerWidgetPosition } from "./editor-draft";
 import { checkTriggeredDiscountLimit } from "../billing/billing.server";
-import { hasFeature, type PlanTierValue } from "../entitlements/shared";
 import {
   ensureAddonProductVariant,
   syncOwnerJsonMetafields,
@@ -801,17 +800,13 @@ export async function syncICartToStorefront(
   discountWarning?: string;
   syncedDiscounts: number;
 }> {
-  const [activeTemplates, globalCssState, sub, shopMeta] = await Promise.all([
+  const [activeTemplates, globalCssState, shopMeta] = await Promise.all([
     scope.cartTemplates.listActive(),
     scope.customCss.get(),
-    scope.subscription.get(),
     scope.icartMeta.get(),
   ]);
 
-  const allowCustomCss = hasFeature(
-    sub.planTier as PlanTierValue,
-    "feature.custom_css",
-  );
+  const allowCustomCss = globalCssState.enabled;
 
   const warnings: string[] = [];
   const addonWarnings: string[] = [];

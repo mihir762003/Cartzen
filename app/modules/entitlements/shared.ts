@@ -70,7 +70,7 @@ export interface PlanDefinition {
  * Updating price, trialDays, limits, or features here automatically updates:
  * - Shopify Billing API recurring charge config (`shopify.server.ts`)
  * - Server-side quota enforcement (`billing.server.ts`, `entitlements.server.ts`)
- * - Admin Settings billing cards & entitlement matrix (`app.settings.tsx`)
+ * - Plan page billing cards & entitlement matrix (`app.plan.tsx`)
  */
 export const PLAN_DEFINITIONS: Record<PlanTierValue, PlanDefinition> = {
   FREE: {
@@ -208,6 +208,18 @@ export const PLAN_DEFINITIONS: Record<PlanTierValue, PlanDefinition> = {
   },
 };
 
+export const DEVELOPMENT_PLAN = {
+  ...PLAN_DEFINITIONS.PRO,
+  tier: "DEVELOPMENT",
+  label: "Development stores",
+  tagline: "Free for all Shopify development stores.",
+  priceMonthlyUsd: 0,
+  trialDays: 0,
+  billingPlanName: null,
+  features: FEATURE_KEYS,
+  highlights: ["All Cartzen features included", "Unlimited Cartzen plan usage"],
+} satisfies Omit<PlanDefinition, "tier"> & { tier: "DEVELOPMENT" };
+
 export const ANNUAL_DISCOUNT_PCT = 20;
 
 export type BillingIntervalChoice = "monthly" | "annual";
@@ -291,8 +303,10 @@ export function formatLimitValue(limit: number | null): string {
 export function hasFeature(
   planTier: PlanTierValue,
   featureKey: FeatureKey,
+  isDevelopmentStore = false,
 ): boolean {
-  return PLAN_DEFINITIONS[planTier]?.features.includes(featureKey) ?? false;
+  const plan = isDevelopmentStore ? DEVELOPMENT_PLAN : PLAN_DEFINITIONS[planTier];
+  return plan?.features.includes(featureKey) ?? false;
 }
 
 export function getFeatureMatrix() {

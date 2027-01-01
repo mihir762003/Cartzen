@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import net from "node:net";
+import tls from "node:tls";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildSupportEmailContent,
+  dispatchSupportEmail,
   getSupportMailConfigSummary,
   supportTicketInputSchema,
 } from "../../app/modules/support/mailer.server";
-import {
-  buildSupportMailtoUrl,
-} from "../../app/modules/support/support.shared";
+import { buildSupportMailtoUrl } from "../../app/modules/support/support.shared";
 
 const ENV_KEYS = [
   "SUPPORT_TO_EMAIL",
@@ -28,6 +30,7 @@ for (const key of ENV_KEYS) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const key of ENV_KEYS) {
     if (savedEnv[key] === undefined) {
       delete process.env[key];
@@ -36,6 +39,40 @@ afterEach(() => {
     }
   }
 });
+
+function fakeSmtpSocket(replies: string[]) {
+  const socket = new EventEmitter();
+  const write = vi.fn(() =>
+    queueMicrotask(() => {
+      const reply = replies.shift();
+      if (reply) socket.emit("data", Buffer.from(`${reply}\r\n`));
+    }),
+  );
+  return Object.assign(socket, {
+    write,
+    setTimeout: vi.fn(),
+    destroy: vi.fn(),
+  });
+}
+
+function smtpInput() {
+  for (const key of ENV_KEYS) delete process.env[key];
+  process.env.SMTP_HOST = "smtp.example.test";
+  process.env.SMTP_USER = "sender@example.test";
+  process.env.SMTP_PASS = "fixture-password";
+  process.env.SUPPORT_TO_EMAIL = "support@example.test";
+  return {
+    ticketNumber: "CZ-TEST-1234",
+    input: supportTicketInputSchema.parse({
+      category: "ISSUE",
+      priority: "NORMAL",
+      replyToEmail: "merchant@example.test",
+      subject: "Cart help",
+      message: "The cart drawer needs a closer look.",
+    }),
+    diagnostics: null,
+  };
+}
 
 describe("Support ticket validation & mail helpers", () => {
   it("validates valid bug report inputs and rejects malformed fields", () => {
@@ -87,10 +124,67 @@ describe("Support ticket validation & mail helpers", () => {
     expect(JSON.stringify(smtpCfg)).not.toContain("super-secret-app-pass");
 
     process.env.RESEND_API_KEY = "re_secret_token_123";
-    const resendCfg = getSupportMailConfigSummary();
-    expect(resendCfg.emailConfigured).toBe(true);
-    expect(resendCfg.provider).toBe("resend");
-    expect(JSON.stringify(resendCfg)).not.toContain("re_secret_token_123");
+    expect(getSupportMailConfigSummary().provider).toBe("smtp");
+    delete process.env.SMTP_PASS;
+    expect(getSupportMailConfigSummary()).toMatchObject({
+      emailConfigured: false,
+      provider: "none",
+      missingEnvKeys: ["SMTP_PASS"],
+    });
+  });
+
+  it("sends the support ticket through SMTP using the configured recipient and Reply-To", async () => {
+    const input = smtpInput();
+    process.env.SMTP_SECURE = "true";
+    const socket = fakeSmtpSocket([
+      "250 ready",
+      "334 user",
+      "334 pass",
+      "235 ok",
+      "250 from",
+      "250 to",
+      "354 data",
+      "250 accepted",
+      "221 bye",
+    ]);
+    vi.spyOn(tls, "connect").mockImplementation(() => {
+      queueMicrotask(() => socket.emit("data", Buffer.from("220 ready\r\n")));
+      return socket as unknown as tls.TLSSocket;
+    });
+
+    await expect(dispatchSupportEmail(input)).resolves.toMatchObject({
+      sent: true,
+      provider: "SMTP",
+    });
+    expect(tls.connect).toHaveBeenCalledWith({
+      host: "smtp.example.test",
+      port: 465,
+      servername: "smtp.example.test",
+    });
+    expect(socket.write).toHaveBeenCalledWith(
+      "RCPT TO:<support@example.test>\r\n",
+    );
+    expect(socket.write).toHaveBeenCalledWith(
+      expect.stringContaining("Reply-To: merchant@example.test\r\n"),
+    );
+  });
+
+  it("refuses to authenticate over a connection that does not offer STARTTLS", async () => {
+    const input = smtpInput();
+    const socket = fakeSmtpSocket(["250 ready"]);
+    vi.spyOn(net, "connect").mockImplementation(() => {
+      queueMicrotask(() => socket.emit("data", Buffer.from("220 ready\r\n")));
+      return socket as unknown as net.Socket;
+    });
+
+    await expect(dispatchSupportEmail(input)).resolves.toMatchObject({
+      sent: false,
+      provider: "SMTP",
+      error: expect.stringContaining("STARTTLS"),
+    });
+    expect(socket.write.mock.calls.flat()).toEqual([
+      "EHLO smtp.example.test\r\n",
+    ]);
   });
 
   it("escapes HTML, sanitizes header line breaks, and builds mailto fallback", () => {
@@ -129,7 +223,9 @@ describe("Support ticket validation & mail helpers", () => {
       input,
       diagnostics: null,
     });
-    expect(mailto.startsWith("mailto:support%40cartzen.app?subject=")).toBe(true);
+    expect(mailto.startsWith("mailto:support%40cartzen.app?subject=")).toBe(
+      true,
+    );
     expect(mailto).toContain("CZ-261221-AB12");
   });
 });

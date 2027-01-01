@@ -9,6 +9,10 @@ scopes = "write_products,write_discounts,read_publications,write_publications"
 [webhooks]
 api_version = "2026-10"
 
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/shop/update"
+  topics = [ "shop/update" ]
+
 [auth]
 redirect_urls = [ "https://example.com/auth/callback" ]
 

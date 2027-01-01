@@ -14,6 +14,9 @@ import { ThemeEmbedProvider } from "../components/icart/ThemeEmbedStatus";
 import { fetchLiveThemeEmbedStatus } from "../modules/icart/theme-embed.server";
 import { requireShop } from "../modules/shops/require-shop.server";
 
+// App Bridge supports rel="home", which the Polaris link typings omit.
+const dashboardHomeLink = { href: "/app", rel: "home" };
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, shop } = await requireShop(request);
   const apiKey = process.env.SHOPIFY_API_KEY || "";
@@ -46,12 +49,11 @@ export default function App() {
     <AppProvider apiKey={apiKey}>
       <ThemeEmbedProvider value={embedStatus}>
         <s-app-nav>
-          <s-link href="/app">Dashboard</s-link>
-          <s-link href="/app/carts">Carts</s-link>
+          <s-link {...dashboardHomeLink}>Dashboard</s-link>
           <s-link href="/app/offers">Discounts</s-link>
           <s-link href="/app/sticky-cart">Sticky cart</s-link>
           <s-link href="/app/analytics">Analytics</s-link>
-          <s-link href="/app/settings">Settings</s-link>
+          <s-link href="/app/plan">Plan</s-link>
           <s-link href="/app/support">Support</s-link>
         </s-app-nav>
         <Outlet />

@@ -1,9 +1,15 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import db from "../../app/db.server";
+import { checkTotalCartLimit } from "../../app/modules/billing/billing.server";
+import { getShopEntitlements } from "../../app/modules/entitlements/entitlements.server";
+import { shopScope } from "../../app/modules/tenancy/shop-scope.server";
 import { action as dashboardAction, loader } from "../../app/routes/app._index";
+import { action as planAction, loader as planLoader } from "../../app/routes/app.plan";
 import { action as uninstalled } from "../../app/routes/webhooks.app.uninstalled";
+import { action as subscriptionUpdated } from "../../app/routes/webhooks.app_subscriptions.update";
 import { action as compliance } from "../../app/routes/webhooks.compliance";
+import { action as shopUpdated } from "../../app/routes/webhooks.shop.update";
 import {
   createShop,
   createSession,
@@ -16,8 +22,8 @@ import { calls, fakeShopify, json } from "../helpers/network";
 const SHOP = "alpha.myshopify.com";
 const GID = "gid://shopify/Shop/1";
 
-function fakeInstallResponses() {
-  fakeShopify((url) => {
+function fakeInstallResponses(partnerDevelopment = false) {
+  fakeShopify((url, body) => {
     if (url === `https://${SHOP}/admin/oauth/access_token`) {
       return json({
         access_token: "new-access-token",
@@ -28,9 +34,38 @@ function fakeInstallResponses() {
       });
     }
     if (url.startsWith(`https://${SHOP}/admin/api/`)) {
-      return json({ data: { shop: { id: GID } } });
+      if (JSON.parse(body).query.includes("query appSubscription(")) return fakeSubscriptions([]);
+      return json({
+        data: {
+          shop: {
+            id: GID,
+            plan: { partnerDevelopment, publicDisplayName: "Basic" },
+          },
+        },
+      });
     }
     return json({}, 404);
+  });
+}
+
+function fakeSubscriptions(
+  activeSubscriptions: Array<{
+    id: string;
+    name: string;
+    status: string;
+    test: boolean;
+  }>,
+) {
+  return json({
+    data: {
+      currentAppInstallation: {
+        activeSubscriptions,
+        oneTimePurchases: {
+          edges: [],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        },
+      },
+    },
   });
 }
 
@@ -81,6 +116,161 @@ describe("opening the app", () => {
     expect(calls.map(({ body }) => JSON.parse(body).query)).toEqual([
       expect.stringContaining("query ICartShopCurrency"),
     ]);
+  });
+
+  it("activates free development access and only requests test subscriptions", async () => {
+    fakeInstallResponses(true);
+    await openApp();
+    const shop = await db.shop.findUniqueOrThrow({ where: { domain: SHOP } });
+    const scope = shopScope(db, shop.id);
+    expect(shop.isDevelopmentStore).toBe(true);
+    expect((await getShopEntitlements(scope)).plan.tier).toBe("DEVELOPMENT");
+    expect(await scope.customCss.save(".cart { color: red; }")).toMatchObject({
+      ok: true,
+    });
+    for (const name of ["First", "Second"]) {
+      await scope.cartTemplates.create({ name, cartMode: "SLIDE_DRAWER" });
+    }
+    await expect(checkTotalCartLimit(scope)).resolves.toEqual({
+      allowed: true,
+    });
+
+    calls.length = 0;
+    const headers = { authorization: `Bearer ${sessionToken(SHOP)}` };
+    await expect(
+      planLoader({
+        request: new Request("https://app.example.test/app/plan", { headers }),
+      } as Parameters<typeof planLoader>[0]),
+    ).resolves.toMatchObject({
+      isDevelopmentStore: true,
+      activeShopifySub: null,
+      subscribedTier: null,
+      usageSnapshot: { limits: { totalCarts: null } },
+    });
+    expect(calls).toHaveLength(1);
+    calls.length = 0;
+
+    fakeShopify(() => json({
+      data: {
+        appSubscriptionCreate: {
+          confirmationUrl: `https://${SHOP}/admin/charges/test`,
+          appSubscription: { id: "gid://shopify/AppSubscription/1", test: true },
+          userErrors: [],
+        },
+      },
+    }));
+    vi.stubEnv("SHOPIFY_BILLING_TEST", "false");
+    try {
+      await expect(
+        planAction({
+          request: new Request("https://app.example.test/app/plan", {
+            method: "POST",
+            headers,
+            body: new URLSearchParams({ intent: "switch-plan", planTier: "PRO" }),
+          }),
+        } as Parameters<typeof planAction>[0]),
+      ).rejects.toBeInstanceOf(Response);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(JSON.parse(calls[0].body).variables).toMatchObject({ name: "Cartzen Pro", test: true });
+
+    calls.length = 0;
+    const update = await subscriptionUpdated({
+      request: webhookRequest({ topic: "app_subscriptions/update", shop: SHOP }),
+    } as Parameters<typeof subscriptionUpdated>[0]);
+    expect(update.status).toBe(200);
+    expect(calls).toHaveLength(0);
+    expect(await db.subscription.count()).toBe(0);
+  });
+
+  it.each([true, false])(
+    "cancels only the verified Shopify subscription (development store: %s)",
+    async (developmentStore) => {
+      fakeInstallResponses(developmentStore);
+      await openApp();
+      const subscription = {
+        id: "gid://shopify/AppSubscription/51",
+        name: "Cartzen Growth",
+        status: "ACTIVE",
+        test: developmentStore,
+      };
+      let active = true;
+      fakeShopify((_url, body) => {
+        const { query, variables } = JSON.parse(body);
+        if (query.includes("mutation appSubscriptionCancel")) {
+          expect(variables).toMatchObject({
+            id: subscription.id,
+            prorate: true,
+          });
+          active = false;
+          return json({
+            data: {
+              appSubscriptionCancel: {
+                appSubscription: { ...subscription, status: "CANCELLED" },
+                userErrors: [],
+              },
+            },
+          });
+        }
+        return fakeSubscriptions(active ? [subscription] : []);
+      });
+
+      const url = "https://app.example.test/app/plan";
+      const headers = { authorization: `Bearer ${sessionToken(SHOP)}` };
+      const loadPlan = () =>
+        planLoader({ request: new Request(url, { headers }) } as Parameters<
+          typeof planLoader
+        >[0]);
+      const cancelPlan = (subscriptionId: string) =>
+        planAction({
+          request: new Request(url, {
+            method: "POST",
+            headers,
+            body: new URLSearchParams({
+              intent: "cancel-plan",
+              subscriptionId,
+            }),
+          }),
+        } as Parameters<typeof planAction>[0]);
+
+      await expect(loadPlan()).resolves.toMatchObject({
+        subscribedTier: "GROWTH",
+        activeShopifySub: subscription,
+      });
+      await expect(
+        cancelPlan("gid://shopify/AppSubscription/99"),
+      ).resolves.toHaveProperty("error");
+      expect(active).toBe(true);
+      await expect(cancelPlan(subscription.id)).resolves.toMatchObject({
+        ok: true,
+      });
+      await expect(loadPlan()).resolves.toMatchObject({
+        isDevelopmentStore: developmentStore,
+        currentTier: "FREE",
+        subscribedTier: null,
+        activeShopifySub: null,
+      });
+    },
+  );
+
+  it("restores the stored subscription when Shopify reports a store is no longer in development", async () => {
+    fakeInstallResponses(true);
+    await openApp();
+    const shop = await db.shop.findUniqueOrThrow({ where: { domain: SHOP } });
+    const scope = shopScope(db, shop.id);
+    await scope.subscription.setPlan("STARTER");
+
+    fakeInstallResponses(false);
+    const response = await shopUpdated({
+      request: webhookRequest({ topic: "shop/update", shop: SHOP }),
+    } as Parameters<typeof shopUpdated>[0]);
+
+    expect(response.status).toBe(200);
+    expect((await getShopEntitlements(scope)).plan.tier).toBe("STARTER");
+    await expect(
+      scope.customCss.save(".cart { color: blue; }"),
+    ).resolves.toMatchObject({ ok: false });
   });
 
   it("creates a draft from the dashboard without publishing it", async () => {

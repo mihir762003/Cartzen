@@ -20,7 +20,7 @@ export function ProFeatureGate({
       onUpgrade();
       return;
     }
-    navigate("/app/settings?section=plans");
+    navigate("/app/plan");
   };
 
   return (

@@ -1,6 +1,6 @@
 import {
+  DEVELOPMENT_PLAN,
   PLAN_DEFINITIONS,
-  hasFeature,
   type FeatureKey,
   type PlanTierValue,
 } from "./shared";
@@ -21,13 +21,13 @@ export class EntitlementError extends Error {
 export async function getShopEntitlements(scope: ShopScope) {
   const subscription = await scope.subscription.get();
   const planTier = subscription.planTier as PlanTierValue;
-  const plan = PLAN_DEFINITIONS[planTier];
+  const plan = subscription.isDevelopmentStore ? DEVELOPMENT_PLAN : PLAN_DEFINITIONS[planTier];
 
   return {
     planTier,
     plan,
     status: subscription.status,
-    can: (featureKey: FeatureKey) => hasFeature(planTier, featureKey),
+    can: (featureKey: FeatureKey) => plan.features.includes(featureKey),
   };
 }
 

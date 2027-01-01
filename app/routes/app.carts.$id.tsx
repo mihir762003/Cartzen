@@ -573,7 +573,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     await clearTemplateShopifyDiscounts(admin, scope, templateId, false);
     await scope.cartTemplates.remove(templateId);
     await syncICartToStorefront(admin, scope, shop.shopifyGid ?? null);
-    return redirect("/app/carts");
+    return redirect("/app#your-carts");
   }
 
   if (intent === "publish-sync") {
@@ -1264,6 +1264,25 @@ export default function VisualCartEditorPage() {
 
   const availableModules = EDITOR_MODULES.filter((item) => item.widgetType && !widgetFor(item));
   const isPublished = (draftStatus ?? template.status) === "ACTIVE";
+  const publication = isPublished
+    ? {
+        label: "Live",
+        pendingLabel: "Publish on save",
+        description: "This cart is published.",
+        pendingDescription: "Save changes to publish this cart.",
+      }
+    : {
+        label: "Draft",
+        pendingLabel: "Draft on save",
+        description: "Shoppers can’t see this cart on your storefront.",
+        pendingDescription: "Save changes to take this cart offline.",
+      };
+  const publicationLabel = draftStatus
+    ? publication.pendingLabel
+    : publication.label;
+  const publicationDescription = draftStatus
+    ? publication.pendingDescription
+    : publication.description;
   const saveControls = (
     <>
       <button type="button" className="cartzen-editor-pill" disabled={!hasEdits || isBusy} onClick={discardEdits}>
@@ -1287,10 +1306,10 @@ export default function VisualCartEditorPage() {
           type="button"
           variant="breadcrumb"
           onClick={() => {
-            if (canLeaveEditor()) navigate("/app/carts");
+            if (canLeaveEditor()) navigate("/app#your-carts");
           }}
         >
-          Carts
+          Your carts
         </button>
         <button
           type="button"
@@ -1366,7 +1385,7 @@ export default function VisualCartEditorPage() {
             ) : null}
 
             <div className="cartzen-editor-cart-heading">
-              <Link to="/app/carts" className="cartzen-editor-icon-button" aria-label="Back to carts" onClick={(event) => {
+              <Link to="/app#your-carts" className="cartzen-editor-icon-button" aria-label="Back to Your carts" onClick={(event) => {
                 if (!canLeaveEditor()) event.preventDefault();
               }}>
                 <EditorIcon name="arrowLeft" size={18} />
@@ -1378,19 +1397,59 @@ export default function VisualCartEditorPage() {
                 <s-icon type="edit" />
               </button>
               <span className="cartzen-editor-heading-divider" />
-              <s-button commandFor="cartzen-publication" disabled={isBusy || undefined}>
-                {isPublished ? "On" : "Off"}
-              </s-button>
-              <s-popover id="cartzen-publication" key={String(isPublished)}>
-                <s-box padding="small">
-                  <s-button variant="tertiary" onClick={() => {
-                    const status = isPublished ? "DRAFT" : "ACTIVE";
-                    setDraftStatus(status === template.status ? undefined : status);
-                  }}>
-                    {isPublished ? "Unpublish cart" : "Publish cart"}
-                  </s-button>
-                </s-box>
-              </s-popover>
+              <div className="cartzen-editor-publication">
+                <s-clickable
+                  accessibilityLabel={`Cart status: ${publicationLabel}`}
+                  borderRadius="base"
+                  commandFor="cartzen-publication"
+                  command="--toggle"
+                  disabled={isBusy || undefined}
+                  type="button"
+                >
+                  <span
+                    className="cartzen-editor-publication-pill"
+                    data-live={isPublished && !draftStatus}
+                  >
+                    <span
+                      className="cartzen-editor-publication-dot"
+                      aria-hidden="true"
+                    />
+                    {publicationLabel}
+                    <s-icon type="chevron-down" size="small" />
+                  </span>
+                </s-clickable>
+                <s-popover
+                  id="cartzen-publication"
+                  inlineSize="352px"
+                  maxInlineSize="100%"
+                >
+                  <s-box padding="base">
+                    <s-stack gap="small">
+                      <s-stack
+                        direction="inline"
+                        gap="small-200"
+                        alignItems="center"
+                      >
+                        <EditorModuleSwitch
+                          label="cart"
+                          enabled={isPublished}
+                          disabled={isBusy}
+                          onToggle={(enabled) => {
+                            const status = enabled ? "ACTIVE" : "DRAFT";
+                            setDraftStatus(
+                              status === template.status ? undefined : status,
+                            );
+                          }}
+                        />
+                        <s-heading>
+                          {isPublished ? "Cart is enabled" : "Cart is disabled"}
+                        </s-heading>
+                      </s-stack>
+                      <s-text color="subdued">{publicationDescription}</s-text>
+                    </s-stack>
+                  </s-box>
+                </s-popover>
+              </div>
             </div>
 
             {DRAWER_MODULES.filter((item) => !item.widgetType || item.widgetType === "HEADER").map((item) => renderModule(item))}
